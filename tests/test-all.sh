@@ -2451,6 +2451,34 @@ timeout 30 bash "$REPO/install_linux.sh" --cli install --distro debian \
 [ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y13c invalid storage value exit $rc"; }
 check "Y13c invalid storage message" 'use on or off' "$T/y13bad.log"
 
+echo "===== Y13d: storage policy across all instances ====="
+fresh_env
+for _inst in alpha beta; do
+    mkdir -p "$T/prefix/var/lib/proot-distro/installed-rootfs/$_inst/etc" \
+             "$T/prefix/var/lib/proot-distro/installed-rootfs/$_inst/var"
+    printf 'DISTRO="debian"\nDE="none"\nSERVER="none"\nSTORAGE_ANDROID="1"\nSTORAGE_EXTERNAL="1"\n' \
+        > "$T/prefix/var/lib/proot-distro/installed-rootfs/$_inst/etc/termux-linux-manager.conf"
+done
+ACONF="$T/prefix/var/lib/proot-distro/installed-rootfs/alpha/etc/termux-linux-manager.conf"
+BCONF="$T/prefix/var/lib/proot-distro/installed-rootfs/beta/etc/termux-linux-manager.conf"
+bash "$REPO/install_linux.sh" --cli storage android disable --all > "$T/y13d1.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y13d android disable --all exit $rc"; }
+check "Y13d android disable alpha" 'STORAGE_ANDROID="0"' "$ACONF"
+check "Y13d android disable beta" 'STORAGE_ANDROID="0"' "$BCONF"
+check "Y13d android disable notice alpha" 'alpha: android storage: off (new sessions)' "$T/y13d1.log"
+check "Y13d android disable notice beta" 'beta: android storage: off (new sessions)' "$T/y13d1.log"
+bash "$REPO/install_linux.sh" --cli storage external enable --all > "$T/y13d2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y13d external enable --all exit $rc"; }
+check "Y13d external enable alpha" 'STORAGE_EXTERNAL="1"' "$ACONF"
+check "Y13d external enable beta" 'STORAGE_EXTERNAL="1"' "$BCONF"
+bash "$REPO/install_linux.sh" --cli storage android status --all > "$T/y13d3.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y13d status --all exit $rc"; }
+check "Y13d status alpha" 'alpha: android storage: off' "$T/y13d3.log"
+check "Y13d status beta" 'beta: android storage: off' "$T/y13d3.log"
+bash "$REPO/install_linux.sh" --cli storage android enable --all -i alpha > "$T/y13d4.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y13d --all with -i exit $rc"; }
+check "Y13d --all with -i refused" 'Use --all or -i NAME' "$T/y13d4.log"
+
 echo ""
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }

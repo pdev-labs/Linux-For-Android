@@ -5662,11 +5662,11 @@ Usage: lfa storage <command> [options]
   fix | fx                 repair links, bookmarks, and the storage group
   exec | x FILE [args...]  run a file from shared storage without chmod
   open | o                 show where shared storage is and how to open it
-  android enable|disable|status
+  android enable|disable|status [--all]
                            expose Android shared storage in the guest
-  external enable|disable|status
+  external enable|disable|status [--all]
                            expose SD cards/USB drives in the guest
-                           (on/off are accepted as aliases)
+                           (on/off are aliases; -i NAME picks one instance)
   data status              check adb access to Android/data and Android/obb
                            (short: d st)
   data list                list packages under Android/data and Android/obb
@@ -6000,13 +6000,15 @@ lfa_storage_data() {
     esac
 }
 
-lfa_storage_policy() {  # $1 = android|external, $2 = enable|disable|status, then -i NAME
-    local _what="$1" _mode="${2:-status}" _inst="" _conf _cur _val
+lfa_storage_policy() {  # $1 = android|external, $2 = enable|disable|status, then -i NAME | --all
+    local _what="$1" _mode="${2:-status}" _inst="" _all=0 _conf _cur _val _name _rc=0
+    local -a _targets=()
     [ $# -gt 0 ] && shift || true
     [ $# -gt 0 ] && shift || true
     while [ $# -gt 0 ]; do
         case "$1" in
             -i|--instance) _inst="${2:-}"; shift 2 ;;
+            --all|-a) _all=1; shift ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
     done
@@ -6014,41 +6016,63 @@ lfa_storage_policy() {  # $1 = android|external, $2 = enable|disable|status, the
         android|external) ;;
         *) echo "Unknown storage policy: $_what" >&2; return 2 ;;
     esac
-    require_proot_distro || return 1
-    [ -n "$_inst" ] && CLI_INSTANCE="$_inst"
-    select_installed_instance || return 1
-    [ -n "${INSTANCE_NAME:-}" ] || return 1
-    _conf="$(pd_conf "$INSTANCE_NAME" 2>/dev/null)"
-    [ -f "$_conf" ] || { echo "No config for $INSTANCE_NAME." >&2; return 1; }
-    if [ "$_what" = "android" ]; then
-        # shellcheck disable=SC1090  # instance config, path resolved at runtime
-        _cur="$( . "$_conf" 2>/dev/null; printf '%s' "${STORAGE_ANDROID:-1}" )"
-    else
-        # shellcheck disable=SC1090
-        _cur="$( . "$_conf" 2>/dev/null; printf '%s' "${STORAGE_EXTERNAL:-1}" )"
+    if [ "$_all" = "1" ] && [ -n "$_inst" ]; then
+        echo "Use --all or -i NAME, not both." >&2
+        return 2
     fi
     case "$_mode" in
-        status|st)
-            echo "$_what storage: $([ "$_cur" = "1" ] && echo on || echo off)"
-            return 0 ;;
-        on|enable|1|yes) _val=1 ;;
-        off|disable|0|no) _val=0 ;;
-        *) echo "Usage: lfa storage $_what enable|disable|status [-i NAME]" >&2; return 2 ;;
+        status|st) _mode=status ;;
+        on|enable|1|yes) _mode=enable ;;
+        off|disable|0|no) _mode=disable ;;
+        *) echo "Usage: lfa storage $_what enable|disable|status [--all | -i NAME]" >&2; return 2 ;;
     esac
-    if [ "$_what" = "android" ]; then
-        if grep -q '^STORAGE_ANDROID=' "$_conf" 2>/dev/null; then
-            sed -i "s/^STORAGE_ANDROID=.*/STORAGE_ANDROID=\"$_val\"/" "$_conf"
-        else
-            printf 'STORAGE_ANDROID="%s"\n' "$_val" >> "$_conf"
-        fi
+    require_proot_distro || return 1
+    if [ "$_all" = "1" ]; then
+        mapfile -t _targets < <(pd_instances)
+        [ "${#_targets[@]}" -gt 0 ] || { echo "No distributions installed." >&2; return 1; }
     else
-        if grep -q '^STORAGE_EXTERNAL=' "$_conf" 2>/dev/null; then
-            sed -i "s/^STORAGE_EXTERNAL=.*/STORAGE_EXTERNAL=\"$_val\"/" "$_conf"
-        else
-            printf 'STORAGE_EXTERNAL="%s"\n' "$_val" >> "$_conf"
-        fi
+        [ -n "$_inst" ] && CLI_INSTANCE="$_inst"
+        select_installed_instance || return 1
+        [ -n "${INSTANCE_NAME:-}" ] || return 1
+        _targets=("$INSTANCE_NAME")
     fi
-    echo "$_what storage: $([ "$_val" = "1" ] && echo on || echo off) (new sessions)"
+    for _name in "${_targets[@]}"; do
+        _conf="$(pd_conf "$_name" 2>/dev/null)"
+        if [ ! -f "$_conf" ]; then
+            echo "$_name: no config" >&2
+            [ "$_all" = "1" ] && { _rc=1; continue; }
+            return 1
+        fi
+        if [ "$_what" = "android" ]; then
+            # shellcheck disable=SC1090  # instance config, path resolved at runtime
+            _cur="$( . "$_conf" 2>/dev/null; printf '%s' "${STORAGE_ANDROID:-1}" )"
+        else
+            # shellcheck disable=SC1090
+            _cur="$( . "$_conf" 2>/dev/null; printf '%s' "${STORAGE_EXTERNAL:-1}" )"
+        fi
+        if [ "$_mode" = "status" ]; then
+            [ "$_all" = "1" ] && printf '%s: ' "$_name"
+            echo "$_what storage: $([ "$_cur" = "1" ] && echo on || echo off)"
+            continue
+        fi
+        if [ "$_mode" = "enable" ]; then _val=1; else _val=0; fi
+        if [ "$_what" = "android" ]; then
+            if grep -q '^STORAGE_ANDROID=' "$_conf" 2>/dev/null; then
+                sed -i "s/^STORAGE_ANDROID=.*/STORAGE_ANDROID=\"$_val\"/" "$_conf"
+            else
+                printf 'STORAGE_ANDROID="%s"\n' "$_val" >> "$_conf"
+            fi
+        else
+            if grep -q '^STORAGE_EXTERNAL=' "$_conf" 2>/dev/null; then
+                sed -i "s/^STORAGE_EXTERNAL=.*/STORAGE_EXTERNAL=\"$_val\"/" "$_conf"
+            else
+                printf 'STORAGE_EXTERNAL="%s"\n' "$_val" >> "$_conf"
+            fi
+        fi
+        [ "$_all" = "1" ] && printf '%s: ' "$_name"
+        echo "$_what storage: $([ "$_val" = "1" ] && echo on || echo off) (new sessions)"
+    done
+    return "$_rc"
 }
 
 lfa_cli_storage() {
