@@ -14,8 +14,10 @@ if [ "$API_LEVEL" -lt 26 ]; then
 fi
 
 TERMUX_X11_VERSION="${TERMUX_X11_VERSION:-1.03.01}"
-TERMUX_X11_SHA256="${TERMUX_X11_SHA256:-a0cdf8da2ecebe17c3441faecd7e06a433d23d8da49c37c8945feeb5ced3e8fe}"
-APK_NAME="termux-x11-universal-debug.apk"
+TERMUX_X11_SHA256="${TERMUX_X11_SHA256:-77c1791d6dccb4853a0b9e5e5fd85dc27872968fefe9122a8c6e45abd342f618}"
+# Upstream dropped the universal debug APK in November 2026. The release
+# build is the only universal APK left in the nightly tag.
+APK_NAME="termux-x11-universal-release.apk"
 URL="https://github.com/termux/termux-x11/releases/download/nightly/$APK_NAME"
 CACHE="${RUNNER_TEMP:-/tmp}/termux-apks"
 mkdir -p "$CACHE"
