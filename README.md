@@ -133,7 +133,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `965` checks with 0 failures. The same suite runs on the
+> The test suite runs `1022` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -481,14 +481,15 @@ is accepted.
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
+| `lfa web` | share the running desktop with a browser on the local network; `start`, `status`, `stop`, `doctor` |
 | `lfa diagnostics` (`diag`) | write a redacted support bundle |
 | `lfa notice` | `on`, `off`, or `status` for the `start-linux` change notice |
 | `lfa version` (`ver`) / `lfa help` | version and command list |
 | `lfa check-update` | ask GitHub for a newer manager release; prints it and posts an Android notification through Termux:API |
 
 Short commands exist only where they cannot be confused with another one:
-`status`, `stop`, `usb`, `storage`, and `android` stay spelled out. The long
-forms always work.
+`status`, `stop`, `usb`, `storage`, `web`, and `android` stay spelled out. The
+long forms always work.
 
 Examples:
 
@@ -510,6 +511,8 @@ lfa usb exec 001/002 -- lfa-usb desc
 lfa appimage add ~/Foo.AppImage
 lfa appimage run Foo
 lfa storage status
+lfa web start -i ubuntu
+lfa web status -i ubuntu
 lfa notice off
 ```
 
@@ -676,6 +679,76 @@ only the binds you kept: Android shared storage at `/sdcard` and
 `/storage/emulated/0`, or external volumes at `/media/<VOLUME-ID>`. The
 disabled category is not reachable through `/storage`. Disabling both also
 hides the other Android and Termux host paths that `--isolated` skips.
+
+### Web desktop in a browser
+
+`lfa web` shares the running desktop with another device on the same Wi-Fi.
+The viewer opens a URL in a browser, types the passcode printed on the phone,
+and gets the desktop with mouse and keyboard control.
+
+```bash
+lfa web start -i ubuntu
+lfa web status -i ubuntu
+lfa web stop -i ubuntu
+```
+
+`start` prints the URL and one 8-character passcode:
+
+```text
+URL:      https://192.168.1.42:8765
+Passcode: K7M2Q9XA
+```
+
+The code uses uppercase letters and digits, with 0/O and 1/I left out so it is
+easier to read from a screen. It is generated per run, kept in memory, and
+never written to the log, the state file, or the diagnostics bundle. Every
+viewer that enters it gets full control until the share stops. Use
+`--view-only` to send video without input.
+
+The default transport sends H.264 over a WebSocket and the browser decodes it
+with WebCodecs. This works on Android, where WebRTC's network discovery is
+blocked by the platform. `--transport webrtc` uses go2rtc for a WebRTC stream
+on devices where that path is available.
+
+```bash
+lfa web start -i ubuntu --size 1920x1080 --fps 30
+lfa web start -i ubuntu --encoder x264
+lfa web start -i ubuntu --view-only --http
+lfa web start -i ubuntu --detach
+lfa web start -i ubuntu --transport webrtc
+```
+
+`--encoder auto` (the default) picks `h264_mediacodec` when ffmpeg reports it
+and falls back to `libx264 -preset ultrafast -tune zerolatency`. The default
+captures the whole display at 30 fps and about 4 Mbps. `--size WxH` scales the
+capture to that output size, which is useful on a large desktop. The phone's
+hardware encoder keeps CPU use low, and the browser decodes H.264 with its own
+hardware path when it has one.
+
+WebCodecs needs Chrome 94+, Edge 94+, or Safari 16.4+. Firefox support depends
+on the build. The viewer page says so when the browser lacks the API.
+
+`lfa web doctor` checks ffmpeg's X11 capture input (`x11grab` or `xcbgrab`)
+and H.264 encoders, the Python `websockets` and `python-xlib` modules, the
+display, and the LAN address. It also reports go2rtc, which only the optional
+WebRTC transport uses.
+
+The server binds to the Wi-Fi IPv4 address, not to cellular or to every
+interface. The passcode page runs over HTTPS with a self-signed certificate;
+the browser shows a warning once. `--http` skips TLS when the network is
+trusted. Five failed passcodes per minute per address are refused, and the
+comparison uses `hmac.compare_digest`. The video WebSocket uses the same
+session cookie as the page. In the WebRTC transport, go2rtc listens on
+`127.0.0.1` only and the Python server proxies the WebRTC handshake.
+
+`Ctrl-C`, `lfa web stop`, and `lfa stop` stop ffmpeg, go2rtc when it is in use,
+and the server. A stale PID is never signalled unless its command line still
+matches the server.
+
+The share is for the local network and does not open a port on the internet.
+If the browser connects but video stays black, check that the Wi-Fi access
+point allows client-to-client traffic; guest networks often block it. Try
+`--encoder x264` if the phone's hardware encoder fails on a large display.
 
 ### Android/data and Android/obb
 
@@ -1652,7 +1725,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=965 FAIL=0
+./tests/test-all.sh   # expect: PASS=1022 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

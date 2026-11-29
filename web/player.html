@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>LFA web desktop</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="player"
+      data-ws-port="{{WS_PORT}}"
+      data-ws-scheme="{{WS_SCHEME}}"
+      data-view-only="{{VIEW_ONLY}}"
+      data-transport="{{TRANSPORT}}"
+      data-width="{{WIDTH}}"
+      data-height="{{HEIGHT}}">
+<main id="stage" class="stage">
+  <video id="screen" class="screen" autoplay playsinline muted hidden></video>
+  <canvas id="screen-canvas" class="screen" hidden></canvas>
+  <div id="overlay" class="overlay">
+    <div class="overlay-card">
+      <h1>LFA web desktop</h1>
+      <p id="status">Connecting to {{INSTANCE}}...</p>
+      <button id="retry" type="button" hidden>Reconnect</button>
+    </div>
+  </div>
+  <div id="hud" class="hud" hidden>
+    <span id="hud-fps">-- fps</span>
+    <span id="hud-rate">--</span>
+  </div>
+  <div class="bar">
+    <span class="name">{{INSTANCE}}</span>
+    <span class="spacer"></span>
+    <span id="control" class="muted">Control on</span>
+    <button id="full" type="button" title="Fullscreen">Fullscreen</button>
+  </div>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

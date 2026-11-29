@@ -45,8 +45,10 @@ In scope:
 
 - command injection or path traversal through installer inputs (distro name,
   instance name, hostname, username, timezone)
-- secret leakage: install passwords, the VNC password, or the sudo shim secret
-  ending up readable outside the intended mode-`0600` file
+- secret leakage: install passwords, the VNC password, the `lfa web`
+  passcode, or the sudo shim secret ending up readable outside the intended
+  mode-`0600` file
+- authentication bypass or passcode brute force against `lfa web`
 - trusting a downloaded artifact from a host that should not be trusted
 - anything that runs code as the Termux user without the user asking
 
@@ -66,3 +68,12 @@ Out of scope:
   Code repository is added.
 - Scraped download URLs are restricted to the vendor's own hosts.
 - `:latest` container images can be pinned with `LFA_IMAGE_<DISTRO>`.
+- The browser share (`lfa web`) generates one 8-character passcode per run
+  from `/dev/urandom`, keeps it in memory, and passes it to the server on
+  stdin. It is not written to the log, state file, shell history, or
+  diagnostics bundle. Failed logins are limited to five per minute per
+  address and compared with `hmac.compare_digest`. The server binds to the
+  Wi-Fi IPv4 address, not cellular. The default WebCodecs transport needs no
+  other listener; when `--transport webrtc` is used, go2rtc listens on
+  `127.0.0.1` only. The passcode page uses a self-signed HTTPS certificate by
+  default.

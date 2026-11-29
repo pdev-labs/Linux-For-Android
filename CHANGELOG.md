@@ -15,6 +15,18 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- Browser access to the desktop. `lfa web start` shares display `:1` with
+  another device on the local network, with `status`, `stop`, and `doctor`
+  alongside it. The command prints one 8-character passcode made of letters
+  and digits; every viewer who enters it gets mouse and keyboard control until
+  the share stops. `--view-only`, `--size`, `--fps`, `--encoder`, `--http`,
+  `--detach`, and `--transport` adjust the share. The default transport sends
+  H.264 over a WebSocket and decodes it with WebCodecs in the browser, which
+  works on Android. `--transport webrtc` uses go2rtc v1.9.15, downloaded on
+  first use after a SHA-256 check. Video uses `h264_mediacodec` when ffmpeg
+  supports it and falls back to `libx264 -preset ultrafast -tune zerolatency`.
+  The passcode stays in memory, and the only LAN listener is the Python
+  server, which serves a self-signed HTTPS page by default.
 - Separate Android and external storage policies. Guided setup now offers
   Both, Android only, External only, or None instead of one storage switch.
   `lfa install` accepts `--android-storage on|off` and

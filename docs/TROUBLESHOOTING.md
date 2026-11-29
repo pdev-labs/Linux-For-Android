@@ -816,6 +816,66 @@ ssh -N -L 5901:127.0.0.1:5901 -p 8022 u0_aNNN@PHONE_IP
 Then point the viewer at `localhost:5901`. Do not expose 5901 to the network;
 VNC's password is not a substitute for SSH.
 
+### 4.5 The browser share does not connect
+
+Symptom: `lfa web start` prints a URL, but the other device cannot open it,
+the passcode is rejected, or the page loads with a black video.
+
+First run the preflight on the phone:
+
+```bash
+lfa web doctor
+```
+
+It reports the missing piece: ffmpeg without `x11grab`/`xcbgrab`, a missing
+Python `websockets` or `python-xlib` module, a dead display, or no Wi-Fi IPv4
+address. go2rtc is only needed for the optional WebRTC transport, and `lfa web
+start --transport webrtc` downloads v1.9.15 into
+`$PREFIX/lib/linux-for-android/bin` and verifies its SHA-256.
+
+If the phone prints `https://...` and the browser refuses the certificate,
+accept the warning once. The certificate is self-signed and names the phone's
+Wi-Fi address. A browser that still refuses it can use `--http` on a trusted
+network.
+
+If the page says the browser has no WebCodecs support, use Chrome 94+, Edge
+94+, or Safari 16.4+. Firefox support depends on the build. The WebRTC
+transport works in browsers without WebCodecs, but needs the phone-side go2rtc
+path.
+
+If the page loads but video stays black, check the phone log at
+`$PREFIX/var/lib/lfa-web/lfa-web-<instance>.log`. An ffmpeg error there means
+the capture or encoder failed; try `--encoder x264`. If the log is clean, the
+connection may be blocked between the two devices; many guest Wi-Fi networks
+block client-to-client traffic. Put both devices on the same normal Wi-Fi
+network, or use the phone's hotspot and connect the viewer to it.
+
+If video works but input does not, `python-xlib` is missing. Install it with
+`pkg install python-xlib` and restart the share. Without it the server still
+serves video; it just cannot inject XTEST events.
+
+The WebSocket uses a second port. A browser that accepted the page
+certificate may still block the WebSocket certificate on that port. Open
+`https://PHONE_IP:8766` once and accept the warning, or start the share with
+`--http` on a trusted network.
+
+If the phone's hardware encoder fails on a large display, choose software
+encoding:
+
+```bash
+lfa web start -i ubuntu --encoder x264 --size 1280x720
+```
+
+Check the state and the log:
+
+```bash
+lfa web status -i ubuntu
+tail -n 40 "$PREFIX/var/lib/lfa-web/lfa-web-ubuntu.log"
+```
+
+The log never contains the passcode. If it is lost, stop the share and start
+it again to print a new one.
+
 ## 5. Applications
 
 ### 5.0 `systemctl`, `snap`, Docker, or CUDA still fail

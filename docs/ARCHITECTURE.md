@@ -253,6 +253,67 @@ allowed in, so `lfa storage data` copies an app's folders into
 `/storage/emulated/0/Android-backup/<package>`. The copy is a snapshot, not a
 mount.
 
+## Web desktop
+
+`lfa web` turns the running display into a browser stream. It does not start a
+second X server and it works with either back end because both serve `:1`.
+
+```
+Termux:X11 or Xvnc :1
+        |
+        | ffmpeg -f x11grab (or xcbgrab)
+        v
+   h264_mediacodec or libx264
+        |
+        | Annex-B H.264 on stdout
+        v
+   web/server.py  ── WebSocket :8766 ──> browser WebCodecs
+        ^
+        | JSON input -> XTEST
+```
+
+The default transport sends H.264 over the same authenticated WebSocket that
+carries input. The browser configures a `VideoDecoder` with the SPS profile
+and level, feeds it Annex-B NAL units, and draws each `VideoFrame` to a canvas.
+Each viewer gets its own ffmpeg process, so a second viewer does not disturb
+the first. `--transport webrtc` keeps the older path:
+
+```
+ffmpeg -> RTSP 127.0.0.1:8554 -> go2rtc -> WebRTC/UDP :8555 -> browser
+```
+
+WebRTC is optional because Android's SELinux policy denies the netlink route
+query that pion and go2rtc use to enumerate interfaces. The default
+`webcodecs` transport avoids that query and works on the phone. On the WebRTC
+path, go2rtc's API and RTSP server bind to `127.0.0.1`, so its
+unauthenticated web interface is not reachable from the network. The config
+uses an absolute ffmpeg path: Android's seccomp filter kills `faccessat2`,
+which Go's `os/exec.LookPath` uses, and an absolute path skips `LookPath`.
+
+The shell starts the server with the passcode on stdin. That keeps the code
+out of argv, the environment, the log, and the state file. The server writes
+only the URL, encoder, transport, viewer count, and PIDs to
+`$PREFIX/var/lib/lfa-web/<instance>.json`.
+
+Input arrives as small JSON messages on the WebSocket and is injected with
+XTEST through `python-xlib`. Pointer positions are normalized in the browser
+and scaled to the X screen, so a viewer with a different window size still
+lands on the right pixel. Modifier keys are sent as ordinary key events, so
+Shift and Ctrl behave like the physical keyboard.
+
+The passcode is 8 characters from uppercase letters and digits, generated
+from `/dev/urandom`, with at least one letter and one digit. `0/O` and `1/I`
+are excluded to reduce typing mistakes. Sessions last until the server stops;
+the cookie is `HttpOnly`, `SameSite=Strict`, and `Secure` when TLS is on.
+Failed logins are limited to five per minute per address and compared in
+constant time.
+
+`lfa web stop` and `lfa stop` terminate the server and its ffmpeg child, plus
+go2rtc when the WebRTC transport is in use. The state file records the go2rtc
+PID so a hard-killed server does not leave an orphan holding ports 1984 and
+8554. A recorded PID is only signalled when its command line still matches
+`server.py` or `go2rtc`.
+
 ## CI model
 
 ## Session wrappers
