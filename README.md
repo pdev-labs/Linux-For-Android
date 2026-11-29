@@ -88,9 +88,9 @@ Antigravity, and the CLI tools are in
 
 ## About the project
 
-Linux for Android Manager runs a graphical Linux environment on an Android
-phone without root. It is an interactive Bash script that wraps
-`proot-distro` to install and manage Linux distributions on a phone or tablet.
+Linux for Android Manager runs a Linux desktop on an Android phone or tablet
+without root. It is an interactive Bash script that wraps `proot-distro` to
+install and manage the distributions.
 
 Supported distributions:
 
