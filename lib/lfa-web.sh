@@ -347,8 +347,15 @@ lfa_web_display_ok() {  # display, e.g. :1
     if [ "${LFA_WEB_SKIP_DISPLAY:-0}" = "1" ]; then
         return 0
     fi
+    # A socket file can survive a killed server. Probe the display first so a
+    # stale socket does not send ffmpeg at a dead display.
     if command -v xdpyinfo >/dev/null 2>&1; then
         DISPLAY="$_disp" xdpyinfo >/dev/null 2>&1 && return 0
+        return 1
+    fi
+    if command -v python3 >/dev/null 2>&1 && python3 -c 'import Xlib' >/dev/null 2>&1; then
+        DISPLAY="$_disp" python3 -c 'from Xlib import display; display.Display()' >/dev/null 2>&1 && return 0
+        return 1
     fi
     for _sock in "$(lfa_web_prefix)/tmp/.X11-unix/X$_d" "/tmp/.X11-unix/X$_d"; do
         [ -S "$_sock" ] && return 0
