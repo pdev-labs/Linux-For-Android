@@ -276,7 +276,11 @@ The default transport sends H.264 over the same authenticated WebSocket that
 carries input. The browser configures a `VideoDecoder` with the SPS profile
 and level, feeds it Annex-B NAL units, and draws each `VideoFrame` to a canvas.
 Each viewer gets its own ffmpeg process, so a second viewer does not disturb
-the first. `--transport webrtc` keeps the older path:
+the first. ffmpeg omits `-video_size` unless a caller sets one, so x11grab
+reads the current screen size. Termux:X11 resizes its virtual screen when the
+Android window changes, and a size read at startup can be stale by the time a
+viewer connects. `--size WxH` adds a scale filter to the output instead of
+cropping the capture. `--transport webrtc` keeps the older path:
 
 ```
 ffmpeg -> RTSP 127.0.0.1:8554 -> go2rtc -> WebRTC/UDP :8555 -> browser

@@ -106,9 +106,11 @@
   }
 
   function drawFrame(frame) {
-    if (!canvas.width || !canvas.height) {
-      canvas.width = frame.displayWidth || cfg.width;
-      canvas.height = frame.displayHeight || cfg.height;
+    const width = frame.displayWidth || cfg.width;
+    const height = frame.displayHeight || cfg.height;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
     }
     ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
     frame.close();
@@ -140,8 +142,8 @@
     } catch (_) {
       decoder.configure(base);
     }
-    canvas.width = config.width || cfg.width;
-    canvas.height = config.height || cfg.height;
+    canvas.width = 0;
+    canvas.height = 0;
     canvas.hidden = false;
     video.hidden = true;
   }

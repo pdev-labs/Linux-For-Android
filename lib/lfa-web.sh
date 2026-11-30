@@ -621,7 +621,7 @@ lfa_web_start() {
     local _size="auto" _fps="30" _encoder="auto" _view_only=0 _http=0
     local _transport="auto"
     local _detach=0 _display=":1" _code _cert _key _scheme _pid _i _ready=0 _rc=0
-    local _statefile _pidfile _log _server _webroot _cfg _py _grab _ffmpeg _capture=""
+    local _statefile _pidfile _log _server _webroot _cfg _py _grab _ffmpeg _desc
     local -a _args=()
 
     while [ $# -gt 0 ]; do
@@ -687,18 +687,6 @@ lfa_web_start() {
         return 1
     fi
 
-    _capture="$(lfa_web_screen_size "$_display" || true)"
-    if [ -z "$_capture" ]; then
-        _capture="$_size"
-    fi
-    if [ "$_size" = "auto" ]; then
-        _size="$_capture"
-    fi
-    if [ "$_size" = "auto" ] || [ -z "$_size" ]; then
-        _size="1280x720"
-        _capture="1280x720"
-    fi
-
     if [ "$_encoder" = "auto" ]; then
         if lfa_web_has_mediacodec; then
             _encoder="mediacodec"
@@ -747,6 +735,10 @@ lfa_web_start() {
     fi
 
     if [ "$_transport" = "webrtc" ]; then
+        if [ "$_size" = "auto" ]; then
+            _size="$(lfa_web_screen_size "$_display" || true)"
+            [ -n "$_size" ] || _size="1280x720"
+        fi
         if ! lfa_web_go2rtc_ensure; then
             return 1
         fi
@@ -780,7 +772,7 @@ lfa_web_start() {
     fi
 
     _args=(--bind "$_bind" --port "$_port" --ws-port "$_wsport"
-        --display "$_display" --size "$_size" --capture-size "$_capture"
+        --display "$_display" --size "$_size"
         --fps "$_fps" --encoder "$_encoder" --transport "$_transport"
         --ffmpeg "$_ffmpeg" --grab "$_grab" --web-root "$_webroot"
         --instance "$_inst" --pidfile "$_pidfile" --statefile "$_statefile")
@@ -823,13 +815,12 @@ lfa_web_start() {
     echo "Instance: $_inst"
     echo "URL:      $_scheme://$_bind:$_port"
     echo "Passcode: $_code"
+    _desc="$_size"
+    [ "$_desc" = "auto" ] && _desc="native"
     if [ "$_encoder" = "mediacodec" ]; then
-        echo "Encoder:  h264_mediacodec (hardware, ${_size}@${_fps})"
+        echo "Encoder:  h264_mediacodec (hardware, ${_desc}@${_fps})"
     else
-        echo "Encoder:  libx264 ultrafast (${_size}@${_fps})"
-    fi
-    if [ -n "$_capture" ] && [ "$_capture" != "$_size" ]; then
-        echo "Capture:  ${_capture} scaled to ${_size}"
+        echo "Encoder:  libx264 ultrafast (${_desc}@${_fps})"
     fi
     if [ "$_transport" = "webcodecs" ]; then
         echo "Transport: H.264 over WebSocket (WebCodecs)"

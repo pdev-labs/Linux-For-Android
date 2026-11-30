@@ -850,6 +850,13 @@ connection may be blocked between the two devices; many guest Wi-Fi networks
 block client-to-client traffic. Put both devices on the same normal Wi-Fi
 network, or use the phone's hotspot and connect the viewer to it.
 
+If the player alternates between "Waiting for video" and "Connection lost.
+Reconnecting.", the WebSocket is connected but ffmpeg is exiting. The log
+usually names the reason. A common one is a capture size that no longer
+matches the screen: Termux:X11 changes its virtual screen when the Android
+window changes, so keep the Termux:X11 app open while viewing, or reconnect
+after resizing it.
+
 If video works but input does not, `python-xlib` is missing. Install it with
 `pkg install python-xlib` and restart the share. Without it the server still
 serves video; it just cannot inject XTEST events.

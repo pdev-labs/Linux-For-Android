@@ -320,14 +320,19 @@ def ffmpeg_command():
     else:
         enc = ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
                "-b:v", "4M", "-g", str(ARGS.fps), "-bf", "0", "-pix_fmt", "yuv420p"]
-    capture = getattr(ARGS, "capture_size", "") or ARGS.size
+    capture = getattr(ARGS, "capture_size", "")
     cmd = [
         ARGS.ffmpeg, "-hide_banner", "-loglevel", "warning",
         "-fflags", "nobuffer", "-flags", "low_delay",
         "-f", ARGS.grab, "-framerate", str(ARGS.fps),
-        "-video_size", capture, "-i", ARGS.display,
     ]
-    if capture != ARGS.size:
+    # Without -video_size, x11grab reads the current screen size. Termux:X11
+    # resizes its virtual screen when the Android window changes, so a size
+    # captured once at startup can be stale by the time ffmpeg runs.
+    if capture:
+        cmd += ["-video_size", capture]
+    cmd += ["-i", ARGS.display]
+    if getattr(ARGS, "scale", False):
         cmd += ["-vf", "scale=%d:%d:flags=fast_bilinear" % (ARGS.width, ARGS.height)]
     cmd += [*enc, "-flush_packets", "1", "-f", "h264", "pipe:1"]
     return cmd
@@ -668,10 +673,9 @@ def main():
     parser.add_argument("--view-only", action="store_true")
     ARGS = parser.parse_args()
     ARGS.started = int(time.time())
-    if ARGS.size in ("", "auto"):
-        ARGS.size = ARGS.capture_size or "1280x720"
-    if not ARGS.capture_size:
-        ARGS.capture_size = ARGS.size
+    ARGS.scale = ARGS.size not in ("", "auto")
+    if not ARGS.scale:
+        ARGS.size = "1280x720"
     ARGS.width, ARGS.height = (ARGS.size.split("x", 1) + ["720"])[:2]
     try:
         ARGS.width = int(ARGS.width)
