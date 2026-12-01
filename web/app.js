@@ -105,20 +105,24 @@
     }
   }
 
-  function drawFrame(frame) {
-    const width = frame.displayWidth || cfg.width;
-    const height = frame.displayHeight || cfg.height;
+  function paint(width, height, source) {
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
     }
-    ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
-    frame.close();
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
     decodedFrames += 1;
     if (!overlay.hidden) {
       setStatus("", false);
       hud.hidden = false;
     }
+  }
+
+  function drawFrame(frame) {
+    paint(frame.displayWidth || frame.width || cfg.width,
+          frame.displayHeight || frame.height || cfg.height,
+          frame);
+    frame.close();
   }
 
   function configureDecoder(config) {
@@ -174,7 +178,7 @@
       ws = null;
     }
     if (typeof VideoDecoder === "undefined") {
-      setStatus("This browser has no WebCodecs support. Use Chrome, Edge, or Safari 16.4+.", true);
+      connectMjpeg();
       return;
     }
     setStatus("Waiting for video...", true);
@@ -197,6 +201,58 @@
       setStatus("Connection lost. Reconnecting...", true);
       clearTimeout(wsTimer);
       wsTimer = setTimeout(connectWebCodecs, 2000);
+    };
+    ws.onerror = () => {
+      try { ws.close(); } catch (_) { /* already closed */ }
+    };
+  }
+
+  function connectMjpeg() {
+    clearTimeout(retryTimer);
+    retry.hidden = true;
+    if (ws) {
+      try { ws.close(); } catch (_) { /* already closed */ }
+      ws = null;
+    }
+    setStatus("Using the MJPEG fallback. Waiting for video...", true);
+    canvas.width = 0;
+    canvas.height = 0;
+    canvas.hidden = false;
+    video.hidden = true;
+    const url = cfg.wsScheme + "://" + window.location.hostname + ":" +
+      cfg.wsPort + "/?mode=mjpeg";
+    ws = new WebSocket(url);
+    ws.binaryType = "arraybuffer";
+    const img = new Image();
+    let busy = false;
+    ws.onopen = () => { control.textContent = "Control on"; };
+    ws.onmessage = (event) => {
+      if (typeof event.data === "string") {
+        let msg;
+        try { msg = JSON.parse(event.data); } catch (_) { return; }
+        if (msg.t === "error") setStatus(msg.message || "Video error", true);
+        return;
+      }
+      if (busy) return;
+      busy = true;
+      decodedBytes += event.data.byteLength;
+      const objectUrl = URL.createObjectURL(new Blob([event.data], { type: "image/jpeg" }));
+      img.onload = () => {
+        URL.revokeObjectURL(objectUrl);
+        paint(img.naturalWidth || cfg.width, img.naturalHeight || cfg.height, img);
+        busy = false;
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        busy = false;
+      };
+      img.src = objectUrl;
+    };
+    ws.onclose = () => {
+      control.textContent = "Reconnecting";
+      setStatus("Connection lost. Reconnecting...", true);
+      clearTimeout(wsTimer);
+      wsTimer = setTimeout(connectMjpeg, 2000);
     };
     ws.onerror = () => {
       try { ws.close(); } catch (_) { /* already closed */ }

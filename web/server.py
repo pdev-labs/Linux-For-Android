@@ -315,13 +315,7 @@ def codec_string(sps):
     return "avc1.42E01F"
 
 
-def ffmpeg_command():
-    if ARGS.encoder == "mediacodec":
-        enc = ["-c:v", "h264_mediacodec", "-b:v", "4M",
-               "-g", str(ARGS.fps), "-bf", "0"]
-    else:
-        enc = ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
-               "-b:v", "4M", "-g", str(ARGS.fps), "-bf", "0", "-pix_fmt", "yuv420p"]
+def ffmpeg_input():
     capture = getattr(ARGS, "capture_size", "")
     cmd = [
         ARGS.ffmpeg, "-hide_banner", "-loglevel", "warning",
@@ -340,8 +334,39 @@ def ffmpeg_command():
         # h264_mediacodec rejects odd dimensions. Termux:X11 can have an odd
         # height (for example 2103), so round down by at most one pixel.
         cmd += ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear"]
-    cmd += [*enc, "-flush_packets", "1", "-f", "h264", "pipe:1"]
     return cmd
+
+
+def ffmpeg_command():
+    if ARGS.encoder == "mediacodec":
+        enc = ["-c:v", "h264_mediacodec", "-b:v", "4M",
+               "-g", str(ARGS.fps), "-bf", "0"]
+    else:
+        enc = ["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+               "-b:v", "4M", "-g", str(ARGS.fps), "-bf", "0", "-pix_fmt", "yuv420p"]
+    return ffmpeg_input() + [*enc, "-flush_packets", "1", "-f", "h264", "pipe:1"]
+
+
+def mjpeg_command():
+    return ffmpeg_input() + [
+        "-c:v", "mjpeg", "-q:v", "7", "-pix_fmt", "yuvj420p",
+        "-flush_packets", "1", "-f", "mjpeg", "pipe:1",
+    ]
+
+
+def split_jpeg(buf):
+    """Return complete JPEG images and the unfinished tail."""
+    frames = []
+    while True:
+        start = buf.find(b"\xff\xd8")
+        if start < 0:
+            return frames, b""
+        end = buf.find(b"\xff\xd9", start + 2)
+        if end < 0:
+            return frames, buf[start:]
+        frames.append(buf[start:end + 2])
+        buf = buf[end + 2:]
+
 
 
 async def drain_stderr(stream):
@@ -432,6 +457,54 @@ async def video_loop(websocket):
             pass
 
 
+async def mjpeg_loop(websocket):
+    proc = None
+    stderr_task = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *mjpeg_command(),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stderr_task = asyncio.create_task(drain_stderr(proc.stderr))
+        buf = b""
+        frames = 0
+        while True:
+            chunk = await proc.stdout.read(65536)
+            if not chunk:
+                break
+            buf += chunk
+            images, buf = split_jpeg(buf)
+            for image in images:
+                await websocket.send(image)
+                frames += 1
+        if frames:
+            log("mjpeg stream ended")
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        log("mjpeg: %s" % exc)
+    finally:
+        if proc is not None:
+            try:
+                proc.terminate()
+            except ProcessLookupError:
+                pass
+            try:
+                await asyncio.wait_for(proc.wait(), 5)
+            except asyncio.TimeoutError:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+        if stderr_task is not None:
+            stderr_task.cancel()
+        try:
+            await websocket.close()
+        except Exception:
+            pass
+
+
 async def input_loop(websocket):
     async for message in websocket:
         if ARGS.view_only or isinstance(message, bytes):
@@ -460,9 +533,17 @@ async def ws_handler(websocket, *_):
         count = VIEWERS
     state_write()
     log("viewer joined (%d active)" % count)
+    path = ""
+    if request is not None:
+        path = getattr(request, "path", "") or ""
+    else:
+        path = getattr(websocket, "path", "") or ""
+    mode = (parse_qs(urlsplit(path).query).get("mode", [""])[0] or ARGS.transport)
     tasks = [asyncio.create_task(input_loop(websocket))]
-    if ARGS.transport == "webcodecs":
+    if mode == "webcodecs":
         tasks.append(asyncio.create_task(video_loop(websocket)))
+    elif mode == "mjpeg":
+        tasks.append(asyncio.create_task(mjpeg_loop(websocket)))
     try:
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:

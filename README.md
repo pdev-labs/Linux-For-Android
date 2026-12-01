@@ -725,8 +725,10 @@ capture to that output size, which is useful on a large desktop. The phone's
 hardware encoder keeps CPU use low, and the browser decodes H.264 with its own
 hardware path when it has one.
 
-WebCodecs needs Chrome 94+, Edge 94+, or Safari 16.4+. Firefox support depends
-on the build. The viewer page says so when the browser lacks the API.
+WebCodecs gives the lowest latency and needs Chrome 94+, Edge 94+, or Safari
+16.4+. Firefox support depends on the build. A browser without WebCodecs
+automatically gets an MJPEG fallback, which works in every browser but uses
+more bandwidth. Use a WebCodecs browser when you can.
 
 `lfa web doctor` checks ffmpeg's X11 capture input (`x11grab` or `xcbgrab`)
 and H.264 encoders, the Python `websockets` and `python-xlib` modules, the

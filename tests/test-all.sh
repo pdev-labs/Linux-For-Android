@@ -2571,6 +2571,12 @@ assert cmd[0] == "/x/ffmpeg"
 assert "x11grab" in cmd
 assert "h264_mediacodec" in cmd
 assert cmd[-1] == "pipe:1"
+mj = mod.mjpeg_command()
+assert "mjpeg" in mj
+assert mj[-1] == "pipe:1"
+frames, rest = mod.split_jpeg(b"\xff\xd8abc\xff\xd9\xff\xd8de")
+assert frames == [b"\xff\xd8abc\xff\xd9"], frames
+assert rest == b"\xff\xd8de", rest
 PY
 then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y14 WebCodecs NAL/ffmpeg helpers"; fi
 

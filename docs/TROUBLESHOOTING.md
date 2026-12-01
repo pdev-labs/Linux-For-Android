@@ -838,10 +838,9 @@ accept the warning once. The certificate is self-signed and names the phone's
 Wi-Fi address. A browser that still refuses it can use `--http` on a trusted
 network.
 
-If the page says the browser has no WebCodecs support, use Chrome 94+, Edge
-94+, or Safari 16.4+. Firefox support depends on the build. The WebRTC
-transport works in browsers without WebCodecs, but needs the phone-side go2rtc
-path.
+A browser without WebCodecs gets an MJPEG fallback automatically. It works in
+every browser, but it sends more data than H.264. If it feels slow, switch to
+Chrome 94+, Edge 94+, or Safari 16.4+ for the WebCodecs path.
 
 If the page loads but video stays black, check the phone log at
 `$PREFIX/var/lib/lfa-web/lfa-web-<instance>.log`. An ffmpeg error there means

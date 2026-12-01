@@ -275,6 +275,10 @@ Termux:X11 or Xvnc :1
 The default transport sends H.264 over the same authenticated WebSocket that
 carries input. The browser configures a `VideoDecoder` with the SPS profile
 and level, feeds it Annex-B NAL units, and draws each `VideoFrame` to a canvas.
+A browser without WebCodecs asks for `?mode=mjpeg` on the same socket; the
+server then runs ffmpeg's `mjpeg` encoder and sends complete JPEG images,
+which the player draws through an `<img>` element. The fallback works
+everywhere but spends more bandwidth than H.264.
 Each viewer gets its own ffmpeg process, so a second viewer does not disturb
 the first. ffmpeg omits `-video_size` unless a caller sets one, so x11grab
 reads the current screen size. Termux:X11 resizes its virtual screen when the
