@@ -293,7 +293,6 @@
 
   window.addEventListener("keydown", (ev) => {
     if (cfg.viewOnly) return;
-    if (document.activeElement && document.activeElement.tagName === "BUTTON") return;
     if (ev.key === "Escape" && document.fullscreenElement) return;
     if (ev.metaKey) return;
     if (ev.ctrlKey && (ev.key === "F11" || ev.key === "F12")) return;
@@ -316,6 +315,7 @@
   });
 
   full.addEventListener("click", async () => {
+    full.blur();
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
       else await stage.requestFullscreen();
@@ -358,7 +358,10 @@
   }
 
   setInterval(stats, 1000);
-  retry.addEventListener("click", reconnect);
+  retry.addEventListener("click", () => {
+    retry.blur();
+    reconnect();
+  });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && cfg.transport === "webrtc" && pc &&
         pc.connectionState === "failed") {

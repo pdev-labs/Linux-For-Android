@@ -51,6 +51,8 @@ HTTPD = None
 GO2RTC = None
 TMPDIR = None
 X11 = None
+X11_LOCK = threading.Lock()
+X11_WARN_AT = 0.0
 SCREEN_W = 1280
 SCREEN_H = 720
 PLAYER_HTML = b""
@@ -334,6 +336,10 @@ def ffmpeg_command():
     cmd += ["-i", ARGS.display]
     if getattr(ARGS, "scale", False):
         cmd += ["-vf", "scale=%d:%d:flags=fast_bilinear" % (ARGS.width, ARGS.height)]
+    else:
+        # h264_mediacodec rejects odd dimensions. Termux:X11 can have an odd
+        # height (for example 2103), so round down by at most one pixel.
+        cmd += ["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=fast_bilinear"]
     cmd += [*enc, "-flush_packets", "1", "-f", "h264", "pipe:1"]
     return cmd
 
@@ -470,6 +476,26 @@ async def ws_handler(websocket, *_):
         log("viewer left (%d active)" % count)
 
 
+def x11_open():
+    """Open (or reopen) the X display used for XTEST input."""
+    global X11, SCREEN_W, SCREEN_H, X11_WARN_AT
+    if xdisplay is None:
+        return False
+    try:
+        X11 = xdisplay.Display(ARGS.display)
+        SCREEN_W = X11.screen().width_in_pixels
+        SCREEN_H = X11.screen().height_in_pixels
+        X11_WARN_AT = 0.0
+        return True
+    except Exception as exc:
+        now = time.time()
+        if now - X11_WARN_AT > 30:
+            log("X11 input unavailable: %s" % exc)
+            X11_WARN_AT = now
+        X11 = None
+        return False
+
+
 def keycode(event):
     if X11 is None or XK is None:
         return 0
@@ -501,41 +527,61 @@ def keycode(event):
     return X11.keysym_to_keycode(sym)
 
 
-def inject(event):
-    if X11 is None or xtest is None:
-        return
+def _inject(event):
     kind = event.get("t")
-    try:
-        if kind == "m":
-            x = int(float(event.get("x", 0)) * (SCREEN_W - 1))
-            y = int(float(event.get("y", 0)) * (SCREEN_H - 1))
-            x = max(0, min(SCREEN_W - 1, x))
-            y = max(0, min(SCREEN_H - 1, y))
-            xtest.fake_input(X11, X.MotionNotify, x=x, y=y)
-        elif kind == "b":
-            button = int(event.get("button", 1))
-            if 1 <= button <= 9:
-                xtest.fake_input(
-                    X11, X.ButtonPress if event.get("down") else X.ButtonRelease, button
-                )
-        elif kind == "w":
-            dy = float(event.get("dy", 0))
-            dx = float(event.get("dx", 0))
-            if dy:
-                button = 4 if dy < 0 else 5
-                xtest.fake_input(X11, X.ButtonPress, button)
-                xtest.fake_input(X11, X.ButtonRelease, button)
-            if dx:
-                button = 6 if dx < 0 else 7
-                xtest.fake_input(X11, X.ButtonPress, button)
-                xtest.fake_input(X11, X.ButtonRelease, button)
-        elif kind in ("kd", "ku"):
-            code = keycode(event)
-            if code:
-                xtest.fake_input(X11, X.KeyPress if kind == "kd" else X.KeyRelease, code)
-        X11.sync()
-    except Exception:
-        pass
+    if kind == "m":
+        # Read the root geometry for every move. Termux:X11 resizes its
+        # virtual screen, and stale dimensions put the pointer in the wrong
+        # place (or outside the screen).
+        geom = X11.screen().root.get_geometry()
+        width, height = geom.width, geom.height
+        x = int(float(event.get("x", 0)) * (width - 1))
+        y = int(float(event.get("y", 0)) * (height - 1))
+        x = max(0, min(width - 1, x))
+        y = max(0, min(height - 1, y))
+        xtest.fake_input(X11, X.MotionNotify, x=x, y=y)
+    elif kind == "b":
+        button = int(event.get("button", 1))
+        if 1 <= button <= 9:
+            xtest.fake_input(
+                X11, X.ButtonPress if event.get("down") else X.ButtonRelease, button
+            )
+    elif kind == "w":
+        dy = float(event.get("dy", 0))
+        dx = float(event.get("dx", 0))
+        if dy:
+            button = 4 if dy < 0 else 5
+            xtest.fake_input(X11, X.ButtonPress, button)
+            xtest.fake_input(X11, X.ButtonRelease, button)
+        if dx:
+            button = 6 if dx < 0 else 7
+            xtest.fake_input(X11, X.ButtonPress, button)
+            xtest.fake_input(X11, X.ButtonRelease, button)
+    elif kind in ("kd", "ku"):
+        code = keycode(event)
+        if code:
+            xtest.fake_input(X11, X.KeyPress if kind == "kd" else X.KeyRelease, code)
+
+
+def inject(event):
+    global X11
+    if xtest is None:
+        return
+    with X11_LOCK:
+        if X11 is None and not x11_open():
+            return
+        try:
+            _inject(event)
+            X11.sync()
+        except Exception:
+            # The desktop may have been restarted after the share started.
+            X11 = None
+            if x11_open():
+                try:
+                    _inject(event)
+                    X11.sync()
+                except Exception:
+                    X11 = None
 
 
 def children(pid):
@@ -676,12 +722,16 @@ def main():
     ARGS.scale = ARGS.size not in ("", "auto")
     if not ARGS.scale:
         ARGS.size = "1280x720"
-    ARGS.width, ARGS.height = (ARGS.size.split("x", 1) + ["720"])[:2]
     try:
-        ARGS.width = int(ARGS.width)
-        ARGS.height = int(ARGS.height)
+        _w, _h = ARGS.size.split("x", 1)
+        ARGS.width = max(2, int(_w))
+        ARGS.height = max(2, int(_h))
     except ValueError:
         ARGS.width, ARGS.height = 1280, 720
+    # h264_mediacodec rejects odd dimensions (crop_bottom must be even).
+    ARGS.width -= ARGS.width % 2
+    ARGS.height -= ARGS.height % 2
+    ARGS.size = "%dx%d" % (ARGS.width, ARGS.height)
 
     PASSCODE = sys.stdin.readline().strip()
     if not PASSCODE:
@@ -708,13 +758,7 @@ def main():
         return 1
 
     if xdisplay is not None:
-        try:
-            X11 = xdisplay.Display(ARGS.display)
-            SCREEN_W = X11.screen().width_in_pixels
-            SCREEN_H = X11.screen().height_in_pixels
-        except Exception as exc:
-            log("X11 input unavailable: %s" % exc)
-            X11 = None
+        x11_open()
 
     try:
         if ARGS.transport == "webrtc" and not start_go2rtc():
