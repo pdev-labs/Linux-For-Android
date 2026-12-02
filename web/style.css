@@ -88,6 +88,7 @@ body.player { overflow: hidden; }
   place-items: center;
   touch-action: none;
   user-select: none;
+  overflow: hidden;
 }
 
 #screen, .screen {

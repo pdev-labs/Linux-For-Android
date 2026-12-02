@@ -25,7 +25,8 @@ tag names, define the order. See the table at the bottom.
   works on Android. A browser without WebCodecs gets an MJPEG fallback.
   Phone and tablet viewers get a floating touch panel with a relative
   touchpad, tap-to-position, mouse buttons, hold-drag, scrolling, and an
-  on-screen keyboard. `--transport webrtc` uses go2rtc v1.9.15, downloaded on
+  on-screen keyboard. The panel also has Fit, Stretch, Fill, and 1:1 screen
+  modes with zoom. `--transport webrtc` uses go2rtc v1.9.15, downloaded on
   first use after a SHA-256 check. Video uses `h264_mediacodec` when ffmpeg
   supports it and falls back to `libx264 -preset ultrafast -tune zerolatency`.
   The passcode stays in memory, and the only LAN listener is the Python

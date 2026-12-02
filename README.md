@@ -740,7 +740,9 @@ more bandwidth. Use a WebCodecs browser when you can.
 A phone or tablet viewer shows a floating menu button. The touch panel
 switches between a relative touchpad and tap-to-position pointer mode, and
 adds left, right, and middle click, hold-drag, scrolling, arrow and modifier
-keys, plus a text field that opens the on-screen keyboard.
+keys, plus a text field that opens the on-screen keyboard. It also has Fit,
+Stretch, Fill, and 1:1 screen modes with a zoom control. The screen mode is
+remembered in the browser.
 
 `lfa web doctor` checks ffmpeg's X11 capture input (`x11grab` or `xcbgrab`)
 and H.264 encoders, the Python `websockets` and `python-xlib` modules, the

@@ -31,11 +31,28 @@
   const touchDrag = document.getElementById("touch-drag");
   const softInput = document.getElementById("soft-input");
   const touchStatus = document.getElementById("touch-status");
+  const zoomLabel = document.getElementById("zoom-label");
+  const zoomOut = document.getElementById("zoom-out");
+  const zoomIn = document.getElementById("zoom-in");
+  const zoomReset = document.getElementById("zoom-reset");
 
   const isTouch = navigator.maxTouchPoints > 0 ||
     (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
   if (isTouch) body.classList.add("touch");
   let pointerMode = isTouch ? "touchpad" : "absolute";
+
+  let viewMode = "fit";
+  let zoom = 1;
+  try {
+    const savedView = localStorage.getItem("lfa.view");
+    if (["fit", "stretch", "fill", "native"].includes(savedView)) {
+      viewMode = savedView;
+    }
+    const savedZoom = parseFloat(localStorage.getItem("lfa.zoom") || "1");
+    if (Number.isFinite(savedZoom) && savedZoom >= 0.5 && savedZoom <= 2) {
+      zoom = savedZoom;
+    }
+  } catch (_) { /* storage can be blocked */ }
 
   let pc = null;
   let ws = null;
@@ -94,6 +111,8 @@
       video.hidden = false;
       canvas.hidden = true;
       video.play().catch(() => { /* autoplay is allowed because muted */ });
+      video.addEventListener("loadedmetadata", applyViewMode, { once: true });
+      applyViewMode();
     };
     pc.onconnectionstatechange = () => {
       const state = pc ? pc.connectionState : "closed";
@@ -123,11 +142,13 @@
   }
 
   function paint(width, height, source) {
-    if (canvas.width !== width || canvas.height !== height) {
+    const changed = canvas.width !== width || canvas.height !== height;
+    if (changed) {
       canvas.width = width;
       canvas.height = height;
     }
     ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    if (changed) applyViewMode();
     decodedFrames += 1;
     if (!overlay.hidden) {
       setStatus("", false);
@@ -167,6 +188,7 @@
     canvas.height = 0;
     canvas.hidden = false;
     video.hidden = true;
+    applyViewMode();
   }
 
   function handleVideo(data) {
@@ -236,6 +258,7 @@
     canvas.height = 0;
     canvas.hidden = false;
     video.hidden = true;
+    applyViewMode();
     const url = cfg.wsScheme + "://" + window.location.hostname + ":" +
       cfg.wsPort + "/?mode=mjpeg";
     ws = new WebSocket(url);
@@ -310,19 +333,51 @@
     ws.send(JSON.stringify(event));
   }
 
-  function contentRect() {
+  function frameSize() {
+    if (!canvas.hidden) {
+      return [canvas.width || cfg.width, canvas.height || cfg.height];
+    }
+    return [video.videoWidth || cfg.width, video.videoHeight || cfg.height];
+  }
+
+  function applyViewMode() {
+    const el = canvas.hidden ? video : canvas;
+    const [vw, vh] = frameSize();
+    if (!el || !vw || !vh) return;
     const rect = stage.getBoundingClientRect();
-    const vw = canvas.hidden ? (video.videoWidth || cfg.width) : (canvas.width || cfg.width);
-    const vh = canvas.hidden ? (video.videoHeight || cfg.height) : (canvas.height || cfg.height);
-    const scale = Math.min(rect.width / Math.max(1, vw), rect.height / Math.max(1, vh));
-    const width = vw * scale;
-    const height = vh * scale;
-    return {
-      left: rect.left + (rect.width - width) / 2,
-      top: rect.top + (rect.height - height) / 2,
-      width,
-      height
-    };
+    let width;
+    let height;
+    if (viewMode === "stretch") {
+      width = rect.width;
+      height = rect.height;
+    } else if (viewMode === "fill") {
+      const scale = Math.max(rect.width / vw, rect.height / vh);
+      width = vw * scale;
+      height = vh * scale;
+    } else if (viewMode === "native") {
+      width = vw;
+      height = vh;
+    } else {
+      const scale = Math.min(rect.width / vw, rect.height / vh);
+      width = vw * scale;
+      height = vh * scale;
+    }
+    width *= zoom;
+    height *= zoom;
+    el.style.width = width + "px";
+    el.style.height = height + "px";
+    el.style.objectFit = "fill";
+    el.style.position = "absolute";
+    el.style.left = "50%";
+    el.style.top = "50%";
+    el.style.transform = "translate(-50%, -50%)";
+    if (zoomLabel) zoomLabel.textContent = Math.round(zoom * 100) + "%";
+  }
+
+  function contentRect() {
+    const el = canvas.hidden ? video : canvas;
+    const rect = el.getBoundingClientRect();
+    return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
   }
 
   function norm(ev) {
@@ -474,6 +529,35 @@
       button.blur();
     });
   });
+
+  const viewButtons = panel.querySelectorAll("[data-view]");
+
+  function setView(mode) {
+    viewMode = mode;
+    viewButtons.forEach((button) => {
+      button.classList.toggle("active", button.dataset.view === mode);
+    });
+    try { localStorage.setItem("lfa.view", mode); } catch (_) { /* blocked */ }
+    applyViewMode();
+  }
+
+  viewButtons.forEach((button) => {
+    button.addEventListener("click", () => {
+      setView(button.dataset.view);
+      button.blur();
+    });
+    button.classList.toggle("active", button.dataset.view === viewMode);
+  });
+
+  function setZoom(value) {
+    zoom = Math.min(2, Math.max(0.5, Math.round(value * 100) / 100));
+    try { localStorage.setItem("lfa.zoom", String(zoom)); } catch (_) { /* blocked */ }
+    applyViewMode();
+  }
+
+  zoomOut.addEventListener("click", () => { setZoom(zoom - 0.25); zoomOut.blur(); });
+  zoomIn.addEventListener("click", () => { setZoom(zoom + 0.25); zoomIn.blur(); });
+  zoomReset.addEventListener("click", () => { setZoom(1); zoomReset.blur(); });
 
   panel.querySelectorAll("[data-button]").forEach((button) => {
     button.addEventListener("click", () => {
@@ -712,6 +796,10 @@
       connectVideo();
     }
   });
+
+  applyViewMode();
+  window.addEventListener("resize", applyViewMode);
+  document.addEventListener("fullscreenchange", applyViewMode);
 
   if (cfg.transport === "webcodecs") {
     connectWebCodecs();
