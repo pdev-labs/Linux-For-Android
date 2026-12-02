@@ -240,8 +240,29 @@
       cfg.wsPort + "/?mode=mjpeg";
     ws = new WebSocket(url);
     ws.binaryType = "arraybuffer";
-    const img = new Image();
     let busy = false;
+    const showJpeg = (data) => {
+      if (typeof createImageBitmap === "function") {
+        createImageBitmap(new Blob([data], { type: "image/jpeg" })).then((bitmap) => {
+          paint(bitmap.width, bitmap.height, bitmap);
+          bitmap.close();
+          busy = false;
+        }).catch(() => { busy = false; });
+        return;
+      }
+      const objectUrl = URL.createObjectURL(new Blob([data], { type: "image/jpeg" }));
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(objectUrl);
+        paint(img.naturalWidth || cfg.width, img.naturalHeight || cfg.height, img);
+        busy = false;
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        busy = false;
+      };
+      img.src = objectUrl;
+    };
     ws.onopen = () => { setControl("Control on"); };
     ws.onmessage = (event) => {
       if (typeof event.data === "string") {
@@ -253,17 +274,7 @@
       if (busy) return;
       busy = true;
       decodedBytes += event.data.byteLength;
-      const objectUrl = URL.createObjectURL(new Blob([event.data], { type: "image/jpeg" }));
-      img.onload = () => {
-        URL.revokeObjectURL(objectUrl);
-        paint(img.naturalWidth || cfg.width, img.naturalHeight || cfg.height, img);
-        busy = false;
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(objectUrl);
-        busy = false;
-      };
-      img.src = objectUrl;
+      showJpeg(event.data);
     };
     ws.onclose = () => {
       setControl("Reconnecting");

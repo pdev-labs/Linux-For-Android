@@ -720,10 +720,17 @@ lfa web start -i ubuntu --transport webrtc
 
 `--encoder auto` (the default) picks `h264_mediacodec` when ffmpeg reports it
 and falls back to `libx264 -preset ultrafast -tune zerolatency`. The default
-captures the whole display at 30 fps and about 4 Mbps. `--size WxH` scales the
-capture to that output size, which is useful on a large desktop. The phone's
-hardware encoder keeps CPU use low, and the browser decodes H.264 with its own
-hardware path when it has one.
+captures the whole display at 30 fps. `--size WxH` scales the capture to that
+output size, which is useful on a large desktop. The phone's hardware encoder
+keeps CPU use low, and the browser decodes H.264 with its own hardware path
+when it has one.
+
+The MJPEG fallback keeps up at 60 fps when you ask for it. On the test phone's
+hotspot, `--size 1280x720 --fps 60` used about 8 Mbps and
+`--size 960x540 --fps 60` about 6 Mbps. The H.264 path uses much less
+bandwidth for the same picture. The viewer HUD shows the actual frame rate and
+bitrate, so you can tune `--size` and `--fps` against what the viewer can
+decode.
 
 WebCodecs gives the lowest latency and needs Chrome 94+, Edge 94+, or Safari
 16.4+. Firefox support depends on the build. A browser without WebCodecs
