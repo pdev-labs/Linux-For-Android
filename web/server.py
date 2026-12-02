@@ -60,7 +60,7 @@ CSP = (
     "default-src 'self'; "
     "connect-src 'self' ws: wss:; "
     "media-src 'self' blob:; "
-    "img-src 'self' data:; "
+    "img-src 'self' data: blob:; "
     "style-src 'self'; "
     "script-src 'self'; "
     "base-uri 'none'; "
