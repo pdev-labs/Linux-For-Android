@@ -307,7 +307,10 @@ Input arrives as small JSON messages on the WebSocket and is injected with
 XTEST through `python-xlib`. Pointer positions are normalized in the browser
 and scaled to the X screen, so a viewer with a different window size still
 lands on the right pixel. Modifier keys are sent as ordinary key events, so
-Shift and Ctrl behave like the physical keyboard.
+Shift and Ctrl behave like the physical keyboard. Touch viewers get a
+relative touchpad mode (`mr` deltas), a tap-to-position mode, mouse buttons, a
+hold-drag latch, and an on-screen keyboard whose text is translated into key
+presses.
 
 The passcode is 8 characters from uppercase letters and digits, generated
 from `/dev/urandom`, with at least one letter and one digit. `0/O` and `1/I`

@@ -24,6 +24,18 @@
   const hudRate = document.getElementById("hud-rate");
   const full = document.getElementById("full");
   const control = document.getElementById("control");
+  const menu = document.getElementById("menu");
+  const panel = document.getElementById("touch-panel");
+  const touchClose = document.getElementById("touch-close");
+  const touchFull = document.getElementById("touch-full");
+  const touchDrag = document.getElementById("touch-drag");
+  const softInput = document.getElementById("soft-input");
+  const touchStatus = document.getElementById("touch-status");
+
+  const isTouch = navigator.maxTouchPoints > 0 ||
+    (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+  if (isTouch) body.classList.add("touch");
+  let pointerMode = isTouch ? "touchpad" : "absolute";
 
   let pc = null;
   let ws = null;
@@ -39,6 +51,11 @@
   function setStatus(text, show) {
     statusEl.textContent = text;
     overlay.hidden = !show;
+  }
+
+  function setControl(text) {
+    control.textContent = text;
+    if (touchStatus) touchStatus.textContent = text;
   }
 
   function reconnect() {
@@ -185,7 +202,7 @@
     const url = cfg.wsScheme + "://" + window.location.hostname + ":" + cfg.wsPort + "/";
     ws = new WebSocket(url);
     ws.binaryType = "arraybuffer";
-    ws.onopen = () => { control.textContent = "Control on"; };
+    ws.onopen = () => { setControl("Control on"); };
     ws.onmessage = (event) => {
       if (typeof event.data === "string") {
         let msg;
@@ -197,7 +214,7 @@
       }
     };
     ws.onclose = () => {
-      control.textContent = "Reconnecting";
+      setControl("Reconnecting");
       setStatus("Connection lost. Reconnecting...", true);
       clearTimeout(wsTimer);
       wsTimer = setTimeout(connectWebCodecs, 2000);
@@ -225,7 +242,7 @@
     ws.binaryType = "arraybuffer";
     const img = new Image();
     let busy = false;
-    ws.onopen = () => { control.textContent = "Control on"; };
+    ws.onopen = () => { setControl("Control on"); };
     ws.onmessage = (event) => {
       if (typeof event.data === "string") {
         let msg;
@@ -249,7 +266,7 @@
       img.src = objectUrl;
     };
     ws.onclose = () => {
-      control.textContent = "Reconnecting";
+      setControl("Reconnecting");
       setStatus("Connection lost. Reconnecting...", true);
       clearTimeout(wsTimer);
       wsTimer = setTimeout(connectMjpeg, 2000);
@@ -261,15 +278,15 @@
 
   function connectInput() {
     if (cfg.viewOnly) {
-      control.textContent = "View only";
+      setControl("View only");
       return;
     }
     clearTimeout(wsTimer);
     const url = cfg.wsScheme + "://" + window.location.hostname + ":" + cfg.wsPort + "/";
     ws = new WebSocket(url);
-    ws.onopen = () => { control.textContent = "Control on"; };
+    ws.onopen = () => { setControl("Control on"); };
     ws.onclose = () => {
-      control.textContent = "Control reconnecting";
+      setControl("Control reconnecting");
       wsTimer = setTimeout(connectInput, 2000);
     };
     ws.onerror = () => {
@@ -307,6 +324,9 @@
   const buttons = { 0: 1, 1: 2, 2: 3 };
   const pressed = new Set();
   const surfaces = [video, canvas];
+  const activePointers = new Map();
+  let tap = null;
+  let dragging = false;
 
   function release(ev) {
     if (cfg.viewOnly) return;
@@ -317,10 +337,59 @@
     }
   }
 
+  function touchpadMode(ev) {
+    return pointerMode === "touchpad" && ev.pointerType !== "mouse";
+  }
+
+  function touchpadDown(surface, ev) {
+    try { surface.setPointerCapture(ev.pointerId); } catch (_) { /* touch */ }
+    activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (activePointers.size === 1) {
+      tap = { id: ev.pointerId, time: Date.now(), moved: 0 };
+    } else {
+      tap = null;
+    }
+  }
+
+  function touchpadMove(ev) {
+    const prev = activePointers.get(ev.pointerId);
+    if (!prev) return;
+    const dx = ev.clientX - prev.x;
+    const dy = ev.clientY - prev.y;
+    activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (tap) tap.moved += Math.abs(dx) + Math.abs(dy);
+    if (activePointers.size >= 2) {
+      send({ t: "w", dy: dy * 4, dx: 0 });
+      return;
+    }
+    if (!dx && !dy) return;
+    const rect = contentRect();
+    const scale = 1.7;
+    send({
+      t: "mr",
+      dx: (dx * scale) / Math.max(1, rect.width),
+      dy: (dy * scale) / Math.max(1, rect.height)
+    });
+  }
+
+  function touchpadUp(ev) {
+    activePointers.delete(ev.pointerId);
+    if (tap && tap.id === ev.pointerId && tap.moved < 8 &&
+        Date.now() - tap.time < 350) {
+      send({ t: "b", button: 1, down: true });
+      send({ t: "b", button: 1, down: false });
+    }
+    if (activePointers.size === 0) tap = null;
+  }
+
   for (const surface of surfaces) {
     surface.addEventListener("pointerdown", (ev) => {
       if (cfg.viewOnly) return;
       ev.preventDefault();
+      if (touchpadMode(ev)) {
+        touchpadDown(surface, ev);
+        return;
+      }
       try { surface.setPointerCapture(ev.pointerId); } catch (_) { /* touch */ }
       const [x, y] = norm(ev);
       send({ t: "m", x, y });
@@ -331,12 +400,30 @@
 
     surface.addEventListener("pointermove", (ev) => {
       if (cfg.viewOnly) return;
+      if (touchpadMode(ev)) {
+        ev.preventDefault();
+        touchpadMove(ev);
+        return;
+      }
       const [x, y] = norm(ev);
       send({ t: "m", x, y });
     });
 
-    surface.addEventListener("pointerup", release);
-    surface.addEventListener("pointercancel", release);
+    surface.addEventListener("pointerup", (ev) => {
+      if (touchpadMode(ev)) {
+        touchpadUp(ev);
+      } else {
+        release(ev);
+      }
+    });
+    surface.addEventListener("pointercancel", (ev) => {
+      if (touchpadMode(ev)) {
+        activePointers.delete(ev.pointerId);
+        tap = null;
+      } else {
+        release(ev);
+      }
+    });
     surface.addEventListener("contextmenu", (ev) => ev.preventDefault());
     surface.addEventListener("wheel", (ev) => {
       if (cfg.viewOnly) return;
@@ -345,10 +432,182 @@
     }, { passive: false });
   }
 
+  const latched = new Set();
+
+  function setPanel(open) {
+    panel.hidden = !open;
+    menu.setAttribute("aria-expanded", open ? "true" : "false");
+    if (!open && dragging) {
+      dragging = false;
+      send({ t: "b", button: 1, down: false });
+      touchDrag.textContent = "Hold drag";
+      touchDrag.classList.remove("active");
+    }
+  }
+
+  menu.addEventListener("click", () => {
+    setPanel(panel.hidden);
+    menu.blur();
+  });
+  touchClose.addEventListener("click", () => {
+    setPanel(false);
+    touchClose.blur();
+  });
+
+  panel.querySelectorAll("[data-mode]").forEach((button) => {
+    button.addEventListener("click", () => {
+      pointerMode = button.dataset.mode;
+      panel.querySelectorAll("[data-mode]").forEach((other) => {
+        other.classList.toggle("active", other === button);
+      });
+      button.blur();
+    });
+  });
+
+  panel.querySelectorAll("[data-button]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const number = Number(button.dataset.button);
+      send({ t: "b", button: number, down: true });
+      send({ t: "b", button: number, down: false });
+      button.blur();
+    });
+  });
+
+  panel.querySelectorAll("[data-wheel]").forEach((button) => {
+    button.addEventListener("click", () => {
+      send({ t: "w", dy: Number(button.dataset.wheel), dx: 0 });
+      button.blur();
+    });
+  });
+
+  function sendKeyTap(key) {
+    send({ t: "kd", key });
+    send({ t: "ku", key });
+  }
+
+  let keepKeyboard = false;
+
+  function rememberKeyboard(button) {
+    button.addEventListener("pointerdown", () => {
+      keepKeyboard = document.activeElement === softInput;
+    });
+  }
+
+  function restoreKeyboard() {
+    if (!keepKeyboard) return;
+    keepKeyboard = false;
+    try { softInput.focus({ preventScroll: true }); } catch (_) { softInput.focus(); }
+  }
+
+  panel.querySelectorAll("[data-key]").forEach((button) => {
+    rememberKeyboard(button);
+    button.addEventListener("click", () => {
+      sendKeyTap(button.dataset.key);
+      button.blur();
+      restoreKeyboard();
+    });
+  });
+
+  function updateMods() {
+    panel.querySelectorAll("[data-mod]").forEach((button) => {
+      button.classList.toggle("on", latched.has(button.dataset.mod));
+    });
+  }
+
+  panel.querySelectorAll("[data-mod]").forEach((button) => {
+    rememberKeyboard(button);
+    button.addEventListener("click", () => {
+      const mod = button.dataset.mod;
+      if (latched.has(mod)) latched.delete(mod);
+      else latched.add(mod);
+      updateMods();
+      button.blur();
+      restoreKeyboard();
+    });
+  });
+
+  touchDrag.addEventListener("click", () => {
+    dragging = !dragging;
+    send({ t: "b", button: 1, down: dragging });
+    touchDrag.textContent = dragging ? "Release drag" : "Hold drag";
+    touchDrag.classList.toggle("active", dragging);
+    touchDrag.blur();
+  });
+
+  function needsShift(ch) {
+    return /[A-Z]/.test(ch) || "~!@#$%^&*()_+{}|:\"<>?".includes(ch);
+  }
+
+  function sendChar(ch) {
+    if (ch === "\n" || ch === "\r") {
+      sendKeyTap("Enter");
+      return;
+    }
+    const mods = [];
+    if (latched.has("Control")) mods.push("Control");
+    if (latched.has("Alt")) mods.push("Alt");
+    if (latched.has("Shift") || needsShift(ch)) mods.push("Shift");
+    for (const mod of mods) send({ t: "kd", key: mod });
+    send({ t: "kd", key: ch });
+    send({ t: "ku", key: ch });
+    for (const mod of mods.slice().reverse()) send({ t: "ku", key: mod });
+    latched.clear();
+    updateMods();
+  }
+
+  const SENTINEL = "\u200b";
+  let composing = false;
+
+  function resetSoftInput() {
+    softInput.value = SENTINEL;
+  }
+
+  softInput.value = "";
+  softInput.addEventListener("focus", () => {
+    resetSoftInput();
+    setTimeout(() => softInput.scrollIntoView({ block: "center" }), 250);
+  });
+  softInput.addEventListener("blur", () => { softInput.value = ""; });
+  softInput.addEventListener("compositionstart", () => { composing = true; });
+  softInput.addEventListener("compositionend", (ev) => {
+    composing = false;
+    const text = ev.data || softInput.value.split(SENTINEL).join("");
+    for (const ch of text) sendChar(ch);
+    resetSoftInput();
+  });
+  softInput.addEventListener("beforeinput", (ev) => {
+    if (composing) return;
+    if (ev.inputType === "insertText") {
+      for (const ch of (ev.data || "")) sendChar(ch);
+      ev.preventDefault();
+      resetSoftInput();
+    } else if (ev.inputType === "deleteContentBackward") {
+      sendKeyTap("BackSpace");
+      ev.preventDefault();
+      resetSoftInput();
+    } else if (ev.inputType === "insertLineBreak" ||
+               ev.inputType === "insertParagraph") {
+      sendKeyTap("Enter");
+      ev.preventDefault();
+      resetSoftInput();
+    }
+  });
+  softInput.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      sendKeyTap("Enter");
+      ev.preventDefault();
+    } else if (ev.key === "Backspace" && softInput.value === SENTINEL) {
+      sendKeyTap("BackSpace");
+      ev.preventDefault();
+    }
+  });
+
   const keys = new Set();
 
   window.addEventListener("keydown", (ev) => {
     if (cfg.viewOnly) return;
+    if (ev.target === softInput) return;
+    if (ev.target instanceof Element && ev.target.closest("#touch-panel")) return;
     if (ev.key === "Escape" && document.fullscreenElement) return;
     if (ev.metaKey) return;
     if (ev.ctrlKey && (ev.key === "F11" || ev.key === "F12")) return;
@@ -360,6 +619,8 @@
 
   window.addEventListener("keyup", (ev) => {
     if (cfg.viewOnly) return;
+    if (ev.target === softInput) return;
+    if (ev.target instanceof Element && ev.target.closest("#touch-panel")) return;
     if (keys.delete(ev.key)) send({ t: "ku", key: ev.key });
   });
 
@@ -368,14 +629,30 @@
     keys.clear();
     for (const button of pressed) send({ t: "b", button, down: false });
     pressed.clear();
+    if (dragging) {
+      dragging = false;
+      send({ t: "b", button: 1, down: false });
+      touchDrag.textContent = "Hold drag";
+      touchDrag.classList.remove("active");
+    }
+    latched.clear();
+    updateMods();
   });
 
-  full.addEventListener("click", async () => {
-    full.blur();
+  async function toggleFullscreen() {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
       else await stage.requestFullscreen();
     } catch (_) { /* denied */ }
+  }
+
+  full.addEventListener("click", () => {
+    full.blur();
+    toggleFullscreen();
+  });
+  touchFull.addEventListener("click", () => {
+    touchFull.blur();
+    toggleFullscreen();
   });
 
   async function stats() {

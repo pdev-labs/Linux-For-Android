@@ -621,6 +621,18 @@ def _inject(event):
         x = max(0, min(width - 1, x))
         y = max(0, min(height - 1, y))
         xtest.fake_input(X11, X.MotionNotify, x=x, y=y)
+    elif kind == "mr":
+        # Relative motion for the touchpad mode. The browser sends a
+        # fraction of the screen; add it to the current pointer position.
+        dx = float(event.get("dx", 0))
+        dy = float(event.get("dy", 0))
+        root = X11.screen().root
+        geom = root.get_geometry()
+        width, height = geom.width, geom.height
+        pointer = root.query_pointer()
+        x = max(0, min(width - 1, pointer.root_x + int(dx * width)))
+        y = max(0, min(height - 1, pointer.root_y + int(dy * height)))
+        xtest.fake_input(X11, X.MotionNotify, x=x, y=y)
     elif kind == "b":
         button = int(event.get("button", 1))
         if 1 <= button <= 9:

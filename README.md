@@ -730,6 +730,11 @@ WebCodecs gives the lowest latency and needs Chrome 94+, Edge 94+, or Safari
 automatically gets an MJPEG fallback, which works in every browser but uses
 more bandwidth. Use a WebCodecs browser when you can.
 
+A phone or tablet viewer shows a floating menu button. The touch panel
+switches between a relative touchpad and tap-to-position pointer mode, and
+adds left, right, and middle click, hold-drag, scrolling, arrow and modifier
+keys, plus a text field that opens the on-screen keyboard.
+
 `lfa web doctor` checks ffmpeg's X11 capture input (`x11grab` or `xcbgrab`)
 and H.264 encoders, the Python `websockets` and `python-xlib` modules, the
 display, and the LAN address. It also reports go2rtc, which only the optional
