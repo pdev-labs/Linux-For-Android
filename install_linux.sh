@@ -38,6 +38,12 @@ if [ -f "$LFA_DIR/lib/lfa-codec.sh" ]; then
     . "$LFA_DIR/lib/lfa-codec.sh"
 fi
 
+# GPU acceleration helpers (`lfa gpu`). Definitions only.
+if [ -f "$LFA_DIR/lib/lfa-gpu.sh" ]; then
+    # shellcheck source=lib/lfa-gpu.sh
+    . "$LFA_DIR/lib/lfa-gpu.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1538,6 +1544,7 @@ Usage: lfa <command> [options]
   storage                  Android shared storage: status, repair, run helpers
   web                      share the desktop with a browser on the LAN
   codec                    hardware video decode with Android MediaCodec
+  gpu                      GPU acceleration for the desktop (VirGL)
   appimage (app, ai)       extract and run an AppImage
   run                      run an AppImage once without installing it
   diagnostics (diag)       write a support bundle
@@ -1602,6 +1609,8 @@ Examples:
   lfa codec enable -i ubuntu
   lfa codec enable --all
   lfa codec play ~/Videos/sample.mp4
+  lfa gpu status
+  lfa gpu on -i ubuntu
   lfa appimage add ~/Foo.AppImage
   lfa appimage list
   lfa appimage run Foo
@@ -6303,6 +6312,7 @@ lfa_cli() {
         case "$_cmd" in
             web) lfa_cli_web --help ;;
             codec) lfa_cli_codec --help ;;
+            gpu) lfa_cli_gpu --help ;;
             *) lfa_cli_usage ;;
         esac
         return 0
@@ -6439,6 +6449,7 @@ lfa_cli() {
         storage) lfa_cli_storage "$@" ;;
         web) lfa_cli_web "$@" ;;
         codec) lfa_cli_codec "$@" ;;
+        gpu) lfa_cli_gpu "$@" ;;
         run) lfa_appimage_run "$@" ;;
         update)
             while [ $# -gt 0 ]; do case "$1" in -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;; *) echo "Unknown option: $1" >&2; return 2 ;; esac; done

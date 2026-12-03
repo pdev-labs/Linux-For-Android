@@ -325,6 +325,53 @@ PID so a hard-killed server does not leave an orphan holding ports 1984 and
 8554. A recorded PID is only signalled when its command line still matches
 `server.py` or `go2rtc`.
 
+## GPU acceleration
+
+`lfa gpu` manages the VirGL rendering path. The guest does not load the phone's
+vendor graphics driver directly, because that driver is built for Android's
+Bionic libc and talks to Android's graphics allocator and display stack. It
+also expects GPU device nodes and binder services that the Termux app cannot
+open from inside proot. VirGL moves the driver to the Android side:
+
+```
+guest app
+    |
+    | OpenGL / GLES
+    v
+Mesa virpipe (guest)
+    |
+    | virtio-gpu protocol over a Unix socket
+    v
+virgl_test_server_android (Termux)
+    |
+    | Android EGL / GLES
+    v
+phone GPU
+```
+
+The guest Mesa driver is `virpipe`, a client that serialises OpenGL commands.
+`virgl_test_server_android` receives them, creates the real GL context through
+Android EGL/GLES, and submits the work to the GPU. The server runs as the
+Termux app, so it already has the Android graphics access the guest lacks.
+
+`NEED_VIRGL` in the instance config selects the path. `lfa gpu on` sets it to
+`1`, installs `virglrenderer-android` if the package is missing, and asks before
+restarting a running desktop. `lfa gpu off` sets it to `0` and stops the server
+when no instance still needs it. The change only affects a new session, so
+`--restart` applies it immediately and `--no-restart` leaves the running desktop
+alone.
+
+`lfa gpu status` checks the package, the server process, the desktop session,
+and the renderer reported by `glxinfo` or `eglinfo` inside the guest. A running
+server is not proof that the guest has a GPU context, so the verdict comes from
+the guest renderer, not from `pgrep`. `lfa gpu test` runs the same probes plus
+`glxgears` and reports the result.
+
+VirGL carries OpenGL and GLES only. It does not expose Vulkan, OpenCL, CUDA, or
+GPU device nodes to the container, and it does not change video decode.
+Browsers remain on software video decode; `lfa codec` covers hardware decode as
+a separate path.
+
 ## Hardware video decode
 
 `lfa codec` bridges VA-API in the container to Android's MediaCodec decoders.

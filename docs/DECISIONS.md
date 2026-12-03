@@ -339,3 +339,29 @@ Profile 0, and VP8; 10-bit HEVC, VP9 Profile 2, AV1, and some H.264 POC type 1
 streams fall back to software. The source is vendored (GPL-3.0 daemon,
 Apache-2.0 driver), which is compatible with this project's GPL-3.0 license
 but adds two upstream trees to track.
+
+## D21: `lfa gpu` verifies the real renderer and asks before a restart
+
+Decision: `lfa gpu status` and `lfa gpu test` read the renderer from
+`glxgears -info`, with `glxinfo` or `eglinfo` as fallback, inside the guest.
+When VirGL is enabled they export `GALLIUM_DRIVER=virpipe`, because a fresh
+guest shell otherwise picks llvmpipe even while the desktop is using VirGL.
+They do not treat a running `virgl_test_server_android` process as proof that
+GPU rendering works. `lfa gpu on` and `lfa gpu off` ask before restarting a
+running desktop; `--restart` and `--no-restart` answer that question for
+scripts.
+
+Why: a VirGL server can be running while the guest falls back to llvmpipe or
+fails to create a GLX context. A status command that only checks `pgrep` would
+report success for a desktop that is drawing in software. The guest renderer is
+the thing the user sees, so that is what the verdict reports. The restart
+question exists because the new `NEED_VIRGL` value only applies to a new
+session. Stopping a working desktop without consent is disruptive, and in a
+non-interactive run there is nobody to ask.
+
+Cost: `status` has to enter the guest, and an exact renderer needs
+`mesa-utils`. When `glxgears`, `glxinfo`, and `eglinfo` are all missing, the
+command reports an unknown state instead of guessing. `glxinfo -B` can abort
+with `BadMatch` under virpipe, which is why `glxgears -info` is the primary
+probe. `on` and `off` cannot apply a change to the current session, so they
+either restart it or leave it for the next start.

@@ -91,23 +91,39 @@ guest app -> Mesa virpipe -> virgl -> virgl_test_server_android
 ```
 
 It gives OpenGL/GLES drawing for desktops, browsers and editors. It does not
-expose the vendor compute runtime, GPU device nodes, or command queues.
+expose a usable vendor graphics or compute runtime, a DRM render node, or
+command queues. proot can bind `/dev`, so `/dev/mali0` may be visible and even
+writable, but the guest has no Bionic vendor driver to use it.
+`lfa gpu status` reports the renderer and a verdict, `on` and `off` select
+VirGL or llvmpipe, and `test` runs `glxgears -info` with `glxinfo` or `eglinfo`
+as fallback. See the README's GPU acceleration section.
 
 | Technology | Status in LFA |
 |---|---|
-| OpenGL/GLES rendering through VirGL | supported where the device supports VirGL |
+| OpenGL/GLES rendering through VirGL | supported where the device supports VirGL; managed by `lfa gpu` |
 | Software rendering (llvmpipe) | supported fallback |
 | OpenCL on the CPU through POCL | optional, via `lfa compat enable opencl` |
 | Vulkan on the CPU through Mesa lavapipe | optional, via `lfa compat enable vulkan` |
-| OpenCL/Vulkan on the phone GPU | not enabled; research only |
-| CUDA / ROCm / vendor GPU compute | unavailable |
+| OpenCL/Vulkan on the phone GPU | research only; not enabled by `lfa gpu` |
+| CUDA / ROCm / vendor GPU compute | unavailable; no vendor runtime |
+
+Native Vulkan, OpenCL, and CUDA on the phone GPU remain research and are not
+supported by `lfa gpu` or any other LFA command. The optional Vulkan and
+OpenCL entries above run on the CPU through Mesa lavapipe and POCL.
+
+The Termux `virglrenderer-android` 1.3.0 package is built with Venus and ships
+`virgl_render_server`; the Ubuntu guest also has Mesa's `libvulkan_virtio` and
+`virtio_icd.json`. That makes a Vulkan-over-VirGL probe plausible, but LFA
+starts the server without `--venus`, so no LFA command exposes it yet. Treat it
+as a research path, not a working feature.
 
 VirGL is probed at runtime, not assumed. Some Android GPU drivers keep
 `virgl_test_server_android` running but fail at `glXCreateNewContext`; the
-window manager then dies and the desktop has no decorations. LFA detects
-that in the session log, writes `NEED_VIRGL="0"` for that instance, and
-restarts it with llvmpipe. Re-enable VirGL from the installer after a driver
-update if the device starts working.
+window manager then dies and the desktop has no decorations. `lfa gpu status`
+and `lfa gpu test` report the renderer the guest actually gets. LFA also
+detects the failure in the session log, writes `NEED_VIRGL="0"` for that
+instance, and restarts it with llvmpipe. Re-enable VirGL with
+`lfa gpu on -i NAME` after a driver update if the device starts working.
 
 ## What Termux:API can and cannot provide
 

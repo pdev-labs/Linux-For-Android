@@ -2755,6 +2755,113 @@ bash -c 'PREFIX="$1"; . "$2"; lfa_codec_patch_launchers' _ "$T/prefix" "$CODECLI
 [ "$(grep -c 'lfa_codec_autostart' "$T/prefix/bin/start-linux")" = "1" ] && pass=$((pass+1)) \
     || { fail=$((fail+1)); echo "FAIL: Y15 launcher patch is not idempotent"; }
 
+echo "===== Y16: lfa gpu (VirGL acceleration) ====="
+fresh_env
+GPULIB="$REPO/lib/lfa-gpu.sh"
+CONF="$T/prefix/var/lib/proot-distro/containers/gpu1/rootfs/etc/termux-linux-manager.conf"
+mkdir -p "$T/prefix/var/lib/proot-distro/containers/gpu1/rootfs/bin" \
+    "$T/prefix/var/lib/proot-distro/containers/gpu1/rootfs/etc"
+printf '#!/bin/sh\n' > "$T/prefix/var/lib/proot-distro/containers/gpu1/rootfs/bin/sh"
+chmod +x "$T/prefix/var/lib/proot-distro/containers/gpu1/rootfs/bin/sh"
+printf 'DISTRO="ubuntu"\nDE="xfce"\nSERVER="x11"\nNEED_VIRGL="1"\nUSER_NAME="tester"\n' > "$CONF"
+printf '#!/bin/bash\nexit 0\n' > "$T/fakebin/virgl_test_server_android"
+chmod +x "$T/fakebin/virgl_test_server_android"
+
+# status only reports "GPU configured" while the server process is up. Start a
+# stand-in with the expected argv[0] so pgrep sees it, then stop it below.
+bash -c 'exec -a "virgl_test_server_android" "$BASH" -c "sleep 30; :"' &
+GPU_SRV=$!
+wait_cmdline "$GPU_SRV" "virgl_test_server_android"
+
+bash "$REPO/install_linux.sh" --cli gpu --help > "$T/y16help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 help exit $rc"; }
+check "Y16 help on" 'on [-i NAME] [--all]' "$T/y16help.log"
+check "Y16 help off" 'off [-i NAME] [--all]' "$T/y16help.log"
+check "Y16 help test" 'test [-i NAME] [--all]' "$T/y16help.log"
+check "Y16 help VirGL" 'VirGL' "$T/y16help.log"
+
+bash "$REPO/install_linux.sh" --cli gpu bogus > "$T/y16bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 unknown command exit $rc"; }
+check "Y16 unknown command" 'Unknown gpu command' "$T/y16bogus.log"
+
+bash "$REPO/install_linux.sh" --cli gpu status -i gpu1 > "$T/y16status.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 status exit $rc"; }
+check "Y16 status backend" 'backend:  x11' "$T/y16status.log"
+check "Y16 status config" 'config:   NEED_VIRGL=1' "$T/y16status.log"
+check "Y16 status package" 'package:  installed' "$T/y16status.log"
+check "Y16 status verdict" 'verdict:  GPU configured, desktop stopped' "$T/y16status.log"
+
+kill "$GPU_SRV" 2>/dev/null || true
+wait "$GPU_SRV" 2>/dev/null || true
+
+bash "$REPO/install_linux.sh" --cli gpu status -i ghost > "$T/y16ghost.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 ghost status exit $rc"; }
+check "Y16 ghost refused" "No installed distribution named 'ghost'" "$T/y16ghost.log"
+
+bash "$REPO/install_linux.sh" --cli gpu on -i gpu1 --no-restart > "$T/y16on.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 on exit $rc"; }
+check "Y16 on writes config" 'NEED_VIRGL="1"' "$CONF"
+
+bash "$REPO/install_linux.sh" --cli gpu off -i gpu1 --no-restart > "$T/y16off.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 off exit $rc"; }
+check "Y16 off writes config" 'NEED_VIRGL="0"' "$CONF"
+
+bash "$REPO/install_linux.sh" --cli gpu on --all -i gpu1 > "$T/y16all.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 on --all with -i exit $rc"; }
+check "Y16 on --all conflict" 'cannot be used together' "$T/y16all.log"
+
+bash "$REPO/install_linux.sh" --cli gpu test -i gpu1 > "$T/y16test.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 test needs desktop exit $rc"; }
+check "Y16 test needs desktop" 'Desktop is not running' "$T/y16test.log"
+
+sed -i 's/^SERVER=.*/SERVER="vnc"/' "$CONF"
+sed -i 's/^NEED_VIRGL=.*/NEED_VIRGL="0"/' "$CONF"
+bash "$REPO/install_linux.sh" --cli gpu on -i gpu1 --no-restart > "$T/y16vnc.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 VNC refusal exit $rc"; }
+check "Y16 VNC refused" 'uses VNC' "$T/y16vnc.log"
+sed -i 's/^SERVER=.*/SERVER="x11"/' "$CONF"
+
+_gpu_probe="$(bash -c '
+    . "$1"
+    lfa_gpu_guest_run() {
+        printf "%s\n" "OpenGL renderer string: virgl" "OpenGL version string: 4.0 (Core Profile)"
+    }
+    lfa_gpu_probe_guest gpu1 tester
+' _ "$GPULIB")"
+[ "$_gpu_probe" = "virgl|4.0 (Core Profile)|ok" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y16 probe output [$_gpu_probe]"; }
+check "Y16 probe sets virpipe" 'GALLIUM_DRIVER=virpipe' "$GPULIB"
+check "Y16 probe reads GL_RENDERER" 'GL_RENDERER' "$GPULIB"
+
+# H2 regression: a "failed to open virgl" error line must not win over the
+# llvmpipe renderer line.
+_gpu_renderer="$(bash -c '. "$1"; lfa_gpu_renderer_from_output "$2"' _ "$GPULIB" \
+    'libGL error: failed to open virgl
+GL_RENDERER = llvmpipe (LLVM 20.1.2)')"
+[ "$_gpu_renderer" = "llvmpipe" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y16 renderer precedence [$_gpu_renderer]"; }
+
+bash "$REPO/install_linux.sh" --cli gpu on -i gpu1 --no-restart >/dev/null 2>&1 || true
+bash "$REPO/install_linux.sh" --cli gpu on -i gpu1 --no-restart > "$T/y16on2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 on idempotent exit $rc"; }
+check "Y16 on idempotent" 'already has VirGL enabled' "$T/y16on2.log"
+bash "$REPO/install_linux.sh" --cli gpu off -i gpu1 --no-restart >/dev/null 2>&1 || true
+bash "$REPO/install_linux.sh" --cli gpu off -i gpu1 --no-restart > "$T/y16off2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 off idempotent exit $rc"; }
+check "Y16 off idempotent" 'already has VirGL disabled' "$T/y16off2.log"
+
+bash "$REPO/install_linux.sh" --cli gpu on -i > "$T/y16noi.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 missing -i exit $rc"; }
+check "Y16 missing -i" 'Missing value for -i' "$T/y16noi.log"
+
+bash "$REPO/install_linux.sh" --cli gpu on -i gpu1 --restart --no-restart > "$T/y16rconf.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 restart conflict exit $rc"; }
+check "Y16 restart conflict" 'cannot be used together' "$T/y16rconf.log"
+
+bash "$REPO/install_linux.sh" --cli gpu status --all -i gpu1 > "$T/y16sconf.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 status --all conflict exit $rc"; }
+check "Y16 status --all conflict" 'cannot be used together' "$T/y16sconf.log"
+
 echo ""
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }

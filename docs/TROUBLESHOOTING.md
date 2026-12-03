@@ -56,6 +56,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | No sound | [§5.6](#56-no-sound) |
 | Chromium video is black or GPU rendering crashes | [§5.7](#57-chromium-video-is-black-or-crashes) |
 | Hardware video decode fails or mpv falls back to software | [§5.10](#510-hardware-video-decode-does-not-start) |
+| GPU acceleration is not active | [§5.11](#511-gpu-acceleration-is-not-active) |
 | AppImage: `failed to open /dev/fuse` or nothing starts | [§5.9](#59-an-appimage-does-not-start) |
 | GNOME does not start | [§6.1](#61-gnome-experimental-does-not-start) |
 | `sudo` rejects the password or you forgot it | [§7.1](#71-sudo-rejects-the-password) |
@@ -1203,6 +1204,45 @@ so `lfa codec run -- env DMD_VA_LOG=1 mpv ...` shows its messages.
 Hardware decode is not automatically faster. Every frame is copied through
 the CPU, so at 480p or 720p software decode can keep up. The bridge helps most
 when the CPU is the bottleneck or the frame is 1080p/4K.
+
+### 5.11 GPU acceleration is not active
+
+Symptom: `lfa gpu status` reports `software fallback (llvmpipe)`,
+`GPU not active (server stopped)`, or `software (VNC cannot use VirGL)`.
+
+Start with the status and the renderer test:
+
+```bash
+lfa gpu status -i <instance>
+lfa gpu test -i <instance>
+```
+
+Common causes:
+
+- **`virglrenderer-android` is missing.** The `package:` line says `missing`.
+  Run `lfa gpu on -i <instance>`, or in Termux run
+  `pkg install virglrenderer-android`, then restart the desktop. `lfa gpu on`
+  installs the package for you when `pkg` is available.
+- **The VirGL server is stopped.** The verdict says
+  `GPU not active (server stopped)`. Check with
+  `pgrep -af virgl_test_server`, then start the desktop again with
+  `lfa start -i <instance> --restart`. The server starts with the X11 session.
+- **The instance uses VNC.** VNC renders in software and has no path to the
+  phone GPU, so the verdict is `software (VNC cannot use VirGL)`. Switch the
+  backend first with `lfa switch x11 -i <instance>`, then run
+  `lfa gpu on -i <instance>`.
+- **The guest falls back to llvmpipe.** The server can be running while the
+  guest still gets a software context. `lfa gpu test` shows the renderer; if it
+  says `llvmpipe`, the virgl path failed. Update the phone's GPU driver if one
+  is available, or leave VirGL off and use software rendering. LFA also records
+  `NEED_VIRGL="0"` when it detects a GLX context failure at desktop start.
+- **`glxinfo` or `eglinfo` is missing.** `lfa gpu test` reports
+  `glxinfo/eglinfo is missing in <instance>`, and `status` cannot name the
+  renderer. Install the distro's Mesa tools, for example
+  `sudo apt install mesa-utils` on Debian or Ubuntu, or
+  `sudo dnf install glx-utils` on Fedora. Then run `lfa gpu test` again.
+
+Verify: `lfa gpu status -i <instance>` ends with `GPU rendering active`.
 
 ## 6. Desktop environments
 
