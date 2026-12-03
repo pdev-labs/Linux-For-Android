@@ -300,3 +300,42 @@ Cost: the share depends on ffmpeg, the Python `websockets` module, and
 still breaks the connection, and the browser has to accept a self-signed
 certificate or use `--http`. VNC remains available as a separate, fully local
 back end for users who prefer it.
+
+## D20: hardware decode uses a MediaCodec daemon and a standalone VA-API driver
+
+Decision: `lfa codec` installs a small Termux daemon that drives Android
+MediaCodec through the NDK, plus a libva driver inside the container. The two
+talk over a Unix socket in the shared `/tmp`. The driver implements the VA-API
+decode and copy paths (`vaDeriveImage`, `vaCreateImage`, `vaGetImage`,
+`vaMapBuffer`). It is installed as `lfa_codec_drv_video.so` under
+`/usr/local/lib/lfa-codec/dri`, and consumers select it with
+`LIBVA_DRIVER_NAME=lfa_codec`.
+
+Why: MediaCodec is the only decoder API that works on both Qualcomm and
+MediaTek phones without a vendor-specific kernel interface. A standalone libva
+driver needs no patched Mesa and no custom distro package, so the same build
+works on Debian, Ubuntu, Fedora, Arch, and the other supported guests. The
+protocol and the driver are derived from projects that had already solved the
+hard parts: SPS/PPS reconstruction for H.264/HEVC, frame reordering with
+B-frames, MediaCodec back-pressure, and a path-based socket that works across
+proot's namespaces. Reimplementing those would add a large maintenance surface
+for no user-visible gain.
+
+The alternatives do not fit this device:
+
+- A V4L2 M2M driver needs `/dev/video*` and, on newer kernels, dmabufs. The
+  container cannot open either; MediaTek's decoder nodes are SELinux-protected.
+- The termux-va Mesa bridge is the other complete design, but it requires a
+  custom Mesa build in the container and its Chromium path is Snapdragon-only.
+  LFA needs a driver that works with the distro's existing libva.
+- Zero-copy via `vaExportSurfaceHandle` needs a DRM render node. The container
+  has no usable `/dev/dri`, and MediaCodec's NDK output does not expose a
+  dmabuf fd. The copy path is the honest limit.
+
+Cost: every frame is copied through the CPU, so hardware decode is not always
+faster than software at low resolutions. Chromium and Firefox need dmabuf
+export and stay on software decode. The bridge supports H.264, HEVC Main, VP9
+Profile 0, and VP8; 10-bit HEVC, VP9 Profile 2, AV1, and some H.264 POC type 1
+streams fall back to software. The source is vendored (GPL-3.0 daemon,
+Apache-2.0 driver), which is compatible with this project's GPL-3.0 license
+but adds two upstream trees to track.

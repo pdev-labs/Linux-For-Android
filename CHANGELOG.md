@@ -15,6 +15,14 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- Hardware video decode. `lfa codec` installs a Termux MediaCodec daemon and
+  a VA-API driver in the container, so mpv, VLC, and ffmpeg decode H.264,
+  HEVC, VP9, and VP8 on the phone's decoder instead of the CPU. `install`,
+  `status`, `start`, `stop`, `doctor`, `test`, `play`, `env`, and `run` cover
+  setup and day-to-day use. The bridge copies frames through the CPU and does
+  not export dmabufs, so Chromium and Firefox still use software decode. The
+  daemon runs over a Unix socket in the shared `/tmp` and stops with
+  `lfa stop`.
 - Browser access to the desktop. `lfa web start` shares display `:1` with
   another device on the local network, with `status`, `stop`, and `doctor`
   alongside it. The command prints one 8-character passcode made of letters

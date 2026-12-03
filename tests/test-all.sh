@@ -2649,6 +2649,83 @@ bash "$REPO/install_linux.sh" --cli web stop --all -i web1 > "$T/y14all.log" 2>&
 [ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y14 stop --all with -i exit $rc"; }
 check "Y14 stop --all with -i refused" 'cannot be used together' "$T/y14all.log"
 
+echo "===== Y15: lfa codec (MediaCodec VA-API bridge) ====="
+fresh_env
+CODECLIB="$REPO/lib/lfa-codec.sh"
+[ -f "$CODECLIB" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 codec helper missing"; }
+[ -f "$REPO/codec/daemon/termux-va.c" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 daemon source missing"; }
+[ -f "$REPO/codec/vaapi/Makefile" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 VA-API driver missing"; }
+[ -f "$REPO/codec/README.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 codec README missing"; }
+
+bash "$REPO/install_linux.sh" --cli codec --help > "$T/y15help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 help exit $rc"; }
+check "Y15 help install" 'install [--force] [--no-start]' "$T/y15help.log"
+check "Y15 help play" 'play FILE [mpv options]' "$T/y15help.log"
+check "Y15 help codecs" 'H.264, HEVC, VP9, and VP8' "$T/y15help.log"
+
+bash "$REPO/install_linux.sh" --cli codec bogus > "$T/y15bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 unknown command exit $rc"; }
+check "Y15 unknown command" 'Unknown codec command' "$T/y15bogus.log"
+
+bash "$REPO/install_linux.sh" --cli codec status > "$T/y15status.log" 2>&1 || true
+check "Y15 status not installed" 'not installed' "$T/y15status.log"
+check "Y15 status install hint" 'lfa codec install -i NAME' "$T/y15status.log"
+
+bash "$REPO/install_linux.sh" --cli codec play > "$T/y15play.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 play without file exit $rc"; }
+check "Y15 play usage" 'Usage: lfa codec play FILE' "$T/y15play.log"
+
+_src="$(bash -c 'PREFIX="$1"; LFA_DIR="$2"; . "$3"; lfa_codec_source_dir' _ "$T/prefix" "$REPO" "$CODECLIB")"
+[ "$_src" = "$REPO/codec" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 source dir [$_src]"; }
+
+mkdir -p "$T/prefix/var/lib/lfa-codec"
+printf 'installed=1\ninstance=codec1\nuser=tester\npid=\n' > "$T/prefix/var/lib/lfa-codec/state"
+_state="$(bash -c 'PREFIX="$1"; . "$2"; lfa_codec_state_load; printf "%s/%s" "$LFA_CODEC_INSTANCE" "$LFA_CODEC_USER"' _ "$T/prefix" "$CODECLIB")"
+[ "$_state" = "codec1/tester" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 state parse [$_state]"; }
+
+# Use a relative name: an absolute $T path is under /tmp on a Linux CI box,
+# and /tmp is the shared directory the helper deliberately passes through.
+printf 'not a real video\n' > "$T/media.mp4"
+_gf="$(cd "$T" && bash -c 'PREFIX="$1"; . "$2"; lfa_codec_guest_file "$3"' _ "$T/prefix" "$CODECLIB" "media.mp4")"
+[ "$_gf" = "/tmp/lfa-codec-media/media.mp4" ] && [ -f "$T/prefix/tmp/lfa-codec-media/media.mp4" ] \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 Termux file not staged [$_gf]"; }
+_gf="$(bash -c 'PREFIX="$1"; . "$2"; lfa_codec_guest_file "$3"' _ "$T/prefix" "$CODECLIB" "/sdcard/Movies/x.mp4")"
+[ "$_gf" = "/sdcard/Movies/x.mp4" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y15 shared path rewritten [$_gf]"; }
+
+# A live pid that is not the daemon must never be signalled.
+sleep 60 & _spid=$!
+printf 'installed=1\ninstance=codec1\nuser=tester\npid=%s\n' "$_spid" > "$T/prefix/var/lib/lfa-codec/state"
+_pid="$(bash -c 'PREFIX="$1"; . "$2"; lfa_codec_pid' _ "$T/prefix" "$CODECLIB")"
+[ -z "$_pid" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 unrelated pid accepted [$_pid]"; }
+bash -c 'PREFIX="$1"; . "$2"; lfa_codec_stop' _ "$T/prefix" "$CODECLIB" > "$T/y15stop.log" 2>&1
+check "Y15 stop ignores unrelated pid" 'not running' "$T/y15stop.log"
+kill -0 "$_spid" 2>/dev/null && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y15 stop killed an unrelated process"; }
+kill "$_spid" 2>/dev/null || true
+
+check "Y15 daemon API target" 'aarch64-linux-android29' "$REPO/codec/daemon/Makefile"
+check "Y15 driver target" 'lfa_codec_drv_video.so' "$REPO/codec/vaapi/Makefile"
+check "Y15 driver path" '/usr/local/lib/lfa-codec/dri' "$REPO/codec/vaapi/Makefile"
+check "Y15 driver vendor" 'LFA MediaCodec VA-API driver' "$REPO/codec/vaapi/src/driver.h"
+check "Y15 env driver" 'LFA_CODEC_DRIVER_NAME="lfa_codec"' "$CODECLIB"
+check "Y15 env endpoint" 'DMD_ENDPOINT=unix:/tmp/termux-va/termux-va.sock' "$CODECLIB"
+check "Y15 runtime copy" 'for _d in lib plugins assets web codec' "$REPO/install_linux.sh"
+check "Y15 start hook" 'lfa_codec_autostart' "$REPO/install_linux.sh"
+check "Y15 stop hook" 'lfa_codec_stop' "$REPO/install_linux.sh"
+check "Y15 daemon license" 'GNU GENERAL PUBLIC LICENSE' "$REPO/codec/daemon/LICENSE"
+check "Y15 driver license" 'Apache License' "$REPO/codec/vaapi/LICENSE"
+
+mkdir -p "$T/prefix/bin"
+printf '#!/bin/bash\nusage() { :; }\n' > "$T/prefix/bin/start-linux"
+printf '#!/bin/bash\necho stop\n' > "$T/prefix/bin/stop-linux"
+bash -c 'PREFIX="$1"; . "$2"; lfa_codec_patch_launchers' _ "$T/prefix" "$CODECLIB"
+check "Y15 patch start hook" 'lfa_codec_autostart' "$T/prefix/bin/start-linux"
+check "Y15 patch stop hook" 'lfa_codec_stop' "$T/prefix/bin/stop-linux"
+bash -c 'PREFIX="$1"; . "$2"; lfa_codec_patch_launchers' _ "$T/prefix" "$CODECLIB"
+[ "$(grep -c 'lfa_codec_autostart' "$T/prefix/bin/start-linux")" = "1" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y15 launcher patch is not idempotent"; }
+
 echo ""
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }

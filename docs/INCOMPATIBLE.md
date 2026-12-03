@@ -31,7 +31,7 @@ on a fast phone.
 | `iptables`, `nftables`, `ufw`, `firewalld` enforcement | no `CAP_NET_ADMIN` and no netfilter control. A "success" stub would be a dangerous no-op, so LFA does not provide one. |
 | WireGuard, OpenVPN, Tailscale/ZeroTier **inside the guest** | no `/dev/net/tun` or TUN/TAP. Userspace proxies are the only workaround. |
 | CUDA, ROCm/HIP, GPU compute through the vendor runtime | no CUDA/ROCm runtime for Android, and no GPU device passthrough to the proot guest. See [GPU acceleration vs GPU compute](#gpu-acceleration-vs-gpu-compute). |
-| VA-API, V4L2, NVDEC, hardware video encode/decode | the guest does not receive the hardware codec devices. Software decoding works. |
+| VA-API, V4L2, NVDEC, hardware video encode/decode | `lfa codec` provides VA-API decode through Android MediaCodec (H.264, HEVC, VP9, VP8) for mpv, VLC, and ffmpeg. There are no V4L2 codec devices, no NVDEC, no hardware encode, and no dmabuf export; Chromium and Firefox stay on software decode. |
 | Bluetooth/BlueZ, NFC, GPS as kernel devices, camera as `/dev/video*`, sensors, USB host as `/dev/bus/usb`, IR, fingerprint, telephony, Wi-Fi control | Android owns the hardware. Termux:API can expose some **Android framework** data (battery, location, camera files, sensor values), not kernel devices. |
 | Real reboot/shutdown/suspend/hibernate, `fastboot`/flashing, ADB host, Magisk modules, real root | an app cannot control the Android system or bootloader. |
 | Simultaneous X11 + VNC, or multiple displays | LFA uses display `:1` and VNC port `5901` only. |
@@ -53,7 +53,7 @@ These may start, or may work on some distros, but LFA does not promise them.
 | VS Code on Alpine | no ARM64 build of the Microsoft package. Use `code-oss`. |
 | VLC on Fedora default repositories | needs RPM Fusion. |
 | GNOME Software, Ubuntu App Center, snap/Flatpak stores | depend on snapd or Flatpak. |
-| Hardware-accelerated video in browsers | VirGL accelerates **rendering**, not the video decode block. Some sites still decode in software. |
+| Hardware-accelerated video in browsers | `lfa codec` does not change this: Chromium and Firefox need a DRM render node and dmabuf export to use a decoder, and the container has neither. They stay on software decode. mpv, VLC, and ffmpeg use the bridge. VirGL accelerates **rendering**, not the video decode block. |
 | AppImage **self-mounting** (FUSE) | proot does not expose `/dev/fuse`, so the type-2 mount fails with `fuse: failed to open /dev/fuse`. The application itself can still run: LFA extracts it (`lfa appimage`, or `APPIMAGE_EXTRACT_AND_RUN=1` for a direct run). Extraction does not change architecture or licensing. |
 | Changing permissions on `/storage/emulated/0` | Android's FUSE shared storage fixes ownership and mode and mounts the tree `noexec`. `chmod` is ignored even as root. Keep files that need a mode in the guest, or run them with `lfa storage exec`. |
 | Reading `/storage/emulated/0/Android/data` and `Android/obb` | Android 11 and later block both folders for apps, including Termux and anything inside proot. `chmod`, a bind mount, and "All files access" do not help. `lfa storage data` copies them through adb, which runs as the shell user. |

@@ -133,7 +133,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1022` checks with 0 failures. The same suite runs on the
+> The test suite runs `1057` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -152,6 +152,7 @@ same session:
 | Alpine 3.18, XFCE, and VNC on the Oppo A37fw (2016) | 3m 32s, 204 MB |
 | Ubuntu 24.04 and GNOME 46 on the Vivo V2437 | 27m 45s, about 2.5 GB |
 | Desktop cold start (XFCE, X11 on the Vivo) | about 10 seconds after `start-linux` |
+| Hardware decode on the Vivo (MT6878) | 1080p H.264/HEVC/VP9 and 4K H.264 matched software output byte-for-byte; the copy path is CPU-bound |
 | GNOME over software rendering | 1 to 7 FPS video playback, usable shell |
 
 ## Hard problems solved
@@ -482,6 +483,7 @@ is accepted.
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
 | `lfa web` | share the running desktop with a browser on the local network; `start`, `status`, `stop`, `doctor` |
+| `lfa codec` | hardware video decode through Android MediaCodec; `install`, `status`, `start`, `stop`, `doctor`, `test`, `play`, `env`, `run` |
 | `lfa diagnostics` (`diag`) | write a redacted support bundle |
 | `lfa notice` | `on`, `off`, or `status` for the `start-linux` change notice |
 | `lfa version` (`ver`) / `lfa help` | version and command list |
@@ -513,6 +515,8 @@ lfa appimage run Foo
 lfa storage status
 lfa web start -i ubuntu
 lfa web status -i ubuntu
+lfa codec install -i ubuntu
+lfa codec play ~/Videos/sample.mp4
 lfa notice off
 ```
 
@@ -765,6 +769,55 @@ The share is for the local network and does not open a port on the internet.
 If the browser connects but video stays black, check that the Wi-Fi access
 point allows client-to-client traffic; guest networks often block it. Try
 `--encoder x264` if the phone's hardware encoder fails on a large display.
+
+### Hardware video decode
+
+`lfa codec` routes VA-API decode from the container to Android's MediaCodec
+hardware decoders. H.264 (Constrained Baseline, Main, High), HEVC Main, VP9
+Profile 0, and VP8 are supported. The phone's decoder does the work; the
+container gets NV12 frames through a small driver.
+
+```bash
+lfa codec install -i ubuntu
+lfa codec status
+lfa codec test
+lfa codec play ~/Videos/sample.mp4
+```
+
+`install` builds a Termux-side daemon and a libva driver inside the container.
+The daemon starts with the desktop and stops with `lfa stop`. `test` decodes a
+small sample with the bridge and with software decode, then compares the two
+results. `play` runs mpv with `--hwdec=vaapi-copy` and the right environment.
+A Termux-local file is copied into the shared `/tmp` first; `/sdcard`,
+`/storage`, and container paths are used as they are.
+
+Use it with any VA-API consumer:
+
+```bash
+lfa codec run -- ffmpeg -hwaccel vaapi -vaapi_device :1 \
+    -hwaccel_output_format vaapi -i in.mp4 -f null -
+lfa codec env
+```
+
+The container and Termux share `/tmp`, so the daemon socket is
+`/tmp/termux-va/termux-va.sock` in the guest. The driver is installed under
+`/usr/local/lib/lfa-codec/dri`, separate from the distro's Mesa files.
+
+Two limits matter:
+
+- The bridge copies each decoded frame through the CPU. At low resolutions
+  software decode can be just as fast; the gain is CPU headroom and larger
+  frames, not a guaranteed higher frame rate. The test phone decoded 1080p
+  H.264, HEVC, and VP9 byte-for-byte identically to software.
+- Chromium and Firefox need a DRM render node and dmabuf export to use a
+  hardware decoder. The container normally cannot open `/dev/dri`, so those
+  browsers stay on software decode. mpv and ffmpeg use the copy path; VLC can
+  decode with `--avcodec-hw=vaapi`, though its GL output may still choose
+  software.
+
+`lfa codec doctor` reports the daemon, socket, driver, libva, and whether a DRM
+render node is available. If decode fails, check that the desktop is running
+on `:1` and that `lfa codec status` shows the daemon as running.
 
 ### Android/data and Android/obb
 
@@ -1412,7 +1465,8 @@ short list is:
 - `systemd`, `snapd`, Flatpak and bubblewrap sandboxes
 - Docker, Podman, LXC/LXD, libvirt, VirtualBox, QEMU/KVM, Waydroid
 - WireGuard/OpenVPN/TUN/TAP, raw packet capture, iptables/nftables enforcement
-- CUDA, ROCm, vendor GPU compute, hardware video encode/decode
+- CUDA, ROCm, vendor GPU compute, hardware video encode (decode is available
+  through `lfa codec`)
 - kernel modules, real `mount`/`chroot`/`unshare`, real root/SELinux control
 - Bluetooth/BlueZ, NFC, camera as `/dev/video*`, sensors, USB host as device
   nodes (`lfa usb` provides userspace access instead)
@@ -1741,7 +1795,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1022 FAIL=0
+./tests/test-all.sh   # expect: PASS=1057 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

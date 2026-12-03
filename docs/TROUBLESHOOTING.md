@@ -55,6 +55,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | App closes when the terminal closes | [§5.5](#55-app-closes-with-the-terminal) |
 | No sound | [§5.6](#56-no-sound) |
 | Chromium video is black or GPU rendering crashes | [§5.7](#57-chromium-video-is-black-or-crashes) |
+| Hardware video decode fails or mpv falls back to software | [§5.10](#510-hardware-video-decode-does-not-start) |
 | AppImage: `failed to open /dev/fuse` or nothing starts | [§5.9](#59-an-appimage-does-not-start) |
 | GNOME does not start | [§6.1](#61-gnome-experimental-does-not-start) |
 | `sudo` rejects the password or you forgot it | [§7.1](#71-sudo-rejects-the-password) |
@@ -1155,6 +1156,52 @@ If `lfa run` says `No desktop is running`, start the desktop first
 AppImage or it is truncated; check it with `sha256sum` against the download
 page. On a musl guest (Alpine), an AppImage that bundles glibc programs may
 still fail to start after extraction; use a glibc distro for that app.
+
+### 5.10 Hardware video decode does not start
+
+Symptom: `lfa codec test` fails, mpv prints a hardware-decoder warning and
+falls back to software, or the video is black.
+
+Run the bridge checks first:
+
+```bash
+lfa codec status
+lfa codec doctor
+```
+
+`status` shows the instance, the daemon pid, the socket, and the guest driver.
+`doctor` checks the Termux MediaCodec decoders, clang/make, the daemon, the
+socket, the driver, and libva.
+
+Common causes:
+
+- **The daemon is stopped.** `lfa codec start` starts it. It also starts with
+  the desktop and stops with `lfa stop`.
+- **The socket is not visible in the container.** The daemon listens on
+  `$TMPDIR/termux-va/termux-va.sock`; the guest sees it only when the login
+  uses `--shared-tmp`. `lfa codec play`, `test`, and `run` add it. A manual
+  `proot-distro login` without `--shared-tmp` will not see the socket.
+- **The driver was not built.** Re-run `lfa codec install --force -i NAME`.
+  The build needs `libva-dev`, `libdrm-dev`, `build-essential`, `pkg-config`,
+  and `python3` in the container; the installer adds them.
+- **The desktop is not on `:1`.** The VA-API device is the X display. Start
+  the desktop with `lfa start -i NAME` and keep Termux:X11 open.
+- **The stream uses an unsupported profile.** The bridge advertises H.264
+  Constrained Baseline/Main/High, HEVC Main, VP9 Profile 0, and VP8. HEVC
+  Main10, VP9 Profile 2, AV1, and H.264 POC type 1 streams are not covered;
+  the player should fall back to software. `lfa codec test` uses H.264.
+- **Chromium or Firefox still uses software.** That is expected. Both need a
+  DRM render node and dmabuf export to hand decoded frames to the GPU, and the
+  container cannot open `/dev/dri`. Use mpv, VLC, or ffmpeg with the copy
+  path.
+
+The daemon log is `$PREFIX/var/lib/lfa-codec/daemon.log`. The driver logs to
+stderr when `DMD_VA_LOG=1` is set; `lfa codec run` inherits the environment,
+so `lfa codec run -- env DMD_VA_LOG=1 mpv ...` shows its messages.
+
+Hardware decode is not automatically faster. Every frame is copied through
+the CPU, so at 480p or 720p software decode can keep up. The bridge helps most
+when the CPU is the bottleneck or the frame is 1080p/4K.
 
 ## 6. Desktop environments
 

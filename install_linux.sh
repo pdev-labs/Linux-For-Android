@@ -32,6 +32,12 @@ if [ -f "$LFA_DIR/lib/lfa-web.sh" ]; then
     . "$LFA_DIR/lib/lfa-web.sh"
 fi
 
+# Hardware video decode helpers (`lfa codec`). Definitions only.
+if [ -f "$LFA_DIR/lib/lfa-codec.sh" ]; then
+    # shellcheck source=lib/lfa-codec.sh
+    . "$LFA_DIR/lib/lfa-codec.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1531,6 +1537,7 @@ Usage: lfa <command> [options]
   usb                      real USB devices: list, scan, attach, tty, flash
   storage                  Android shared storage: status, repair, run helpers
   web                      share the desktop with a browser on the LAN
+  codec                    hardware video decode with Android MediaCodec
   appimage (app, ai)       extract and run an AppImage
   run                      run an AppImage once without installing it
   diagnostics (diag)       write a support bundle
@@ -1592,6 +1599,8 @@ Examples:
   lfa web start -i ubuntu
   lfa web status -i ubuntu
   lfa web stop -i ubuntu
+  lfa codec install -i ubuntu
+  lfa codec play ~/Videos/sample.mp4
   lfa appimage add ~/Foo.AppImage
   lfa appimage list
   lfa appimage run Foo
@@ -6292,6 +6301,7 @@ lfa_cli() {
     if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
         case "$_cmd" in
             web) lfa_cli_web --help ;;
+            codec) lfa_cli_codec --help ;;
             *) lfa_cli_usage ;;
         esac
         return 0
@@ -6427,6 +6437,7 @@ lfa_cli() {
         appimage|app) lfa_cli_appimage "$@" ;;
         storage) lfa_cli_storage "$@" ;;
         web) lfa_cli_web "$@" ;;
+        codec) lfa_cli_codec "$@" ;;
         run) lfa_appimage_run "$@" ;;
         update)
             while [ $# -gt 0 ]; do case "$1" in -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;; *) echo "Unknown option: $1" >&2; return 2 ;; esac; done
@@ -8709,6 +8720,10 @@ EOF
         cp -f "$LFA_DIR/lib/lfa-web.sh" "$PREFIX/bin/lfa-web.sh" 2>/dev/null || true
         chmod +x "$PREFIX/bin/lfa-web.sh" 2>/dev/null || true
     fi
+    if [ -f "$LFA_DIR/lib/lfa-codec.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-codec.sh" "$PREFIX/bin/lfa-codec.sh" 2>/dev/null || true
+        chmod +x "$PREFIX/bin/lfa-codec.sh" 2>/dev/null || true
+    fi
     echo "[*] Generating Universal Quick-Launch Scripts..."
     cat << 'EOF' > $PREFIX/bin/start-linux
 #!/bin/bash
@@ -8720,6 +8735,12 @@ else
     lfa_conf() { echo "$(lfa_rootfs "$1")/etc/termux-linux-manager.conf"; }
     lfa_clear_stale_x1() { local _p=999999; [ -f "$PREFIX/tmp/.X1-lock" ] && _p=$(tr -dc '0-9' < "$PREFIX/tmp/.X1-lock" 2>/dev/null); [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && return 0; rm -f "$PREFIX/tmp/.X11-unix/X1" "$PREFIX/tmp/.X1-lock" 2>/dev/null; }
     lfa_pid_matches() { local _p="$1" _c; shift; [ -n "$_p" ] || return 1; kill -0 "$_p" 2>/dev/null || return 1; _c="$(tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null)" || return 1; for _pat in "$@"; do case "$_c" in *"$_pat"*) return 0 ;; esac; done; return 1; }
+fi
+
+# Start the MediaCodec daemon before the desktop when the bridge is installed.
+if [ -f "$PREFIX/bin/lfa-codec.sh" ]; then
+    . "$PREFIX/bin/lfa-codec.sh"
+    lfa_codec_autostart 2>/dev/null || true
 fi
 
 usage() {
@@ -9333,6 +9354,10 @@ if [ -f "$PREFIX/bin/lfa-web.sh" ]; then
     . "$PREFIX/bin/lfa-web.sh"
     lfa_web_stop_one "$DISTRO" 1 2>/dev/null || true
 fi
+if [ -f "$PREFIX/bin/lfa-codec.sh" ]; then
+    . "$PREFIX/bin/lfa-codec.sh"
+    lfa_codec_stop >/dev/null 2>&1 || true
+fi
 sleep 2
 lfa_clear_stale_x1
 EOF
@@ -9482,7 +9507,7 @@ EOF
     if [ "$LFA_DIR" != "$LFA_RUNTIME" ] && [ -f "$LFA_DIR/install_linux.sh" ]; then
         mkdir -p "$LFA_RUNTIME"
         cp -f "$LFA_DIR/install_linux.sh" "$LFA_RUNTIME/install_linux.sh" 2>/dev/null || true
-        for _d in lib plugins assets web; do
+        for _d in lib plugins assets web codec; do
             if [ -d "$LFA_DIR/$_d" ]; then
                 rm -rf "${LFA_RUNTIME:?}/$_d"
                 cp -R "$LFA_DIR/$_d" "$LFA_RUNTIME/$_d" 2>/dev/null || true
@@ -9557,6 +9582,15 @@ uninstall_linux() {
         # shellcheck source=lib/lfa-web.sh
         . "$PREFIX/bin/lfa-web.sh"
         lfa_web_stop_one "$INSTANCE_NAME" 1 2>/dev/null || true
+    fi
+    if [ -f "$PREFIX/bin/lfa-codec.sh" ]; then
+        # shellcheck source=lib/lfa-codec.sh
+        . "$PREFIX/bin/lfa-codec.sh"
+        lfa_codec_stop >/dev/null 2>&1 || true
+        lfa_codec_state_load 2>/dev/null || true
+        if [ "${LFA_CODEC_INSTANCE:-}" = "$INSTANCE_NAME" ]; then
+            rm -rf "$PREFIX/var/lib/lfa-codec"
+        fi
     fi
 
     echo "[*] Removing $INSTANCE_NAME (this can take a moment)..."

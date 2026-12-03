@@ -325,6 +325,60 @@ PID so a hard-killed server does not leave an orphan holding ports 1984 and
 8554. A recorded PID is only signalled when its command line still matches
 `server.py` or `go2rtc`.
 
+## Hardware video decode
+
+`lfa codec` bridges VA-API in the container to Android's MediaCodec decoders.
+The two processes are deliberately separate: MediaCodec is only reachable from
+a native Android process, and libva only loads a driver inside the consumer's
+process.
+
+```
+mpv / VLC / ffmpeg
+        |
+        | VA-API
+        v
+/usr/local/lib/lfa-codec/dri/lfa_codec_drv_video.so
+        |
+        | protocol over a Unix socket
+        v
+/tmp/termux-va/termux-va.sock      (Termux $TMPDIR, shared by --shared-tmp)
+        |
+        v
+$PREFIX/libexec/lfa-codec/termux-va
+        |
+        | NDK AMediaCodec
+        v
+Android MediaCodec (H.264 / HEVC / VP9 / VP8)
+```
+
+The daemon is built with Termux's clang against `libmediandk`. Its default API
+level is too low for the NDK calls it uses, so the build pins
+`aarch64-linux-android29`. The driver is built inside the container against
+the container's `libva` headers. `lfa codec install` regenerates the vtable
+with `codec/vaapi/tools/gen_vtable.py`, because the vtable layout follows the
+installed libva version; a driver built against a different libva can load but
+leave slots null.
+
+The driver keeps surfaces in ordinary memory and implements `vaDeriveImage`,
+`vaCreateImage`, `vaGetImage`, and `vaMapBuffer`. That is the copy path mpv
+uses for `--hwdec=vaapi-copy` and ffmpeg uses for `hwdownload`. MediaCodec
+returns I420 or NV12; the daemon normalises to NV12 and the driver copies into
+the VA surface. There is no DRM render node in the container, so
+`vaExportSurfaceHandle` cannot hand a surface to a GPU consumer. Chromium and
+Firefox require that export and stay on software decode. mpv and ffmpeg use
+the copy path; VLC can decode with `--avcodec-hw=vaapi`, though its GL output
+may still choose software.
+
+The bridge is a decode accelerator, not a zero-copy pipeline. Every frame
+crosses the socket and the VA surface, so at low resolutions software decode
+can be just as fast. The gain is CPU headroom and larger frames. On the test
+phone, H.264 High with B-frames, HEVC, and VP9 decoded byte-for-byte
+identically to software at 720p, 1080p, and 4K.
+
+The socket lives in Termux's private `$TMPDIR`, not on the network. Only the
+Termux app and the container that shares `/tmp` can open it. The daemon runs
+as the Termux user; it does not need root.
+
 ## CI model
 
 ## Session wrappers

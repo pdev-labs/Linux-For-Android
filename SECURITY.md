@@ -77,3 +77,9 @@ Out of scope:
   other listener; when `--transport webrtc` is used, go2rtc listens on
   `127.0.0.1` only. The passcode page uses a self-signed HTTPS certificate by
   default.
+- The hardware decode daemon (`lfa codec`) listens on a Unix socket under
+  Termux's private `$TMPDIR`, not on TCP. The daemon runs as the Termux user
+  and needs no root; the driver is built from vendored source in the
+  container. The socket is reachable by the Termux app and by the guest that
+  shares `/tmp`, which is the intended boundary. The daemon is stopped by
+  `lfa stop` and by uninstalling the instance.
