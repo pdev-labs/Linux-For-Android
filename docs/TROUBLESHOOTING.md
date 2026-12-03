@@ -1169,9 +1169,10 @@ lfa codec status
 lfa codec doctor
 ```
 
-`status` shows the instance, the daemon pid, the socket, and the guest driver.
-`doctor` checks the Termux MediaCodec decoders, clang/make, the daemon, the
-socket, the driver, and libva.
+`status` reports whether the bridge is enabled and working, then shows the
+instance, daemon, socket, and guest driver. Add `--probe` to decode a sample
+and confirm the whole path. `doctor` checks the Termux MediaCodec decoders,
+clang/make, the daemon, the socket, the driver, and libva.
 
 Common causes:
 
@@ -1181,7 +1182,7 @@ Common causes:
   `$TMPDIR/termux-va/termux-va.sock`; the guest sees it only when the login
   uses `--shared-tmp`. `lfa codec play`, `test`, and `run` add it. A manual
   `proot-distro login` without `--shared-tmp` will not see the socket.
-- **The driver was not built.** Re-run `lfa codec install --force -i NAME`.
+- **The driver was not built.** Re-run `lfa codec enable --force -i NAME`.
   The build needs `libva-dev`, `libdrm-dev`, `build-essential`, `pkg-config`,
   and `python3` in the container; the installer adds them.
 - **The desktop is not on `:1`.** The VA-API device is the X display. Start

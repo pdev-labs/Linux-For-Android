@@ -2659,8 +2659,10 @@ CODECLIB="$REPO/lib/lfa-codec.sh"
 
 bash "$REPO/install_linux.sh" --cli codec --help > "$T/y15help.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 help exit $rc"; }
-check "Y15 help install" 'install [--force] [--no-start]' "$T/y15help.log"
-check "Y15 help play" 'play FILE [mpv options]' "$T/y15help.log"
+check "Y15 help enable" 'enable [--all | -i NAME] [--force] [--no-start]' "$T/y15help.log"
+check "Y15 help disable" 'disable [--all | -i NAME]' "$T/y15help.log"
+check "Y15 help status probe" 'status [-i NAME] [--probe]' "$T/y15help.log"
+check "Y15 help play" 'play [-i NAME] FILE [mpv options]' "$T/y15help.log"
 check "Y15 help codecs" 'H.264, HEVC, VP9, and VP8' "$T/y15help.log"
 
 bash "$REPO/install_linux.sh" --cli codec bogus > "$T/y15bogus.log" 2>&1; rc=$?
@@ -2668,12 +2670,19 @@ bash "$REPO/install_linux.sh" --cli codec bogus > "$T/y15bogus.log" 2>&1; rc=$?
 check "Y15 unknown command" 'Unknown codec command' "$T/y15bogus.log"
 
 bash "$REPO/install_linux.sh" --cli codec status > "$T/y15status.log" 2>&1 || true
-check "Y15 status not installed" 'not installed' "$T/y15status.log"
-check "Y15 status install hint" 'lfa codec install -i NAME' "$T/y15status.log"
+check "Y15 status not enabled" 'not enabled' "$T/y15status.log"
+check "Y15 status enable hint" 'lfa codec enable -i NAME' "$T/y15status.log"
 
 bash "$REPO/install_linux.sh" --cli codec play > "$T/y15play.log" 2>&1; rc=$?
 [ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 play without file exit $rc"; }
-check "Y15 play usage" 'Usage: lfa codec play FILE' "$T/y15play.log"
+check "Y15 play usage" 'Usage: lfa codec play [-i NAME] FILE' "$T/y15play.log"
+
+bash "$REPO/install_linux.sh" --cli codec enable --all -i codec1 > "$T/y15conflict.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 enable --all with -i exit $rc"; }
+check "Y15 enable --all conflict" 'cannot be used together' "$T/y15conflict.log"
+bash "$REPO/install_linux.sh" --cli codec disable --all -i codec1 > "$T/y15dconflict.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 disable --all with -i exit $rc"; }
+check "Y15 disable --all conflict" 'cannot be used together' "$T/y15dconflict.log"
 
 _src="$(bash -c 'PREFIX="$1"; LFA_DIR="$2"; . "$3"; lfa_codec_source_dir' _ "$T/prefix" "$REPO" "$CODECLIB")"
 [ "$_src" = "$REPO/codec" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 source dir [$_src]"; }
@@ -2682,6 +2691,26 @@ mkdir -p "$T/prefix/var/lib/lfa-codec"
 printf 'installed=1\ninstance=codec1\nuser=tester\npid=\n' > "$T/prefix/var/lib/lfa-codec/state"
 _state="$(bash -c 'PREFIX="$1"; . "$2"; lfa_codec_state_load; printf "%s/%s" "$LFA_CODEC_INSTANCE" "$LFA_CODEC_USER"' _ "$T/prefix" "$CODECLIB")"
 [ "$_state" = "codec1/tester" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 state parse [$_state]"; }
+_inst="$(bash -c 'PREFIX="$1"; . "$2"; lfa_codec_instances' _ "$T/prefix" "$CODECLIB")"
+[ "$_inst" = "codec1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 legacy state not migrated [$_inst]"; }
+
+bash -c 'PREFIX="$1"; . "$2"; lfa_codec_instance_save codec2 tester2' _ "$T/prefix" "$CODECLIB"
+_loaded="$(bash -c 'PREFIX="$1"; . "$2"; lfa_codec_instance_load codec2; printf "%s/%s" "$LFA_CODEC_INSTANCE" "$LFA_CODEC_USER"' _ "$T/prefix" "$CODECLIB")"
+[ "$_loaded" = "codec2/tester2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 instance load [$_loaded]"; }
+bash -c 'PREFIX="$1"; . "$2"; lfa_codec_pick_instance' _ "$T/prefix" "$CODECLIB" > "$T/y15pick.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 multiple instances were not refused ($rc)"; }
+check "Y15 pick needs -i" 'Choose one with -i NAME' "$T/y15pick.log"
+bash -c 'PREFIX="$1"; CLI_INSTANCE=codec2; . "$2"; lfa_codec_pick_instance; printf "%s" "$LFA_CODEC_INSTANCE"' _ "$T/prefix" "$CODECLIB" > "$T/y15picked.log" 2>&1
+check "Y15 pick -i" 'codec2' "$T/y15picked.log"
+bash -c 'PREFIX="$1"; . "$2"; lfa_codec_disable -i codec2' _ "$T/prefix" "$CODECLIB" > "$T/y15disable.log" 2>&1
+check "Y15 disable one" 'Disabled the codec bridge for codec2' "$T/y15disable.log"
+_inst="$(bash -c 'PREFIX="$1"; . "$2"; lfa_codec_instances' _ "$T/prefix" "$CODECLIB")"
+[ "$_inst" = "codec1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 disable left [$_inst]"; }
+
+bash "$REPO/install_linux.sh" --cli codec status > "$T/y15status2.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 broken status exit $rc"; }
+check "Y15 status verdict" 'enabled, not working' "$T/y15status2.log"
+check "Y15 status reason" 'driver is missing for codec1' "$T/y15status2.log"
 
 # Use a relative name: an absolute $T path is under /tmp on a Linux CI box,
 # and /tmp is the shared directory the helper deliberately passes through.

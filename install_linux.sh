@@ -1599,7 +1599,8 @@ Examples:
   lfa web start -i ubuntu
   lfa web status -i ubuntu
   lfa web stop -i ubuntu
-  lfa codec install -i ubuntu
+  lfa codec enable -i ubuntu
+  lfa codec enable --all
   lfa codec play ~/Videos/sample.mp4
   lfa appimage add ~/Foo.AppImage
   lfa appimage list

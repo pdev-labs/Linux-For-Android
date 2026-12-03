@@ -17,9 +17,12 @@ tag names, define the order. See the table at the bottom.
 
 - Hardware video decode. `lfa codec` installs a Termux MediaCodec daemon and
   a VA-API driver in the container, so mpv, VLC, and ffmpeg decode H.264,
-  HEVC, VP9, and VP8 on the phone's decoder instead of the CPU. `install`,
-  `status`, `start`, `stop`, `doctor`, `test`, `play`, `env`, and `run` cover
-  setup and day-to-day use. The bridge copies frames through the CPU and does
+  HEVC, VP9, and VP8 on the phone's decoder instead of the CPU. `enable -i NAME`
+  configures one instance and `enable --all` configures every installed one;
+  `disable`, `status`, `start`, `stop`, `doctor`, `test`, `play`, `env`, and
+  `run` cover the rest. `status` says whether the bridge is enabled and
+  working, and `status --probe` decodes a sample to confirm it. The bridge
+  copies frames through the CPU and does
   not export dmabufs, so Chromium and Firefox still use software decode. The
   daemon runs over a Unix socket in the shared `/tmp` and stops with
   `lfa stop`.

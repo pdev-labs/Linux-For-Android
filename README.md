@@ -133,7 +133,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1057` checks with 0 failures. The same suite runs on the
+> The test suite runs `1073` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -483,7 +483,7 @@ is accepted.
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
 | `lfa web` | share the running desktop with a browser on the local network; `start`, `status`, `stop`, `doctor` |
-| `lfa codec` | hardware video decode through Android MediaCodec; `install`, `status`, `start`, `stop`, `doctor`, `test`, `play`, `env`, `run` |
+| `lfa codec` | hardware video decode through Android MediaCodec; `enable`, `disable`, `status`, `start`, `stop`, `doctor`, `test`, `play`, `env`, `run` |
 | `lfa diagnostics` (`diag`) | write a redacted support bundle |
 | `lfa notice` | `on`, `off`, or `status` for the `start-linux` change notice |
 | `lfa version` (`ver`) / `lfa help` | version and command list |
@@ -515,7 +515,7 @@ lfa appimage run Foo
 lfa storage status
 lfa web start -i ubuntu
 lfa web status -i ubuntu
-lfa codec install -i ubuntu
+lfa codec enable -i ubuntu
 lfa codec play ~/Videos/sample.mp4
 lfa notice off
 ```
@@ -778,18 +778,28 @@ Profile 0, and VP8 are supported. The phone's decoder does the work; the
 container gets NV12 frames through a small driver.
 
 ```bash
-lfa codec install -i ubuntu
-lfa codec status
+lfa codec enable -i ubuntu     # one instance
+lfa codec enable --all         # every installed instance
+lfa codec status               # enabled and working?
+lfa codec status --probe       # also decode a sample
 lfa codec test
 lfa codec play ~/Videos/sample.mp4
 ```
 
-`install` builds a Termux-side daemon and a libva driver inside the container.
-The daemon starts with the desktop and stops with `lfa stop`. `test` decodes a
-small sample with the bridge and with software decode, then compares the two
-results. `play` runs mpv with `--hwdec=vaapi-copy` and the right environment.
-A Termux-local file is copied into the shared `/tmp` first; `/sdcard`,
-`/storage`, and container paths are used as they are.
+`enable` builds a Termux-side daemon and a libva driver inside the container.
+Use `-i NAME` for one instance or `--all` for every installed instance. The
+daemon is shared, so it is built once. `disable -i NAME` and `disable --all`
+remove the driver again. The daemon starts with the desktop and stops with
+`lfa stop`. `test` decodes a small sample with the bridge and with software
+decode, then compares the two results. `play` runs mpv with
+`--hwdec=vaapi-copy` and the right environment. A Termux-local file is copied
+into the shared `/tmp` first; `/sdcard`, `/storage`, and container paths are
+used as they are.
+
+`status` reports `enabled and working`, `enabled, daemon stopped`, or
+`enabled, not working` with the first failing part. Add `--probe` to decode a
+sample and confirm the whole path. When more than one instance is enabled, add
+`-i NAME` to `status`, `doctor`, `test`, `play`, `env`, or `run` to choose one.
 
 Use it with any VA-API consumer:
 
@@ -1795,7 +1805,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1057 FAIL=0
+./tests/test-all.sh   # expect: PASS=1073 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

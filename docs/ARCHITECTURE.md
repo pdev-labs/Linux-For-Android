@@ -354,7 +354,7 @@ Android MediaCodec (H.264 / HEVC / VP9 / VP8)
 The daemon is built with Termux's clang against `libmediandk`. Its default API
 level is too low for the NDK calls it uses, so the build pins
 `aarch64-linux-android29`. The driver is built inside the container against
-the container's `libva` headers. `lfa codec install` regenerates the vtable
+the container's `libva` headers. `lfa codec enable` regenerates the vtable
 with `codec/vaapi/tools/gen_vtable.py`, because the vtable layout follows the
 installed libva version; a driver built against a different libva can load but
 leave slots null.

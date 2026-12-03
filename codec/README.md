@@ -56,7 +56,8 @@ make -C vaapi
 make -C vaapi install # /usr/local/lib/lfa-codec/dri/lfa_codec_drv_video.so
 ```
 
-`lfa codec install` runs both steps for you.
+`lfa codec enable -i NAME` (or `lfa codec enable --all`) runs both steps for
+you.
 
 ## Runtime environment
 
