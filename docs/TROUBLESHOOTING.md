@@ -55,6 +55,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | App closes when the terminal closes | [§5.5](#55-app-closes-with-the-terminal) |
 | No sound | [§5.6](#56-no-sound) |
 | Chromium video is black or GPU rendering crashes | [§5.7](#57-chromium-video-is-black-or-crashes) |
+| Hardware video decode fails or mpv falls back to software | [§5.10](#510-hardware-video-decode-does-not-start) |
 | AppImage: `failed to open /dev/fuse` or nothing starts | [§5.9](#59-an-appimage-does-not-start) |
 | GNOME does not start | [§6.1](#61-gnome-experimental-does-not-start) |
 | `sudo` rejects the password or you forgot it | [§7.1](#71-sudo-rejects-the-password) |
@@ -816,6 +817,72 @@ ssh -N -L 5901:127.0.0.1:5901 -p 8022 u0_aNNN@PHONE_IP
 Then point the viewer at `localhost:5901`. Do not expose 5901 to the network;
 VNC's password is not a substitute for SSH.
 
+### 4.5 The browser share does not connect
+
+Symptom: `lfa web start` prints a URL, but the other device cannot open it,
+the passcode is rejected, or the page loads with a black video.
+
+First run the preflight on the phone:
+
+```bash
+lfa web doctor
+```
+
+It reports the missing piece: ffmpeg without `x11grab`/`xcbgrab`, a missing
+Python `websockets` or `python-xlib` module, a dead display, or no Wi-Fi IPv4
+address. go2rtc is only needed for the optional WebRTC transport, and `lfa web
+start --transport webrtc` downloads v1.9.15 into
+`$PREFIX/lib/linux-for-android/bin` and verifies its SHA-256.
+
+If the phone prints `https://...` and the browser refuses the certificate,
+accept the warning once. The certificate is self-signed and names the phone's
+Wi-Fi address. A browser that still refuses it can use `--http` on a trusted
+network.
+
+A browser without WebCodecs gets an MJPEG fallback automatically. It works in
+every browser, but it sends more data than H.264. If it feels slow, switch to
+Chrome 94+, Edge 94+, or Safari 16.4+ for the WebCodecs path.
+
+If the page loads but video stays black, check the phone log at
+`$PREFIX/var/lib/lfa-web/lfa-web-<instance>.log`. An ffmpeg error there means
+the capture or encoder failed; try `--encoder x264`. If the log is clean, the
+connection may be blocked between the two devices; many guest Wi-Fi networks
+block client-to-client traffic. Put both devices on the same normal Wi-Fi
+network, or use the phone's hotspot and connect the viewer to it.
+
+If the player alternates between "Waiting for video" and "Connection lost.
+Reconnecting.", the WebSocket is connected but ffmpeg is exiting. The log
+usually names the reason. A common one is a capture size that no longer
+matches the screen: Termux:X11 changes its virtual screen when the Android
+window changes, so keep the Termux:X11 app open while viewing, or reconnect
+after resizing it.
+
+If video works but input does not, `python-xlib` is missing. Install it with
+`pkg install python-xlib` and restart the share. Without it the server still
+serves video; it just cannot inject XTEST events.
+
+The WebSocket uses a second port. A browser that accepted the page
+certificate may still block the WebSocket certificate on that port. Open
+`https://PHONE_IP:8766` once and accept the warning, or start the share with
+`--http` on a trusted network.
+
+If the phone's hardware encoder fails on a large display, choose software
+encoding:
+
+```bash
+lfa web start -i ubuntu --encoder x264 --size 1280x720
+```
+
+Check the state and the log:
+
+```bash
+lfa web status -i ubuntu
+tail -n 40 "$PREFIX/var/lib/lfa-web/lfa-web-ubuntu.log"
+```
+
+The log never contains the passcode. If it is lost, stop the share and start
+it again to print a new one.
+
 ## 5. Applications
 
 ### 5.0 `systemctl`, `snap`, Docker, or CUDA still fail
@@ -1089,6 +1156,52 @@ If `lfa run` says `No desktop is running`, start the desktop first
 AppImage or it is truncated; check it with `sha256sum` against the download
 page. On a musl guest (Alpine), an AppImage that bundles glibc programs may
 still fail to start after extraction; use a glibc distro for that app.
+
+### 5.10 Hardware video decode does not start
+
+Symptom: `lfa codec test` fails, mpv prints a hardware-decoder warning and
+falls back to software, or the video is black.
+
+Run the bridge checks first:
+
+```bash
+lfa codec status
+lfa codec doctor
+```
+
+`status` shows the instance, the daemon pid, the socket, and the guest driver.
+`doctor` checks the Termux MediaCodec decoders, clang/make, the daemon, the
+socket, the driver, and libva.
+
+Common causes:
+
+- **The daemon is stopped.** `lfa codec start` starts it. It also starts with
+  the desktop and stops with `lfa stop`.
+- **The socket is not visible in the container.** The daemon listens on
+  `$TMPDIR/termux-va/termux-va.sock`; the guest sees it only when the login
+  uses `--shared-tmp`. `lfa codec play`, `test`, and `run` add it. A manual
+  `proot-distro login` without `--shared-tmp` will not see the socket.
+- **The driver was not built.** Re-run `lfa codec install --force -i NAME`.
+  The build needs `libva-dev`, `libdrm-dev`, `build-essential`, `pkg-config`,
+  and `python3` in the container; the installer adds them.
+- **The desktop is not on `:1`.** The VA-API device is the X display. Start
+  the desktop with `lfa start -i NAME` and keep Termux:X11 open.
+- **The stream uses an unsupported profile.** The bridge advertises H.264
+  Constrained Baseline/Main/High, HEVC Main, VP9 Profile 0, and VP8. HEVC
+  Main10, VP9 Profile 2, AV1, and H.264 POC type 1 streams are not covered;
+  the player should fall back to software. `lfa codec test` uses H.264.
+- **Chromium or Firefox still uses software.** That is expected. Both need a
+  DRM render node and dmabuf export to hand decoded frames to the GPU, and the
+  container cannot open `/dev/dri`. Use mpv, VLC, or ffmpeg with the copy
+  path.
+
+The daemon log is `$PREFIX/var/lib/lfa-codec/daemon.log`. The driver logs to
+stderr when `DMD_VA_LOG=1` is set; `lfa codec run` inherits the environment,
+so `lfa codec run -- env DMD_VA_LOG=1 mpv ...` shows its messages.
+
+Hardware decode is not automatically faster. Every frame is copied through
+the CPU, so at 480p or 720p software decode can keep up. The bridge helps most
+when the CPU is the bottleneck or the frame is 1080p/4K.
 
 ## 6. Desktop environments
 

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>LFA web desktop</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="player"
+      data-ws-port="{{WS_PORT}}"
+      data-ws-scheme="{{WS_SCHEME}}"
+      data-view-only="{{VIEW_ONLY}}"
+      data-transport="{{TRANSPORT}}"
+      data-width="{{WIDTH}}"
+      data-height="{{HEIGHT}}">
+<main id="stage" class="stage">
+  <video id="screen" class="screen" autoplay playsinline muted hidden></video>
+  <canvas id="screen-canvas" class="screen" hidden></canvas>
+  <div id="overlay" class="overlay">
+    <div class="overlay-card">
+      <h1>LFA web desktop</h1>
+      <p id="status">Connecting to {{INSTANCE}}...</p>
+      <button id="retry" type="button" hidden>Reconnect</button>
+    </div>
+  </div>
+  <div id="hud" class="hud" hidden>
+    <span id="hud-fps">-- fps</span>
+    <span id="hud-rate">--</span>
+  </div>
+  <div class="bar">
+    <span class="name">{{INSTANCE}}</span>
+    <span class="spacer"></span>
+    <span id="control" class="muted">Control on</span>
+    <button id="full" type="button" title="Fullscreen">Fullscreen</button>
+  </div>
+  <button id="menu" class="menu-toggle" type="button"
+          aria-label="Touch controls" aria-expanded="false">
+    <span></span><span></span><span></span>
+  </button>
+  <div id="touch-panel" class="touch-panel" hidden>
+    <div class="touch-head">
+      <strong>Touch controls</strong>
+      <span id="touch-status" class="muted">Control on</span>
+      <span class="spacer"></span>
+      <button id="touch-full" type="button">Fullscreen</button>
+      <button id="touch-close" type="button">Close</button>
+    </div>
+    <label class="touch-label" for="soft-input">Keyboard</label>
+    <input id="soft-input" class="soft-input" type="text" autocomplete="off"
+           autocapitalize="none" spellcheck="false" placeholder="Tap here, then type">
+    <div class="touch-row">
+      <button type="button" class="mod" data-mod="Control">Ctrl</button>
+      <button type="button" class="mod" data-mod="Alt">Alt</button>
+      <button type="button" class="mod" data-mod="Shift">Shift</button>
+    </div>
+    <div class="touch-row">
+      <span class="touch-label">Pointer</span>
+      <button type="button" class="mode active" data-mode="touchpad">Touchpad</button>
+      <button type="button" class="mode" data-mode="absolute">Tap position</button>
+    </div>
+    <div class="touch-row">
+      <span class="touch-label">Screen</span>
+      <button type="button" class="view active" data-view="fit">Fit</button>
+      <button type="button" class="view" data-view="stretch">Stretch</button>
+      <button type="button" class="view" data-view="fill">Fill</button>
+      <button type="button" class="view" data-view="native">1:1</button>
+    </div>
+    <div class="touch-row">
+      <span class="touch-label">Zoom</span>
+      <button type="button" id="zoom-out">&#8722;</button>
+      <span id="zoom-label" class="touch-label">100%</span>
+      <button type="button" id="zoom-in">+</button>
+      <button type="button" id="zoom-reset">Reset</button>
+    </div>
+    <div class="touch-row">
+      <button type="button" data-button="1">Left click</button>
+      <button type="button" data-button="3">Right click</button>
+      <button type="button" data-button="2">Middle click</button>
+      <button type="button" id="touch-drag">Hold drag</button>
+    </div>
+    <div class="touch-row">
+      <button type="button" data-wheel="-120">Scroll up</button>
+      <button type="button" data-wheel="120">Scroll down</button>
+      <button type="button" data-key="Escape">Esc</button>
+      <button type="button" data-key="Tab">Tab</button>
+      <button type="button" data-key="Enter">Enter</button>
+      <button type="button" data-key="BackSpace">Backspace</button>
+    </div>
+    <div class="touch-row">
+      <button type="button" data-key="ArrowLeft">&#8592;</button>
+      <button type="button" data-key="ArrowUp">&#8593;</button>
+      <button type="button" data-key="ArrowDown">&#8595;</button>
+      <button type="button" data-key="ArrowRight">&#8594;</button>
+    </div>
+  </div>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>
