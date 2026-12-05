@@ -57,6 +57,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | Chromium video is black or GPU rendering crashes | [§5.7](#57-chromium-video-is-black-or-crashes) |
 | Hardware video decode fails or mpv falls back to software | [§5.10](#510-hardware-video-decode-does-not-start) |
 | GPU acceleration is not active | [§5.11](#511-gpu-acceleration-is-not-active) |
+| Experimental GPU compute does not start | [§5.12](#512-experimental-gpu-compute-does-not-start) |
 | AppImage: `failed to open /dev/fuse` or nothing starts | [§5.9](#59-an-appimage-does-not-start) |
 | GNOME does not start | [§6.1](#61-gnome-experimental-does-not-start) |
 | `sudo` rejects the password or you forgot it | [§7.1](#71-sudo-rejects-the-password) |
@@ -1243,6 +1244,59 @@ Common causes:
   `sudo dnf install glx-utils` on Fedora. Then run `lfa gpu test` again.
 
 Verify: `lfa gpu status -i <instance>` ends with `GPU rendering active`.
+
+### 5.12 Experimental GPU compute does not start
+
+Symptom: `lfa gpu compute status` reports the path unavailable, or
+`lfa gpu compute test` fails before it prints a result.
+
+This path is experimental. `test` needs a Venus-capable
+`virglrenderer-android` in Termux, plus `vulkan-tools` and `libvulkan-dev` in
+the guest. Start with the status, then let the test install the guest tools:
+
+```bash
+lfa gpu compute status -i <instance>
+lfa gpu compute test -i <instance> --install
+```
+
+Common causes:
+
+- **The Termux server has no Venus support.** `virgl_test_server_android
+  --help` should list `--venus`. The Termux `virglrenderer-android` 1.3.0
+  package is built with Venus. An older package, or one built without it,
+  cannot start the server, and `test` stops before the guest runs. Update it in
+  Termux with `pkg upgrade virglrenderer-android`, then retry.
+- **`vulkan-tools` or `libvulkan-dev` is missing.** The probe compiles and runs
+  a small program in the guest, so it needs the headers, the loader, and
+  `vulkaninfo`. Run `lfa gpu compute test -i <instance> --install`, or install
+  them with the guest package manager.
+- **The stock package cannot map host-visible memory.** The Termux
+  `virglrenderer-android` 1.3.0 build compiles out minigbm and udmabuf
+  allocation. `vulkaninfo` can still list the Venus device, but a compute
+  program is killed in `vkMapMemory` before it can read its result. `status`
+  reports this reason and `test` stops early. Reinstalling the stock package
+  does not fix it; use a virglrenderer build with minigbm or udmabuf enabled.
+  The device must also expose the allocator, and the test phone has no
+  `/dev/udmabuf`.
+- **The server fails to start.** `test` starts its own server on
+  `/tmp/lfa-venus.sock`. Check that no stale server holds the socket
+  (`pgrep -af 'virgl_test_server.*venus'`) and that `/tmp` is writable in both
+  Termux and the guest. A failure in the server log usually means the package
+  lacks Venus or Android refused the Vulkan device.
+- **The guest finds no Venus ICD.** `vulkaninfo` should list `Virtio-GPU
+  Venus` and `DRIVER_ID_MESA_VENUS`. If it lists only lavapipe, llvmpipe, or no
+  device, the guest has the wrong `virtio_icd.json` or the Mesa virtio driver
+  is missing. Install the guest's Mesa Vulkan driver and confirm that
+  `VK_ICD_FILENAMES` points at the Venus ICD. `lfa compat enable vulkan`
+  selects lavapipe on the CPU and does not provide this path, so disable it
+  before the probe.
+
+The measured device reports `Virtio-GPU Venus (Mali-G615 MC2)`, Vulkan 1.3.247,
+and `DRIVER_ID_MESA_VENUS`. That is device enumeration. The stock Termux
+`virglrenderer-android` 1.3.0 package still cannot complete the compute
+dispatch because host-visible allocation is compiled out, so `status` reports
+the path unavailable and `test` fails fast on that build. Other devices are not
+guaranteed, and a passing test would not promise application support.
 
 ## 6. Desktop environments
 

@@ -2862,6 +2862,85 @@ bash "$REPO/install_linux.sh" --cli gpu status --all -i gpu1 > "$T/y16sconf.log"
 [ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 status --all conflict exit $rc"; }
 check "Y16 status --all conflict" 'cannot be used together' "$T/y16sconf.log"
 
+echo "===== Y17: lfa gpu compute (Venus / Vulkan research path) ====="
+fresh_env
+GPU_COMPUTE_LIB="$REPO/lib/lfa-gpu-compute.sh"
+CROOT17="$T/prefix/var/lib/proot-distro/containers/gpu1/rootfs"
+mkdir -p "$CROOT17/bin" "$CROOT17/etc" "$CROOT17/usr/share/vulkan/icd.d"
+printf '#!/bin/sh\n' > "$CROOT17/bin/sh"
+chmod +x "$CROOT17/bin/sh"
+printf 'DISTRO="ubuntu"\nDE="xfce"\nSERVER="x11"\nNEED_VIRGL="1"\nUSER_NAME="tester"\n' \
+    > "$CROOT17/etc/termux-linux-manager.conf"
+printf '{}\n' > "$CROOT17/usr/share/vulkan/icd.d/virtio_icd.json"
+cat > "$T/fakebin/virgl_test_server_android" <<'EOF'
+#!/bin/bash
+case "${1:-}" in
+    --help|-h) echo "Usage: virgl_test_server_android [--venus]"; exit 0 ;;
+esac
+exit 0
+EOF
+chmod +x "$T/fakebin/virgl_test_server_android"
+
+bash "$REPO/install_linux.sh" --cli gpu compute --help > "$T/y17help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y17 help exit $rc"; }
+check "Y17 help status" 'status' "$T/y17help.log"
+check "Y17 help test" 'test' "$T/y17help.log"
+check "Y17 help Venus" 'Venus' "$T/y17help.log"
+check "Y17 help iterations" '--iterations' "$T/y17help.log"
+
+bash "$REPO/install_linux.sh" --cli gpu compute bogus > "$T/y17bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y17 unknown command exit $rc"; }
+check "Y17 unknown command" 'Unknown compute command' "$T/y17bogus.log"
+
+bash "$REPO/install_linux.sh" --cli gpu compute test -i gpu1 --iterations 0 > "$T/y17iter0.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y17 --iterations 0 exit $rc"; }
+bash "$REPO/install_linux.sh" --cli gpu compute test -i gpu1 --iterations abc > "$T/y17iterabc.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y17 --iterations abc exit $rc"; }
+
+bash "$REPO/install_linux.sh" --cli gpu compute status --all -i gpu1 > "$T/y17all.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y17 --all with -i exit $rc"; }
+check "Y17 --all conflict" 'cannot be used together' "$T/y17all.log"
+
+bash "$REPO/install_linux.sh" --cli gpu compute status -i ghost > "$T/y17ghost.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y17 ghost status exit $rc"; }
+check "Y17 ghost refused" "No installed distribution named" "$T/y17ghost.log"
+
+bash "$REPO/install_linux.sh" --cli gpu compute status -i gpu1 > "$T/y17status.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y17 status exit $rc"; }
+check "Y17 status Venus" 'Venus' "$T/y17status.log"
+check "Y17 status compute" 'compute' "$T/y17status.log"
+
+bash "$REPO/install_linux.sh" --cli gpu compute test -i gpu1 > "$T/y17test.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y17 test unavailable exit $rc"; }
+check_re "Y17 test names the missing piece" 'Venus|vulkaninfo' "$T/y17test.log"
+
+# A stock Termux build advertises --venus but has no host-visible allocation.
+# The command must stop before it starts a server that would hang the guest.
+mkdir -p "$T/prefix/opt/virglrenderer-android/lib"
+printf 'minigbm_allocation is not enabled\nudmabuf_allocation is not enabled\n' \
+    > "$T/prefix/opt/virglrenderer-android/lib/libvirglrenderer.so"
+bash "$REPO/install_linux.sh" --cli gpu compute test -i gpu1 > "$T/y17blocked.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y17 blocked build exit $rc"; }
+check "Y17 test fails fast on stock build" 'host-visible' "$T/y17blocked.log"
+rm -f "$T/prefix/opt/virglrenderer-android/lib/libvirglrenderer.so"
+
+check "Y17 source --venus" '--venus' "$GPU_COMPUTE_LIB"
+check "Y17 source vtest" 'VN_DEBUG=vtest' "$GPU_COMPUTE_LIB"
+check "Y17 source socket" 'VTEST_SOCKET_NAME' "$GPU_COMPUTE_LIB"
+check "Y17 source ICD" 'VK_ICD_FILENAMES' "$GPU_COMPUTE_LIB"
+check "Y17 source libvulkan-dev" 'libvulkan-dev' "$GPU_COMPUTE_LIB"
+check "Y17 source host-visible detection" 'minigbm_allocation' "$GPU_COMPUTE_LIB"
+
+# The stock Termux package advertises Venus but has both allocators compiled
+# out. The helper must read that from the shipped library, not from the
+# device name or the server's --venus flag.
+mkdir -p "$T/hv/opt/virglrenderer-android/lib"
+printf 'minigbm_allocation is not enabled\nudmabuf_allocation is not enabled\n' \
+    > "$T/hv/opt/virglrenderer-android/lib/libvirglrenderer.so"
+_hv="$(PREFIX="$T/hv" bash -c '. "$1"; _lfa_gpu_compute_host_visible' _ "$GPU_COMPUTE_LIB")"
+[ "$_hv" = "no" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y17 host-visible detection [$_hv]"; }
+
 echo ""
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }

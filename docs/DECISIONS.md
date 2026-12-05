@@ -365,3 +365,46 @@ command reports an unknown state instead of guessing. `glxinfo -B` can abort
 with `BadMatch` under virpipe, which is why `glxgears -info` is the primary
 probe. `on` and `off` cannot apply a change to the current session, so they
 either restart it or leave it for the next start.
+
+## D22: Vulkan compute is a separate experimental Venus probe
+
+Decision: expose Vulkan compute only through `lfa gpu compute status` and
+`lfa gpu compute test`. The test starts its own
+`virgl_test_server_android --venus` on `/tmp/lfa-venus.sock`, compiles a small
+compute program in the guest, tries to dispatch it and verify the result, and
+stops the server. It does not change `NEED_VIRGL`, the desktop back end, or the
+default startup path.
+
+Why: the Termux `virglrenderer-android` 1.3.0 package is built with Venus, and
+the guest ships Mesa's virtio Vulkan driver, so the guest can enumerate the
+phone GPU through Vulkan. That is useful research, but it is not a supported
+runtime. Vulkan WSI and presentation, performance, and behaviour on other GPUs
+are not characterised. CUDA, OpenCL, DXVK, and Proton need more than this probe
+provides. Presenting it as a general compute path would promise support the
+project cannot test.
+
+The separate socket keeps the experiment isolated. The desktop VirGL server
+runs without `--venus` and owns the OpenGL path on its own socket. Reusing that
+process would mean restarting the desktop to change flags, and a failed Vulkan
+probe could disturb the running session. A second server on
+`/tmp/lfa-venus.sock` leaves the desktop alone and lets the test start and stop
+the compute path on demand. The guest sees the socket because the login uses
+`--shared-tmp`.
+
+The stock Termux `virglrenderer-android` 1.3.0 package does not complete the
+dispatch. It is built with minigbm and udmabuf allocation disabled, so the
+renderer cannot provide host-visible Venus memory. The device still enumerates,
+but the guest is killed in `vkMapMemory` before it can read the result. `status`
+detects the compiled-out allocation and reports the reason, and `test` stops
+before it starts the server. Attempting the dispatch anyway costs a long hang
+and can take down the guest, so the fail-fast check is deliberate. A custom
+virglrenderer build with minigbm or udmabuf enabled is the next step, but the
+device must also expose the matching allocator; the test phone has no
+`/dev/udmabuf`. The probe should keep reporting the blocker until both exist.
+
+Cost: the probe needs `vulkan-tools` and `libvulkan-dev` in the guest, and
+`--install` only covers package-manager installs. It tests one dispatch and one
+result, so a pass says the chain works, not that an application will. The
+separate server adds another process and socket to clean up, and the test must
+stop it even when the guest program fails. Keeping it off by default means users
+who want it must ask for it and read the experimental status.

@@ -372,6 +372,53 @@ GPU device nodes to the container, and it does not change video decode.
 Browsers remain on software video decode; `lfa codec` covers hardware decode as
 a separate path.
 
+### Vulkan compute through Venus
+
+`lfa gpu compute` is a separate probe from the VirGL desktop path. It reuses
+the same Termux renderer package but starts `virgl_test_server_android` with
+`--venus` on its own socket, `/tmp/lfa-venus.sock`, and points a guest Vulkan
+app at Mesa's Venus client:
+
+```text
+guest Vulkan app
+    |
+    | Vulkan API
+    v
+Mesa Venus client (libvulkan_virtio, virtio_icd.json)
+    |
+    | virtio-gpu Venus protocol over /tmp/lfa-venus.sock
+    v
+virgl_test_server_android --venus   (Termux)
+    |
+    | Android Vulkan
+    v
+phone GPU
+```
+
+The guest sees the socket because the login uses `--shared-tmp`, the same
+mechanism the codec bridge uses. The server runs as the Termux app, so it can
+use the Android Vulkan loader and driver. `status` inspects the guest Vulkan
+tools and ICD plus the Termux renderer package. `test` starts the server,
+builds a small compute program inside the guest, tries to dispatch one shader
+and check the output buffer, and stops the server again.
+
+The dispatch also needs host-visible Venus memory for the storage buffer and
+its readback. The renderer provides that through minigbm or udmabuf. The stock
+Termux `virglrenderer-android` 1.3.0 package has both compiled out, so the
+device enumerates but the guest is killed in `vkMapMemory`. `status` detects the
+compiled-out stubs in `libvirglrenderer.so`, and `test` stops before starting
+the server instead of hanging. A renderer build with either allocator enabled
+is required for the dispatch to complete.
+
+The separate socket keeps the experiment isolated. The desktop VirGL server
+runs without `--venus` and owns the OpenGL path on its own socket. Replacing or
+reconfiguring that process would require a desktop restart, and a failed Vulkan
+probe could disturb the running session. A second server on
+`/tmp/lfa-venus.sock` leaves the desktop alone and lets the test start and stop
+the compute path on demand. `lfa gpu compute` is not part of `start-linux` or
+the desktop lifecycle: it is a research path, and enabling it by default would
+put an unverified Vulkan stack in every session.
+
 ## Hardware video decode
 
 `lfa codec` bridges VA-API in the container to Android's MediaCodec decoders.

@@ -631,7 +631,8 @@ Usage: lfa gpu <command> [options]
   status [-i NAME] [--all]   show whether GPU rendering is enabled and working
   on [-i NAME] [--all]       enable VirGL for one instance or all of them
   off [-i NAME] [--all]      force software rendering (llvmpipe)
-  test [-i NAME] [--all]     run glxinfo/eglinfo and a short render test
+  test [-i NAME] [--all]     run the guest renderer probe
+  compute <status|test>      experimental Vulkan compute over Venus
 
 Options:
   -i, --instance NAME        select the distribution
@@ -645,11 +646,14 @@ Examples:
   lfa gpu on -i ubuntu
   lfa gpu off --all --no-restart
   lfa gpu test -i ubuntu
+  lfa gpu compute status -i ubuntu
+  lfa gpu compute test -i ubuntu --iterations 100
 
 Notes:
   VirGL uses the phone GPU for OpenGL drawing through Android EGL/GLES.
-  It does not expose Vulkan, OpenCL, CUDA, or direct GPU device nodes to the
-  container. Use Termux:X11, not VNC, for the accelerated desktop.
+  It does not expose a stable Vulkan, OpenCL, CUDA, or vendor compute runtime
+  to the container. Use Termux:X11, not VNC, for the accelerated desktop.
+  `lfa gpu compute` is an experimental Vulkan compute probe over Venus.
   Video decode is separate: see `lfa codec`.
 HELP
 }
@@ -664,6 +668,19 @@ lfa_cli_gpu() {
         on|enable) lfa_gpu_on "$@" ;;
         off|disable) lfa_gpu_off "$@" ;;
         test|check) lfa_gpu_test "$@" ;;
+        compute)
+            if ! declare -F lfa_gpu_compute_status >/dev/null 2>&1; then
+                echo "GPU compute is not available in this build (lib/lfa-gpu-compute.sh missing)." >&2
+                return 1
+            fi
+            local _sub="${1:-help}"
+            [ $# -gt 0 ] && shift || true
+            case "$_sub" in
+                status|st) lfa_gpu_compute_status "$@" ;;
+                test|check) lfa_gpu_compute_test "$@" ;;
+                help|-h|--help) lfa_gpu_compute_usage ;;
+                *) echo "Unknown compute command: $_sub" >&2; lfa_gpu_compute_usage >&2; return 2 ;;
+            esac ;;
         help|-h|--help) lfa_gpu_usage ;;
         *) echo "Unknown gpu command: $_cmd" >&2; lfa_gpu_usage >&2; return 2 ;;
     esac

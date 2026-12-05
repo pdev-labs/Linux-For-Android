@@ -44,6 +44,12 @@ if [ -f "$LFA_DIR/lib/lfa-gpu.sh" ]; then
     . "$LFA_DIR/lib/lfa-gpu.sh"
 fi
 
+# Experimental Vulkan compute over Venus (`lfa gpu compute`). Definitions only.
+if [ -f "$LFA_DIR/lib/lfa-gpu-compute.sh" ]; then
+    # shellcheck source=lib/lfa-gpu-compute.sh
+    . "$LFA_DIR/lib/lfa-gpu-compute.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -6144,9 +6150,11 @@ lfa_cli_appimage() {
 }
 
 lfa_software_choices() {  # $1 = comma-separated names -> space-separated menu numbers
-    local _list="$1" _name _out="" _n
+    # Keep this name distinct from the `_list` arrays in lib/*.sh: ShellCheck
+    # follows those source files in CI and flags a shared name as a type clash.
+    local _csv="$1" _name _out="" _n
     local IFS=','
-    for _name in $_list; do
+    for _name in $_csv; do
         case "$_name" in
             ''|none) continue ;;
             python|python3) _n=1 ;;
