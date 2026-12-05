@@ -1,0 +1,126 @@
+name: Rolling release
+
+# Publish the newest main build after CI passes. The rolling branch and the
+# rolling-latest pre-release move with every green push to main, so a merged
+# feature is installable without a manual tag. Stable version tags remain the
+# pinned channel.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rolling-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the built commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Require main for manual runs
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::A manual rolling release must run from main."
+            exit 1
+          fi
+
+      - name: Run the host suite
+        run: |
+          set -euo pipefail
+          chmod +x tests/test-all.sh
+          ./tests/test-all.sh
+
+      - name: Build the rolling archive
+        id: build
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse --short=12 HEAD)"
+          name="Linux-For-Android-rolling"
+          rm -rf "dist/$name"
+          mkdir -p "dist/$name"
+          git archive --format=tar HEAD | tar -x -C "dist/$name"
+          tar -C dist -czf "dist/linux-for-android-rolling.tar.gz" "$name"
+          (cd dist && sha256sum linux-for-android-rolling.tar.gz > SHA256SUMS)
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Write release notes
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse --short=12 HEAD)"
+          old="$(git rev-parse -q --verify refs/tags/rolling-latest || true)"
+          {
+            printf 'Rolling build for `main` at `%s`.\n\n' "$sha"
+            printf 'This is an automatically published pre-release. It moves with\n'
+            printf 'every green push to `main` and is not pinned.\n\n'
+            printf '### Changes\n\n'
+            if [ -n "$old" ] && git merge-base --is-ancestor "$old" HEAD 2>/dev/null; then
+              git log --no-merges --pretty='- %s (`%h`)' "$old..HEAD"
+            else
+              git log -n 20 --no-merges --pretty='- %s (`%h`)'
+            fi
+            printf '\n### Install\n\n'
+            printf '```bash\n'
+            printf 'git clone --depth 1 --branch rolling \\\n'
+            printf '  https://github.com/pdev-labs/Linux-For-Android.git\n'
+            printf 'cd Linux-For-Android\n'
+            printf 'chmod +x install_linux.sh\n'
+            printf './install_linux.sh\n'
+            printf '```\n\n'
+            printf 'Or download `linux-for-android-rolling.tar.gz` and verify it\n'
+            printf 'against `SHA256SUMS`.\n'
+          } > notes.md
+          cat notes.md
+
+      - name: Move the rolling branch and tag
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f rolling-latest "$sha"
+          git push --force origin refs/tags/rolling-latest
+          git push --force origin HEAD:refs/heads/rolling
+
+      - name: Publish the pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          title="Rolling build $(date -u +%Y-%m-%d) (${{ steps.build.outputs.sha }})"
+          if gh release view rolling-latest >/dev/null 2>&1; then
+            gh release edit rolling-latest \
+              --title "$title" \
+              --notes-file notes.md \
+              --prerelease \
+              --latest=false
+          else
+            gh release create rolling-latest \
+              --title "$title" \
+              --notes-file notes.md \
+              --prerelease \
+              --latest=false
+          fi
+          gh release upload rolling-latest \
+            dist/linux-for-android-rolling.tar.gz \
+            dist/SHA256SUMS \
+            --clobber

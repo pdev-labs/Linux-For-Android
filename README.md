@@ -425,9 +425,30 @@ F-Droid.
 > Warning: do not use the Google Play Store version of Termux. It is outdated
 > and broken.
 
+### Rolling release
+
+`main` is the rolling channel. When CI passes on `main`, the release workflow
+publishes the newest build to the `rolling` branch and the `rolling-latest`
+pre-release. This channel has the newest merged features and is not pinned.
+
+```bash
+pkg update -y && pkg install git -y
+git clone --depth 1 --branch rolling \
+  https://github.com/pdev-labs/Linux-For-Android.git
+cd Linux-For-Android
+chmod +x install_linux.sh
+./install_linux.sh
+```
+
+Update it later with `git -C ~/Linux-For-Android pull --ff-only`. The same build
+is available as a source archive from the
+[`rolling-latest` release](https://github.com/pdev-labs/Linux-For-Android/releases/tag/rolling-latest).
+See [docs/RELEASING.md](docs/RELEASING.md) for both channels.
+
 ### Install a release
 
-Pin the version you install. `main` is development and may be mid-change.
+Pin the version when you need a reproducible install. Rolling builds are
+pre-releases and do not replace the stable `latest` release.
 
 ```bash
 pkg update -y && pkg install git -y

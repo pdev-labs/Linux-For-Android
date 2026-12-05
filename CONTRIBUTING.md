@@ -79,6 +79,13 @@ matrix only after a real install.
    `xstartup` generator. `ask_desktop_environment` is the single menu source.
 4. Add a test that the generated launcher and xstartup both reference it.
 
+## Releases
+
+`main` is the rolling channel. A green CI run publishes the `rolling` branch and
+the `rolling-latest` pre-release, so a merged feature is installable without a
+manual tag. Do not commit to `rolling`; it is generated. Stable releases are
+tagged `vX.Y.Z` by hand. See [docs/RELEASING.md](docs/RELEASING.md).
+
 ## Reporting bugs
 
 Use the issue form. It asks for the version, device, distro, and logs up front.

@@ -15,6 +15,10 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- Rolling releases. A green CI run on `main` updates the `rolling` branch and
+  the `rolling-latest` pre-release with a source archive and SHA256 checksum,
+  so merged features are installable without a manual tag. Stable `vX.Y.Z`
+  releases remain the pinned channel.
 - LFA notices now reach Android. `ui_ok`, `ui_warn`, and `ui_err` post a
   `termux-notification` through Termux:API as well as printing the terminal
   line, so install, update, backup, restore, repair, import, and error
