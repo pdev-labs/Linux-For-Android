@@ -2755,6 +2755,192 @@ bash -c 'PREFIX="$1"; . "$2"; lfa_codec_patch_launchers' _ "$T/prefix" "$CODECLI
 [ "$(grep -c 'lfa_codec_autostart' "$T/prefix/bin/start-linux")" = "1" ] && pass=$((pass+1)) \
     || { fail=$((fail+1)); echo "FAIL: Y15 launcher patch is not idempotent"; }
 
+echo "===== Y16: lfa gpu (VirGL acceleration) ====="
+fresh_env
+GPULIB="$REPO/lib/lfa-gpu.sh"
+CONF="$T/prefix/var/lib/proot-distro/containers/gpu1/rootfs/etc/termux-linux-manager.conf"
+mkdir -p "$T/prefix/var/lib/proot-distro/containers/gpu1/rootfs/bin" \
+    "$T/prefix/var/lib/proot-distro/containers/gpu1/rootfs/etc"
+printf '#!/bin/sh\n' > "$T/prefix/var/lib/proot-distro/containers/gpu1/rootfs/bin/sh"
+chmod +x "$T/prefix/var/lib/proot-distro/containers/gpu1/rootfs/bin/sh"
+printf 'DISTRO="ubuntu"\nDE="xfce"\nSERVER="x11"\nNEED_VIRGL="1"\nUSER_NAME="tester"\n' > "$CONF"
+printf '#!/bin/bash\nexit 0\n' > "$T/fakebin/virgl_test_server_android"
+chmod +x "$T/fakebin/virgl_test_server_android"
+
+# status only reports "GPU configured" while the server process is up. Start a
+# stand-in with the expected argv[0] so pgrep sees it, then stop it below.
+bash -c 'exec -a "virgl_test_server_android" "$BASH" -c "sleep 30; :"' &
+GPU_SRV=$!
+wait_cmdline "$GPU_SRV" "virgl_test_server_android"
+
+bash "$REPO/install_linux.sh" --cli gpu --help > "$T/y16help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 help exit $rc"; }
+check "Y16 help on" 'on [-i NAME] [--all]' "$T/y16help.log"
+check "Y16 help off" 'off [-i NAME] [--all]' "$T/y16help.log"
+check "Y16 help test" 'test [-i NAME] [--all]' "$T/y16help.log"
+check "Y16 help VirGL" 'VirGL' "$T/y16help.log"
+
+bash "$REPO/install_linux.sh" --cli gpu bogus > "$T/y16bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 unknown command exit $rc"; }
+check "Y16 unknown command" 'Unknown gpu command' "$T/y16bogus.log"
+
+bash "$REPO/install_linux.sh" --cli gpu status -i gpu1 > "$T/y16status.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 status exit $rc"; }
+check "Y16 status backend" 'backend:  x11' "$T/y16status.log"
+check "Y16 status config" 'config:   NEED_VIRGL=1' "$T/y16status.log"
+check "Y16 status package" 'package:  installed' "$T/y16status.log"
+check "Y16 status verdict" 'verdict:  GPU configured, desktop stopped' "$T/y16status.log"
+
+kill "$GPU_SRV" 2>/dev/null || true
+wait "$GPU_SRV" 2>/dev/null || true
+
+bash "$REPO/install_linux.sh" --cli gpu status -i ghost > "$T/y16ghost.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 ghost status exit $rc"; }
+check "Y16 ghost refused" "No installed distribution named 'ghost'" "$T/y16ghost.log"
+
+bash "$REPO/install_linux.sh" --cli gpu on -i gpu1 --no-restart > "$T/y16on.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 on exit $rc"; }
+check "Y16 on writes config" 'NEED_VIRGL="1"' "$CONF"
+
+bash "$REPO/install_linux.sh" --cli gpu off -i gpu1 --no-restart > "$T/y16off.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 off exit $rc"; }
+check "Y16 off writes config" 'NEED_VIRGL="0"' "$CONF"
+
+bash "$REPO/install_linux.sh" --cli gpu on --all -i gpu1 > "$T/y16all.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 on --all with -i exit $rc"; }
+check "Y16 on --all conflict" 'cannot be used together' "$T/y16all.log"
+
+bash "$REPO/install_linux.sh" --cli gpu test -i gpu1 > "$T/y16test.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 test needs desktop exit $rc"; }
+check "Y16 test needs desktop" 'Desktop is not running' "$T/y16test.log"
+
+sed -i 's/^SERVER=.*/SERVER="vnc"/' "$CONF"
+sed -i 's/^NEED_VIRGL=.*/NEED_VIRGL="0"/' "$CONF"
+bash "$REPO/install_linux.sh" --cli gpu on -i gpu1 --no-restart > "$T/y16vnc.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 VNC refusal exit $rc"; }
+check "Y16 VNC refused" 'uses VNC' "$T/y16vnc.log"
+sed -i 's/^SERVER=.*/SERVER="x11"/' "$CONF"
+
+_gpu_probe="$(bash -c '
+    . "$1"
+    lfa_gpu_guest_run() {
+        printf "%s\n" "OpenGL renderer string: virgl" "OpenGL version string: 4.0 (Core Profile)"
+    }
+    lfa_gpu_probe_guest gpu1 tester
+' _ "$GPULIB")"
+[ "$_gpu_probe" = "virgl|4.0 (Core Profile)|ok" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y16 probe output [$_gpu_probe]"; }
+check "Y16 probe sets virpipe" 'GALLIUM_DRIVER=virpipe' "$GPULIB"
+check "Y16 probe reads GL_RENDERER" 'GL_RENDERER' "$GPULIB"
+
+# H2 regression: a "failed to open virgl" error line must not win over the
+# llvmpipe renderer line.
+_gpu_renderer="$(bash -c '. "$1"; lfa_gpu_renderer_from_output "$2"' _ "$GPULIB" \
+    'libGL error: failed to open virgl
+GL_RENDERER = llvmpipe (LLVM 20.1.2)')"
+[ "$_gpu_renderer" = "llvmpipe" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y16 renderer precedence [$_gpu_renderer]"; }
+
+bash "$REPO/install_linux.sh" --cli gpu on -i gpu1 --no-restart >/dev/null 2>&1 || true
+bash "$REPO/install_linux.sh" --cli gpu on -i gpu1 --no-restart > "$T/y16on2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 on idempotent exit $rc"; }
+check "Y16 on idempotent" 'already has VirGL enabled' "$T/y16on2.log"
+bash "$REPO/install_linux.sh" --cli gpu off -i gpu1 --no-restart >/dev/null 2>&1 || true
+bash "$REPO/install_linux.sh" --cli gpu off -i gpu1 --no-restart > "$T/y16off2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 off idempotent exit $rc"; }
+check "Y16 off idempotent" 'already has VirGL disabled' "$T/y16off2.log"
+
+bash "$REPO/install_linux.sh" --cli gpu on -i > "$T/y16noi.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 missing -i exit $rc"; }
+check "Y16 missing -i" 'Missing value for -i' "$T/y16noi.log"
+
+bash "$REPO/install_linux.sh" --cli gpu on -i gpu1 --restart --no-restart > "$T/y16rconf.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 restart conflict exit $rc"; }
+check "Y16 restart conflict" 'cannot be used together' "$T/y16rconf.log"
+
+bash "$REPO/install_linux.sh" --cli gpu status --all -i gpu1 > "$T/y16sconf.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y16 status --all conflict exit $rc"; }
+check "Y16 status --all conflict" 'cannot be used together' "$T/y16sconf.log"
+
+echo "===== Y17: lfa gpu compute (Venus / Vulkan research path) ====="
+fresh_env
+GPU_COMPUTE_LIB="$REPO/lib/lfa-gpu-compute.sh"
+CROOT17="$T/prefix/var/lib/proot-distro/containers/gpu1/rootfs"
+mkdir -p "$CROOT17/bin" "$CROOT17/etc" "$CROOT17/usr/share/vulkan/icd.d"
+printf '#!/bin/sh\n' > "$CROOT17/bin/sh"
+chmod +x "$CROOT17/bin/sh"
+printf 'DISTRO="ubuntu"\nDE="xfce"\nSERVER="x11"\nNEED_VIRGL="1"\nUSER_NAME="tester"\n' \
+    > "$CROOT17/etc/termux-linux-manager.conf"
+printf '{}\n' > "$CROOT17/usr/share/vulkan/icd.d/virtio_icd.json"
+cat > "$T/fakebin/virgl_test_server_android" <<'EOF'
+#!/bin/bash
+case "${1:-}" in
+    --help|-h) echo "Usage: virgl_test_server_android [--venus]"; exit 0 ;;
+esac
+exit 0
+EOF
+chmod +x "$T/fakebin/virgl_test_server_android"
+
+bash "$REPO/install_linux.sh" --cli gpu compute --help > "$T/y17help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y17 help exit $rc"; }
+check "Y17 help status" 'status' "$T/y17help.log"
+check "Y17 help test" 'test' "$T/y17help.log"
+check "Y17 help Venus" 'Venus' "$T/y17help.log"
+check "Y17 help iterations" '--iterations' "$T/y17help.log"
+
+bash "$REPO/install_linux.sh" --cli gpu compute bogus > "$T/y17bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y17 unknown command exit $rc"; }
+check "Y17 unknown command" 'Unknown compute command' "$T/y17bogus.log"
+
+bash "$REPO/install_linux.sh" --cli gpu compute test -i gpu1 --iterations 0 > "$T/y17iter0.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y17 --iterations 0 exit $rc"; }
+bash "$REPO/install_linux.sh" --cli gpu compute test -i gpu1 --iterations abc > "$T/y17iterabc.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y17 --iterations abc exit $rc"; }
+
+bash "$REPO/install_linux.sh" --cli gpu compute status --all -i gpu1 > "$T/y17all.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y17 --all with -i exit $rc"; }
+check "Y17 --all conflict" 'cannot be used together' "$T/y17all.log"
+
+bash "$REPO/install_linux.sh" --cli gpu compute status -i ghost > "$T/y17ghost.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y17 ghost status exit $rc"; }
+check "Y17 ghost refused" "No installed distribution named" "$T/y17ghost.log"
+
+bash "$REPO/install_linux.sh" --cli gpu compute status -i gpu1 > "$T/y17status.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y17 status exit $rc"; }
+check "Y17 status Venus" 'Venus' "$T/y17status.log"
+check "Y17 status compute" 'compute' "$T/y17status.log"
+
+bash "$REPO/install_linux.sh" --cli gpu compute test -i gpu1 > "$T/y17test.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y17 test unavailable exit $rc"; }
+check_re "Y17 test names the missing piece" 'Venus|vulkaninfo' "$T/y17test.log"
+
+# A stock Termux build advertises --venus but has no host-visible allocation.
+# The command must stop before it starts a server that would hang the guest.
+mkdir -p "$T/prefix/opt/virglrenderer-android/lib"
+printf 'minigbm_allocation is not enabled\nudmabuf_allocation is not enabled\n' \
+    > "$T/prefix/opt/virglrenderer-android/lib/libvirglrenderer.so"
+bash "$REPO/install_linux.sh" --cli gpu compute test -i gpu1 > "$T/y17blocked.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y17 blocked build exit $rc"; }
+check "Y17 test fails fast on stock build" 'host-visible' "$T/y17blocked.log"
+rm -f "$T/prefix/opt/virglrenderer-android/lib/libvirglrenderer.so"
+
+check "Y17 source --venus" '--venus' "$GPU_COMPUTE_LIB"
+check "Y17 source vtest" 'VN_DEBUG=vtest' "$GPU_COMPUTE_LIB"
+check "Y17 source socket" 'VTEST_SOCKET_NAME' "$GPU_COMPUTE_LIB"
+check "Y17 source ICD" 'VK_ICD_FILENAMES' "$GPU_COMPUTE_LIB"
+check "Y17 source libvulkan-dev" 'libvulkan-dev' "$GPU_COMPUTE_LIB"
+check "Y17 source host-visible detection" 'minigbm_allocation' "$GPU_COMPUTE_LIB"
+
+# The stock Termux package advertises Venus but has both allocators compiled
+# out. The helper must read that from the shipped library, not from the
+# device name or the server's --venus flag.
+mkdir -p "$T/hv/opt/virglrenderer-android/lib"
+printf 'minigbm_allocation is not enabled\nudmabuf_allocation is not enabled\n' \
+    > "$T/hv/opt/virglrenderer-android/lib/libvirglrenderer.so"
+_hv="$(PREFIX="$T/hv" bash -c '. "$1"; _lfa_gpu_compute_host_visible' _ "$GPU_COMPUTE_LIB")"
+[ "$_hv" = "no" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y17 host-visible detection [$_hv]"; }
+
 echo ""
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
