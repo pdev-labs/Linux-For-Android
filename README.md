@@ -18,13 +18,6 @@
 > 38 fixed, 11 partial, and 5 deliberately deferred. Read it before installing
 > anything experimental.
 
-> An alpha build (`2.0.0-alpha`) is available on the `alpha` branch: custom
-> rootfs and ISO images, separate storage policies, VirGL, MediaCodec decode,
-> browser access, and an experimental Vulkan compute probe. It can break
-> between commits. Install the stable `v1.7.1` unless you are testing it, and
-> back up first. Clone with `--branch alpha`, run `./install_linux.sh`, then
-> choose Guided setup.
-
 ## Table of contents
 
 - [Quick start](#quick-start)
@@ -63,7 +56,7 @@ get the `linux` desktop shortcut, the `lfa` command line, and the classic
 `start-linux` / `stop-linux` commands plus a home-screen shortcut. Pin a
 different version by changing `--branch`. `main` is development. The command
 above installs the stable `v1.7.1` release; the `2.0.0-alpha` build is on the
-`alpha` branch (see the note above).
+`alpha` branch (see [Alpha build](#alpha-build)).
 
 Requirements: about 1 GB free for a CLI install, 2.5 GB for a desktop, and
 3.5 GB for GNOME. Android 5.1 or newer. The installer checks free space before
@@ -456,6 +449,29 @@ Update it later with `git -C ~/Linux-For-Android pull --ff-only`. The same build
 is available as a source archive from the
 [`rolling-latest` release](https://github.com/pdev-labs/Linux-For-Android/releases/tag/rolling-latest).
 See [docs/RELEASING.md](docs/RELEASING.md) for both channels.
+
+### Alpha build
+
+> The `2.0.0-alpha` snapshot is on the `alpha` branch, separate from `main` and
+> the rolling channel. It adds custom rootfs and ISO images, separate storage
+> policies, VirGL, MediaCodec decode, browser access, and an experimental
+> Vulkan compute probe. It can break between commits, and the GPU compute path
+> is blocked on the stock Termux renderer. Install the stable `v1.7.1` unless
+> you are testing it, and back up your instances first.
+
+See [docs/ALPHA.md](docs/ALPHA.md) for the detailed install and setup guide.
+
+```bash
+pkg update -y && pkg install git -y
+git clone --depth 1 --branch alpha \
+  https://github.com/pdev-labs/Linux-For-Android.git
+cd Linux-For-Android
+chmod +x install_linux.sh
+./install_linux.sh
+```
+
+Choose Guided setup when the installer starts. To return to the stable release,
+install again with `--branch v1.7.1`.
 
 ### Install a release
 
