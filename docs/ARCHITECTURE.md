@@ -253,6 +253,132 @@ allowed in, so `lfa storage data` copies an app's folders into
 `/storage/emulated/0/Android-backup/<package>`. The copy is a snapshot, not a
 mount.
 
+## Web desktop
+
+`lfa web` turns the running display into a browser stream. It does not start a
+second X server and it works with either back end because both serve `:1`.
+
+```
+Termux:X11 or Xvnc :1
+        |
+        | ffmpeg -f x11grab (or xcbgrab)
+        v
+   h264_mediacodec or libx264
+        |
+        | Annex-B H.264 on stdout
+        v
+   web/server.py  ── WebSocket :8766 ──> browser WebCodecs
+        ^
+        | JSON input -> XTEST
+```
+
+The default transport sends H.264 over the same authenticated WebSocket that
+carries input. The browser configures a `VideoDecoder` with the SPS profile
+and level, feeds it Annex-B NAL units, and draws each `VideoFrame` to a canvas.
+A browser without WebCodecs asks for `?mode=mjpeg` on the same socket; the
+server then runs ffmpeg's `mjpeg` encoder and sends complete JPEG images,
+which the player draws through an `<img>` element. The fallback works
+everywhere but spends more bandwidth than H.264.
+Each viewer gets its own ffmpeg process, so a second viewer does not disturb
+the first. ffmpeg omits `-video_size` unless a caller sets one, so x11grab
+reads the current screen size. Termux:X11 resizes its virtual screen when the
+Android window changes, and a size read at startup can be stale by the time a
+viewer connects. `--size WxH` adds a scale filter to the output instead of
+cropping the capture. `--transport webrtc` keeps the older path:
+
+```
+ffmpeg -> RTSP 127.0.0.1:8554 -> go2rtc -> WebRTC/UDP :8555 -> browser
+```
+
+WebRTC is optional because Android's SELinux policy denies the netlink route
+query that pion and go2rtc use to enumerate interfaces. The default
+`webcodecs` transport avoids that query and works on the phone. On the WebRTC
+path, go2rtc's API and RTSP server bind to `127.0.0.1`, so its
+unauthenticated web interface is not reachable from the network. The config
+uses an absolute ffmpeg path: Android's seccomp filter kills `faccessat2`,
+which Go's `os/exec.LookPath` uses, and an absolute path skips `LookPath`.
+
+The shell starts the server with the passcode on stdin. That keeps the code
+out of argv, the environment, the log, and the state file. The server writes
+only the URL, encoder, transport, viewer count, and PIDs to
+`$PREFIX/var/lib/lfa-web/<instance>.json`.
+
+Input arrives as small JSON messages on the WebSocket and is injected with
+XTEST through `python-xlib`. Pointer positions are normalized in the browser
+and scaled to the X screen, so a viewer with a different window size still
+lands on the right pixel. Modifier keys are sent as ordinary key events, so
+Shift and Ctrl behave like the physical keyboard. Touch viewers get a
+relative touchpad mode (`mr` deltas), a tap-to-position mode, mouse buttons, a
+hold-drag latch, and an on-screen keyboard whose text is translated into key
+presses.
+
+The passcode is 8 characters from uppercase letters and digits, generated
+from `/dev/urandom`, with at least one letter and one digit. `0/O` and `1/I`
+are excluded to reduce typing mistakes. Sessions last until the server stops;
+the cookie is `HttpOnly`, `SameSite=Strict`, and `Secure` when TLS is on.
+Failed logins are limited to five per minute per address and compared in
+constant time.
+
+`lfa web stop` and `lfa stop` terminate the server and its ffmpeg child, plus
+go2rtc when the WebRTC transport is in use. The state file records the go2rtc
+PID so a hard-killed server does not leave an orphan holding ports 1984 and
+8554. A recorded PID is only signalled when its command line still matches
+`server.py` or `go2rtc`.
+
+## Hardware video decode
+
+`lfa codec` bridges VA-API in the container to Android's MediaCodec decoders.
+The two processes are deliberately separate: MediaCodec is only reachable from
+a native Android process, and libva only loads a driver inside the consumer's
+process.
+
+```
+mpv / VLC / ffmpeg
+        |
+        | VA-API
+        v
+/usr/local/lib/lfa-codec/dri/lfa_codec_drv_video.so
+        |
+        | protocol over a Unix socket
+        v
+/tmp/termux-va/termux-va.sock      (Termux $TMPDIR, shared by --shared-tmp)
+        |
+        v
+$PREFIX/libexec/lfa-codec/termux-va
+        |
+        | NDK AMediaCodec
+        v
+Android MediaCodec (H.264 / HEVC / VP9 / VP8)
+```
+
+The daemon is built with Termux's clang against `libmediandk`. Its default API
+level is too low for the NDK calls it uses, so the build pins
+`aarch64-linux-android29`. The driver is built inside the container against
+the container's `libva` headers. `lfa codec enable` regenerates the vtable
+with `codec/vaapi/tools/gen_vtable.py`, because the vtable layout follows the
+installed libva version; a driver built against a different libva can load but
+leave slots null.
+
+The driver keeps surfaces in ordinary memory and implements `vaDeriveImage`,
+`vaCreateImage`, `vaGetImage`, and `vaMapBuffer`. That is the copy path mpv
+uses for `--hwdec=vaapi-copy` and ffmpeg uses for `hwdownload`. MediaCodec
+returns I420 or NV12; the daemon normalises to NV12 and the driver copies into
+the VA surface. There is no DRM render node in the container, so
+`vaExportSurfaceHandle` cannot hand a surface to a GPU consumer. Chromium and
+Firefox require that export and stay on software decode. mpv and ffmpeg use
+the copy path; VLC can decode with `--avcodec-hw=vaapi`, though its GL output
+may still choose software.
+
+The bridge is a decode accelerator, not a zero-copy pipeline. Every frame
+crosses the socket and the VA surface, so at low resolutions software decode
+can be just as fast. The gain is CPU headroom and larger frames. On the test
+phone, H.264 High with B-frames, HEVC, and VP9 decoded byte-for-byte
+identically to software at 720p, 1080p, and 4K.
+
+The socket lives in Termux's private `$TMPDIR`, not on the network. Only the
+Termux app and the container that shares `/tmp` can open it. The daemon runs
+as the Termux user; it does not need root.
+
 ## CI model
 
 ## Session wrappers

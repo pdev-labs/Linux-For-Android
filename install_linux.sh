@@ -26,6 +26,18 @@ LFA_CLI_MODE="${LFA_CLI_MODE:-0}"
 LFA_ASSUME_YES="${LFA_ASSUME_YES:-0}"
 CLI_INSTANCE="${CLI_INSTANCE:-}"
 
+# Web desktop helpers (`lfa web`). Definitions only; nothing runs here.
+if [ -f "$LFA_DIR/lib/lfa-web.sh" ]; then
+    # shellcheck source=lib/lfa-web.sh
+    . "$LFA_DIR/lib/lfa-web.sh"
+fi
+
+# Hardware video decode helpers (`lfa codec`). Definitions only.
+if [ -f "$LFA_DIR/lib/lfa-codec.sh" ]; then
+    # shellcheck source=lib/lfa-codec.sh
+    . "$LFA_DIR/lib/lfa-codec.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1524,6 +1536,8 @@ Usage: lfa <command> [options]
   android                  inspect or enable the Termux:API bridge
   usb                      real USB devices: list, scan, attach, tty, flash
   storage                  Android shared storage: status, repair, run helpers
+  web                      share the desktop with a browser on the LAN
+  codec                    hardware video decode with Android MediaCodec
   appimage (app, ai)       extract and run an AppImage
   run                      run an AppImage once without installing it
   diagnostics (diag)       write a support bundle
@@ -1533,7 +1547,7 @@ Usage: lfa <command> [options]
   help (-h)                show this help
 
 Short commands exist only where they cannot be confused with another one:
-status, stop, usb, storage and android stay spelled out; `desktop` is a
+status, stop, usb, storage, web and android stay spelled out; `desktop` is a
 synonym for `start`.
 
 Global short option:
@@ -1582,6 +1596,12 @@ Examples:
   lfa usb status
   lfa usb scan
   lfa usb exec 001/002 -- lfa-usb desc
+  lfa web start -i ubuntu
+  lfa web status -i ubuntu
+  lfa web stop -i ubuntu
+  lfa codec enable -i ubuntu
+  lfa codec enable --all
+  lfa codec play ~/Videos/sample.mp4
   lfa appimage add ~/Foo.AppImage
   lfa appimage list
   lfa appimage run Foo
@@ -6280,7 +6300,11 @@ lfa_cli() {
     local _cmd="${1:-help}"
     [ $# -gt 0 ] && shift || true
     if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-        lfa_cli_usage
+        case "$_cmd" in
+            web) lfa_cli_web --help ;;
+            codec) lfa_cli_codec --help ;;
+            *) lfa_cli_usage ;;
+        esac
         return 0
     fi
     # Short commands are resolved here so every handler keeps one name.
@@ -6413,6 +6437,8 @@ lfa_cli() {
         usb) lfa_cli_usb "$@" ;;
         appimage|app) lfa_cli_appimage "$@" ;;
         storage) lfa_cli_storage "$@" ;;
+        web) lfa_cli_web "$@" ;;
+        codec) lfa_cli_codec "$@" ;;
         run) lfa_appimage_run "$@" ;;
         update)
             while [ $# -gt 0 ]; do case "$1" in -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;; *) echo "Unknown option: $1" >&2; return 2 ;; esac; done
@@ -8691,6 +8717,14 @@ lfa_storage_args() {  # $1 = instance; prints proot-distro login arguments
 }
 EOF
     chmod +x "$PREFIX/bin/lfa-lib.sh"
+    if [ -f "$LFA_DIR/lib/lfa-web.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-web.sh" "$PREFIX/bin/lfa-web.sh" 2>/dev/null || true
+        chmod +x "$PREFIX/bin/lfa-web.sh" 2>/dev/null || true
+    fi
+    if [ -f "$LFA_DIR/lib/lfa-codec.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-codec.sh" "$PREFIX/bin/lfa-codec.sh" 2>/dev/null || true
+        chmod +x "$PREFIX/bin/lfa-codec.sh" 2>/dev/null || true
+    fi
     echo "[*] Generating Universal Quick-Launch Scripts..."
     cat << 'EOF' > $PREFIX/bin/start-linux
 #!/bin/bash
@@ -8702,6 +8736,12 @@ else
     lfa_conf() { echo "$(lfa_rootfs "$1")/etc/termux-linux-manager.conf"; }
     lfa_clear_stale_x1() { local _p=999999; [ -f "$PREFIX/tmp/.X1-lock" ] && _p=$(tr -dc '0-9' < "$PREFIX/tmp/.X1-lock" 2>/dev/null); [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && return 0; rm -f "$PREFIX/tmp/.X11-unix/X1" "$PREFIX/tmp/.X1-lock" 2>/dev/null; }
     lfa_pid_matches() { local _p="$1" _c; shift; [ -n "$_p" ] || return 1; kill -0 "$_p" 2>/dev/null || return 1; _c="$(tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null)" || return 1; for _pat in "$@"; do case "$_c" in *"$_pat"*) return 0 ;; esac; done; return 1; }
+fi
+
+# Start the MediaCodec daemon before the desktop when the bridge is installed.
+if [ -f "$PREFIX/bin/lfa-codec.sh" ]; then
+    . "$PREFIX/bin/lfa-codec.sh"
+    lfa_codec_autostart 2>/dev/null || true
 fi
 
 usage() {
@@ -9069,15 +9109,15 @@ if [ "$SERVER" == "x11" ]; then
     # visible instead of hidden.
     echo "Starting $DISTRO desktop as '$X11_USER' (session log: ~/start-linux-session.log)..."
     if [ "$DE" == "xfce4" ]; then
-        nohup pd_login $NO_SYSVIPC $DISTRO --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- startxfce4 > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session startxfce4 > \$HOME/start-linux-session.log 2>&1; else startxfce4 > \$HOME/start-linux-session.log 2>&1; fi" &
+        ( pd_login $NO_SYSVIPC $DISTRO --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- startxfce4 > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session startxfce4 > \$HOME/start-linux-session.log 2>&1; else startxfce4 > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
     elif [ "$DE" == "lxde" ]; then
-        nohup pd_login $NO_SYSVIPC $DISTRO --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- startlxde > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session startlxde > \$HOME/start-linux-session.log 2>&1; else startlxde > \$HOME/start-linux-session.log 2>&1; fi" &
+        ( pd_login $NO_SYSVIPC $DISTRO --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- startlxde > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session startlxde > \$HOME/start-linux-session.log 2>&1; else startlxde > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
     elif [ "$DE" == "mate" ]; then
-        nohup pd_login $NO_SYSVIPC $DISTRO --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- mate-session > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session mate-session > \$HOME/start-linux-session.log 2>&1; else mate-session > \$HOME/start-linux-session.log 2>&1; fi" &
+        ( pd_login $NO_SYSVIPC $DISTRO --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- mate-session > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session mate-session > \$HOME/start-linux-session.log 2>&1; else mate-session > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
     elif [ "$DE" == "gnome" ]; then
         # Experimental: gnome-session is skipped (no systemd/logind in proot);
         # start-gnome-session runs lfa-set-wallpaper then `gnome-shell --x11`.
-        nohup pd_login $NO_SYSVIPC $DISTRO --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- /usr/local/bin/start-gnome-session > \$HOME/start-linux-session.log 2>&1; else /usr/local/bin/start-gnome-session > \$HOME/start-linux-session.log 2>&1; fi" &
+        ( pd_login $NO_SYSVIPC $DISTRO --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- /usr/local/bin/start-gnome-session > \$HOME/start-linux-session.log 2>&1; else /usr/local/bin/start-gnome-session > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
     fi
     echo "If the screen stays on the X cursor, the desktop failed to start:"
     echo "  cat ~/start-linux-session.log   (inside the distro) for the reason."
@@ -9110,7 +9150,7 @@ elif [ "$SERVER" == "vnc" ]; then
         [ "$DE" = "lxde" ] && VNC_SES="startlxde"
         [ "$DE" = "mate" ] && VNC_SES="mate-session"
         [ "$DE" = "gnome" ] && VNC_SES="/usr/local/bin/start-gnome-session"
-        nohup pd_login $NO_SYSVIPC $DISTRO --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}export PULSE_SERVER=127.0.0.1; mkdir -p \$HOME/.vnc \$HOME/.config/tigervnc; printf 'geometry=%s\n' '$RESOLUTION' > \$HOME/.vnc/config; printf 'geometry=%s\n' '$RESOLUTION' > \$HOME/.config/tigervnc/config; if command -v vncserver >/dev/null 2>&1; then $VIRGL_ENV vncserver :1; rc=\$?; [ \$rc -eq 0 ] || exit \$rc; else $VIRGL_ENV Xvnc :1 -geometry $RESOLUTION -depth 24 -rfbauth \$HOME/.config/tigervnc/passwd -SecurityTypes VncAuth > \$HOME/.vnc-xvnc.log 2>&1 & sleep 2; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; DISPLAY=:1 dbus-run-session -- $VNC_SES > \$HOME/start-linux-session.log 2>&1; fi; exec sleep 2147483647" > "$VNC_LOG" 2>&1 &
+        ( pd_login $NO_SYSVIPC $DISTRO --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}export PULSE_SERVER=127.0.0.1; mkdir -p \$HOME/.vnc \$HOME/.config/tigervnc; printf 'geometry=%s\n' '$RESOLUTION' > \$HOME/.vnc/config; printf 'geometry=%s\n' '$RESOLUTION' > \$HOME/.config/tigervnc/config; if command -v vncserver >/dev/null 2>&1; then $VIRGL_ENV vncserver :1; rc=\$?; [ \$rc -eq 0 ] || exit \$rc; else $VIRGL_ENV Xvnc :1 -geometry $RESOLUTION -depth 24 -rfbauth \$HOME/.config/tigervnc/passwd -SecurityTypes VncAuth > \$HOME/.vnc-xvnc.log 2>&1 & sleep 2; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; DISPLAY=:1 dbus-run-session -- $VNC_SES > \$HOME/start-linux-session.log 2>&1; fi; exec sleep 2147483647" > "$VNC_LOG" 2>&1 ) >/dev/null 2>&1 &
         echo $! > "$VNC_PIDFILE"
         printf 'Waiting for VNC on port 5901'
         for _i in $(seq 1 20); do
@@ -9311,6 +9351,14 @@ fi
 # Hand display :1 back. A killed X server does not always remove its socket or
 # lock file, and the next start (either back end) then fails with
 # "display :1 is taken".
+if [ -f "$PREFIX/bin/lfa-web.sh" ]; then
+    . "$PREFIX/bin/lfa-web.sh"
+    lfa_web_stop_one "$DISTRO" 1 2>/dev/null || true
+fi
+if [ -f "$PREFIX/bin/lfa-codec.sh" ]; then
+    . "$PREFIX/bin/lfa-codec.sh"
+    lfa_codec_stop >/dev/null 2>&1 || true
+fi
 sleep 2
 lfa_clear_stale_x1
 EOF
@@ -9460,7 +9508,7 @@ EOF
     if [ "$LFA_DIR" != "$LFA_RUNTIME" ] && [ -f "$LFA_DIR/install_linux.sh" ]; then
         mkdir -p "$LFA_RUNTIME"
         cp -f "$LFA_DIR/install_linux.sh" "$LFA_RUNTIME/install_linux.sh" 2>/dev/null || true
-        for _d in lib plugins assets; do
+        for _d in lib plugins assets web codec; do
             if [ -d "$LFA_DIR/$_d" ]; then
                 rm -rf "${LFA_RUNTIME:?}/$_d"
                 cp -R "$LFA_DIR/$_d" "$LFA_RUNTIME/$_d" 2>/dev/null || true
@@ -9531,6 +9579,20 @@ uninstall_linux() {
     # half-way, leaving a ghost container. Stop sessions first.
     echo "[*] Stopping any running sessions for $INSTANCE_NAME..."
     proot-distro kill "$INSTANCE_NAME" >/dev/null 2>&1 || true
+    if [ -f "$PREFIX/bin/lfa-web.sh" ]; then
+        # shellcheck source=lib/lfa-web.sh
+        . "$PREFIX/bin/lfa-web.sh"
+        lfa_web_stop_one "$INSTANCE_NAME" 1 2>/dev/null || true
+    fi
+    if [ -f "$PREFIX/bin/lfa-codec.sh" ]; then
+        # shellcheck source=lib/lfa-codec.sh
+        . "$PREFIX/bin/lfa-codec.sh"
+        lfa_codec_stop >/dev/null 2>&1 || true
+        lfa_codec_state_load 2>/dev/null || true
+        if [ "${LFA_CODEC_INSTANCE:-}" = "$INSTANCE_NAME" ]; then
+            rm -rf "$PREFIX/var/lib/lfa-codec"
+        fi
+    fi
 
     echo "[*] Removing $INSTANCE_NAME (this can take a moment)..."
     proot-distro remove "$INSTANCE_NAME" >/dev/null 2>&1 || true
@@ -9562,6 +9624,10 @@ uninstall_linux() {
     for _leftovers in \
         "$PREFIX/tmp/lfa-vnc-$INSTANCE_NAME.pid" \
         "$PREFIX/tmp/lfa-vnc-$INSTANCE_NAME.log" \
+        "$PREFIX/var/lib/lfa-web/$INSTANCE_NAME.json" \
+        "$PREFIX/var/lib/lfa-web/$INSTANCE_NAME.pid" \
+        "$PREFIX/var/lib/lfa-web/$INSTANCE_NAME.go2rtc.yaml" \
+        "$PREFIX/var/lib/lfa-web/lfa-web-$INSTANCE_NAME.log" \
         "$PREFIX/tmp/gui_setup_"*.sh; do
         [ -e "$_leftovers" ] && rm -f "$_leftovers" 2>/dev/null || true
     done
