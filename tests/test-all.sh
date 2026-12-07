@@ -2422,6 +2422,11 @@ check "Y13c CLI external on" 'STORAGE_EXTERNAL="1"' "$CCONF"
 check "Y13c start launcher uses policy" 'lfa_storage_args' "$T/prefix/bin/start-linux"
 check "Y13c terminal launcher uses policy" 'lfa_storage_args' "$T/prefix/bin/terminal-linux"
 check "Y13c lib knows isolation" '--isolated' "$T/prefix/bin/lfa-lib.sh"
+check "Y13c web helper installed" 'lfa_cli_web' "$T/prefix/bin/lfa-web.sh"
+[ -f "$T/prefix/lib/linux-for-android/web/server.py" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y13c web server not copied to runtime"; }
+[ -f "$T/prefix/lib/linux-for-android/web/player.html" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y13c player page not copied to runtime"; }
 printf '%s\n' "$(LFA_STORAGE_BIND="/tmp/fake:/media/fake" \
     bash -c '. "$1/bin/lfa-lib.sh"; lfa_storage_args "$2"' _ "$T/prefix" stgcli)" \
     > "$T/y13args.log"
@@ -2478,6 +2483,277 @@ check "Y13d status beta" 'beta: android storage: off' "$T/y13d3.log"
 bash "$REPO/install_linux.sh" --cli storage android enable --all -i alpha > "$T/y13d4.log" 2>&1; rc=$?
 [ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y13d --all with -i exit $rc"; }
 check "Y13d --all with -i refused" 'Use --all or -i NAME' "$T/y13d4.log"
+
+echo "===== Y14: lfa web (LAN browser desktop) ====="
+fresh_env
+WEBLIB="$REPO/lib/lfa-web.sh"
+[ -f "$WEBLIB" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y14 web helper missing"; }
+
+bash "$REPO/install_linux.sh" --cli web --help > "$T/y14help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y14 help exit $rc"; }
+check "Y14 help passcode" 'passcode' "$T/y14help.log"
+check "Y14 help webrtc" 'WebRTC' "$T/y14help.log"
+check "Y14 help start" 'lfa web <command>' "$T/y14help.log"
+
+bash "$REPO/install_linux.sh" --cli web bogus > "$T/y14bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y14 unknown command exit $rc"; }
+check "Y14 unknown command" 'Unknown web command' "$T/y14bogus.log"
+
+bash -c 'PREFIX="$1"; . "$2"; lfa_web_passcode' _ "$T/prefix" "$WEBLIB" > "$T/y14code.log"
+[ "$(tr -d '\n' < "$T/y14code.log" | wc -c)" = "8" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y14 passcode is not 8 characters"; }
+check_re "Y14 passcode is alphanumeric" '^[A-Za-z0-9]{8}$' "$T/y14code.log"
+grep -q '[0-9]' "$T/y14code.log" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y14 passcode has no digit"; }
+grep -q '[A-Za-z]' "$T/y14code.log" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y14 passcode has no letter"; }
+check_absent "Y14 passcode has no 0" '0' "$T/y14code.log"
+check_absent "Y14 passcode has no O" 'O' "$T/y14code.log"
+check_absent "Y14 passcode has no 1" '1' "$T/y14code.log"
+check_absent "Y14 passcode has no I" 'I' "$T/y14code.log"
+check_absent "Y14 passcode has no l" 'l' "$T/y14code.log"
+
+: > "$T/y14codes.log"
+_i=0
+while [ "$_i" -lt 50 ]; do
+    bash -c 'PREFIX="$1"; . "$2"; lfa_web_passcode' _ "$T/prefix" "$WEBLIB" >> "$T/y14codes.log"
+    _i=$((_i+1))
+done
+[ "$(sort -u "$T/y14codes.log" | grep -c .)" = "50" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y14 passcodes are not unique"; }
+
+mkdir -p "$T/webbin"
+cat > "$T/webbin/ip" <<'EOF'
+#!/bin/bash
+echo "1: lo    inet 127.0.0.1/8 scope host lo"
+echo "2: rmnet0    inet 10.0.0.5/24 scope global rmnet0"
+echo "3: wlan0    inet 192.168.1.42/24 brd 192.168.1.255 scope global wlan0"
+EOF
+chmod +x "$T/webbin/ip"
+_ipout="$(PATH="$T/webbin:$PATH" bash -c 'PREFIX="$1"; . "$2"; lfa_web_lan_ip' _ "$T/prefix" "$WEBLIB")"
+[ "$_ipout" = "192.168.1.42" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y14 LAN IP picked [$_ipout]"; }
+
+bash -c 'PREFIX="$1"; . "$2"; lfa_web_go2rtc_config 192.168.1.42 :1 1280x720 30 mediacodec "$3"' \
+    _ "$T/prefix" "$WEBLIB" "$T/y14go2rtc.yaml"
+check "Y14 config api local" 'listen: "127.0.0.1:1984"' "$T/y14go2rtc.yaml"
+check "Y14 config rtsp local" 'listen: "127.0.0.1:8554"' "$T/y14go2rtc.yaml"
+check "Y14 config candidate" '192.168.1.42:8555' "$T/y14go2rtc.yaml"
+check_re "Y14 config grab" 'x(11|cb)grab' "$T/y14go2rtc.yaml"
+check "Y14 config display" '-i :1' "$T/y14go2rtc.yaml"
+check "Y14 config output" '{output}' "$T/y14go2rtc.yaml"
+check "Y14 config mediacodec" 'h264_mediacodec' "$T/y14go2rtc.yaml"
+bash -c 'PREFIX="$1"; . "$2"; lfa_web_go2rtc_config 192.168.1.42 :1 1280x720 30 x264 "$3"' \
+    _ "$T/prefix" "$WEBLIB" "$T/y14x264.yaml"
+check "Y14 config x264" 'libx264' "$T/y14x264.yaml"
+check "Y14 config zerolatency" 'zerolatency' "$T/y14x264.yaml"
+
+if python3 - "$REPO" <<'PY'
+import importlib.util
+import sys
+import types
+
+spec = importlib.util.spec_from_file_location("lfasrv", sys.argv[1] + "/web/server.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+sps = b"\x67\x42\xc0\x1f\xaa"
+pps = b"\x68\xce\x3c\x80"
+idr = b"\x65\x88\x84"
+buf = b"\x00\x00\x00\x01" + sps + b"\x00\x00\x00\x01" + pps + b"\x00\x00\x00\x01" + idr
+nals, rest = mod.split_annexb(buf)
+assert nals == [sps, pps], nals
+assert rest.startswith(b"\x00\x00\x01"), rest
+assert mod.codec_string(sps) == "avc1.42C01F"
+mod.ARGS = types.SimpleNamespace(
+    ffmpeg="/x/ffmpeg", encoder="mediacodec", fps=30,
+    grab="x11grab", size="1280x720", display=":1",
+)
+cmd = mod.ffmpeg_command()
+assert cmd[0] == "/x/ffmpeg"
+assert "x11grab" in cmd
+assert "h264_mediacodec" in cmd
+assert cmd[-1] == "pipe:1"
+mj = mod.mjpeg_command()
+assert "mjpeg" in mj
+assert mj[-1] == "pipe:1"
+frames, rest = mod.split_jpeg(b"\xff\xd8abc\xff\xd9\xff\xd8de")
+assert frames == [b"\xff\xd8abc\xff\xd9"], frames
+assert rest == b"\xff\xd8de", rest
+PY
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y14 WebCodecs NAL/ffmpeg helpers"; fi
+
+bash -c 'PREFIX="$1"; . "$2"; lfa_web_display_ok :77' _ "$T/prefix" "$WEBLIB" 2>/dev/null
+[ "$?" != "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y14 dead display accepted"; }
+LFA_WEB_SKIP_DISPLAY=1 bash -c 'PREFIX="$1"; . "$2"; lfa_web_display_ok :77' _ "$T/prefix" "$WEBLIB"
+[ "$?" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y14 skip-display override"; }
+
+mkdir -p "$T/prefix/var/lib/proot-distro/installed-rootfs/web1/var"
+mkdir -p "$T/home/.config/linux-for-android"
+printf 'web1\n' > "$T/home/.config/linux-for-android/last-instance"
+_pick="$(bash -c 'PREFIX="$1"; HOME="$2"; . "$3"; lfa_web_pick_instance' _ "$T/prefix" "$T/home" "$WEBLIB")"
+[ "$_pick" = "web1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y14 instance pick [$_pick]"; }
+
+bash "$REPO/install_linux.sh" --cli web status -i web1 > "$T/y14st.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y14 status exit $rc"; }
+check "Y14 status stopped" 'web desktop is not running' "$T/y14st.log"
+
+bash "$REPO/install_linux.sh" --cli web start --port 0 > "$T/y14port.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y14 port 0 exit $rc"; }
+check "Y14 port range" '--port is out of range' "$T/y14port.log"
+bash "$REPO/install_linux.sh" --cli web start --size bad > "$T/y14size.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y14 bad size exit $rc"; }
+check "Y14 size shape" '--size must look like' "$T/y14size.log"
+bash "$REPO/install_linux.sh" --cli web start --encoder nope > "$T/y14enc.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y14 bad encoder exit $rc"; }
+check "Y14 encoder choice" '--encoder must be' "$T/y14enc.log"
+
+LFA_WEB_SKIP_DISPLAY=1 bash "$REPO/install_linux.sh" --cli web doctor > "$T/y14doc.log" 2>&1 || true
+check "Y14 doctor header" 'web desktop preflight' "$T/y14doc.log"
+check "Y14 doctor ffmpeg" 'ffmpeg' "$T/y14doc.log"
+check "Y14 doctor display" 'display' "$T/y14doc.log"
+
+# A live process whose cmdline is not server.py must never be signalled.
+mkdir -p "$T/prefix/var/lib/lfa-web"
+sleep 60 & _spid=$!
+printf '{"pid":%s,"instance":"web1","url":"https://192.168.1.42:8765","started":0,"encoder":"x264","viewers":0,"view_only":false,"ws_port":8766,"go2rtc_pid":0}\n' \
+    "$_spid" > "$T/prefix/var/lib/lfa-web/web1.json"
+bash "$REPO/install_linux.sh" --cli web stop -i web1 > "$T/y14safe.log" 2>&1
+check "Y14 stop refuses unrelated pid" 'web desktop is not running' "$T/y14safe.log"
+kill -0 "$_spid" 2>/dev/null && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y14 stop killed an unrelated process"; }
+kill "$_spid" 2>/dev/null || true
+[ ! -f "$T/prefix/var/lib/lfa-web/web1.json" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y14 stop left stale state"; }
+
+# A process whose cmdline is server.py is the real target.
+mkdir -p "$T/webfake"
+printf 'import time\ntime.sleep(60)\n' > "$T/webfake/server.py"
+python3 "$T/webfake/server.py" & _fpid=$!
+printf '{"pid":%s,"instance":"web1","url":"https://192.168.1.42:8765","started":%s,"encoder":"mediacodec","viewers":2,"view_only":false,"ws_port":8766,"go2rtc_pid":0}\n' \
+    "$_fpid" "$(date +%s)" > "$T/prefix/var/lib/lfa-web/web1.json"
+bash "$REPO/install_linux.sh" --cli web status -i web1 > "$T/y14run.log" 2>&1
+check "Y14 status running" 'web desktop running' "$T/y14run.log"
+check "Y14 status url" 'https://192.168.1.42:8765' "$T/y14run.log"
+check "Y14 status viewers" 'Viewers:  2' "$T/y14run.log"
+check "Y14 status passcode hidden" 'Passcode: hidden' "$T/y14run.log"
+bash "$REPO/install_linux.sh" --cli web stop -i web1 > "$T/y14stop.log" 2>&1
+check "Y14 stop running" 'web desktop stopped' "$T/y14stop.log"
+wait "$_fpid" 2>/dev/null || true
+if kill -0 "$_fpid" 2>/dev/null; then
+    fail=$((fail+1)); echo "FAIL: Y14 stop left the server alive"; kill "$_fpid" 2>/dev/null || true
+else
+    pass=$((pass+1))
+fi
+[ ! -f "$T/prefix/var/lib/lfa-web/web1.json" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y14 stop did not remove state"; }
+
+bash "$REPO/install_linux.sh" --cli web stop --all -i web1 > "$T/y14all.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y14 stop --all with -i exit $rc"; }
+check "Y14 stop --all with -i refused" 'cannot be used together' "$T/y14all.log"
+
+echo "===== Y15: lfa codec (MediaCodec VA-API bridge) ====="
+fresh_env
+CODECLIB="$REPO/lib/lfa-codec.sh"
+[ -f "$CODECLIB" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 codec helper missing"; }
+[ -f "$REPO/codec/daemon/termux-va.c" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 daemon source missing"; }
+[ -f "$REPO/codec/vaapi/Makefile" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 VA-API driver missing"; }
+[ -f "$REPO/codec/README.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 codec README missing"; }
+
+bash "$REPO/install_linux.sh" --cli codec --help > "$T/y15help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 help exit $rc"; }
+check "Y15 help enable" 'enable [--all | -i NAME] [--force] [--no-start]' "$T/y15help.log"
+check "Y15 help disable" 'disable [--all | -i NAME]' "$T/y15help.log"
+check "Y15 help status probe" 'status [-i NAME] [--probe]' "$T/y15help.log"
+check "Y15 help play" 'play [-i NAME] FILE [mpv options]' "$T/y15help.log"
+check "Y15 help codecs" 'H.264, HEVC, VP9, and VP8' "$T/y15help.log"
+
+bash "$REPO/install_linux.sh" --cli codec bogus > "$T/y15bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 unknown command exit $rc"; }
+check "Y15 unknown command" 'Unknown codec command' "$T/y15bogus.log"
+
+bash "$REPO/install_linux.sh" --cli codec status > "$T/y15status.log" 2>&1 || true
+check "Y15 status not enabled" 'not enabled' "$T/y15status.log"
+check "Y15 status enable hint" 'lfa codec enable -i NAME' "$T/y15status.log"
+
+bash "$REPO/install_linux.sh" --cli codec play > "$T/y15play.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 play without file exit $rc"; }
+check "Y15 play usage" 'Usage: lfa codec play [-i NAME] FILE' "$T/y15play.log"
+
+bash "$REPO/install_linux.sh" --cli codec enable --all -i codec1 > "$T/y15conflict.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 enable --all with -i exit $rc"; }
+check "Y15 enable --all conflict" 'cannot be used together' "$T/y15conflict.log"
+bash "$REPO/install_linux.sh" --cli codec disable --all -i codec1 > "$T/y15dconflict.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 disable --all with -i exit $rc"; }
+check "Y15 disable --all conflict" 'cannot be used together' "$T/y15dconflict.log"
+
+_src="$(bash -c 'PREFIX="$1"; LFA_DIR="$2"; . "$3"; lfa_codec_source_dir' _ "$T/prefix" "$REPO" "$CODECLIB")"
+[ "$_src" = "$REPO/codec" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 source dir [$_src]"; }
+
+mkdir -p "$T/prefix/var/lib/lfa-codec"
+printf 'installed=1\ninstance=codec1\nuser=tester\npid=\n' > "$T/prefix/var/lib/lfa-codec/state"
+_state="$(bash -c 'PREFIX="$1"; . "$2"; lfa_codec_state_load; printf "%s/%s" "$LFA_CODEC_INSTANCE" "$LFA_CODEC_USER"' _ "$T/prefix" "$CODECLIB")"
+[ "$_state" = "codec1/tester" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 state parse [$_state]"; }
+_inst="$(bash -c 'PREFIX="$1"; . "$2"; lfa_codec_instances' _ "$T/prefix" "$CODECLIB")"
+[ "$_inst" = "codec1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 legacy state not migrated [$_inst]"; }
+
+bash -c 'PREFIX="$1"; . "$2"; lfa_codec_instance_save codec2 tester2' _ "$T/prefix" "$CODECLIB"
+_loaded="$(bash -c 'PREFIX="$1"; . "$2"; lfa_codec_instance_load codec2; printf "%s/%s" "$LFA_CODEC_INSTANCE" "$LFA_CODEC_USER"' _ "$T/prefix" "$CODECLIB")"
+[ "$_loaded" = "codec2/tester2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 instance load [$_loaded]"; }
+bash -c 'PREFIX="$1"; . "$2"; lfa_codec_pick_instance' _ "$T/prefix" "$CODECLIB" > "$T/y15pick.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 multiple instances were not refused ($rc)"; }
+check "Y15 pick needs -i" 'Choose one with -i NAME' "$T/y15pick.log"
+bash -c 'PREFIX="$1"; CLI_INSTANCE=codec2; . "$2"; lfa_codec_pick_instance; printf "%s" "$LFA_CODEC_INSTANCE"' _ "$T/prefix" "$CODECLIB" > "$T/y15picked.log" 2>&1
+check "Y15 pick -i" 'codec2' "$T/y15picked.log"
+bash -c 'PREFIX="$1"; . "$2"; lfa_codec_disable -i codec2' _ "$T/prefix" "$CODECLIB" > "$T/y15disable.log" 2>&1
+check "Y15 disable one" 'Disabled the codec bridge for codec2' "$T/y15disable.log"
+_inst="$(bash -c 'PREFIX="$1"; . "$2"; lfa_codec_instances' _ "$T/prefix" "$CODECLIB")"
+[ "$_inst" = "codec1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 disable left [$_inst]"; }
+
+bash "$REPO/install_linux.sh" --cli codec status > "$T/y15status2.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 broken status exit $rc"; }
+check "Y15 status verdict" 'enabled, not working' "$T/y15status2.log"
+check "Y15 status reason" 'driver is missing for codec1' "$T/y15status2.log"
+
+# Use a relative name: an absolute $T path is under /tmp on a Linux CI box,
+# and /tmp is the shared directory the helper deliberately passes through.
+printf 'not a real video\n' > "$T/media.mp4"
+_gf="$(cd "$T" && bash -c 'PREFIX="$1"; . "$2"; lfa_codec_guest_file "$3"' _ "$T/prefix" "$CODECLIB" "media.mp4")"
+[ "$_gf" = "/tmp/lfa-codec-media/media.mp4" ] && [ -f "$T/prefix/tmp/lfa-codec-media/media.mp4" ] \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 Termux file not staged [$_gf]"; }
+_gf="$(bash -c 'PREFIX="$1"; . "$2"; lfa_codec_guest_file "$3"' _ "$T/prefix" "$CODECLIB" "/sdcard/Movies/x.mp4")"
+[ "$_gf" = "/sdcard/Movies/x.mp4" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y15 shared path rewritten [$_gf]"; }
+
+# A live pid that is not the daemon must never be signalled.
+sleep 60 & _spid=$!
+printf 'installed=1\ninstance=codec1\nuser=tester\npid=%s\n' "$_spid" > "$T/prefix/var/lib/lfa-codec/state"
+_pid="$(bash -c 'PREFIX="$1"; . "$2"; lfa_codec_pid' _ "$T/prefix" "$CODECLIB")"
+[ -z "$_pid" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y15 unrelated pid accepted [$_pid]"; }
+bash -c 'PREFIX="$1"; . "$2"; lfa_codec_stop' _ "$T/prefix" "$CODECLIB" > "$T/y15stop.log" 2>&1
+check "Y15 stop ignores unrelated pid" 'not running' "$T/y15stop.log"
+kill -0 "$_spid" 2>/dev/null && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y15 stop killed an unrelated process"; }
+kill "$_spid" 2>/dev/null || true
+
+check "Y15 daemon API target" 'aarch64-linux-android29' "$REPO/codec/daemon/Makefile"
+check "Y15 driver target" 'lfa_codec_drv_video.so' "$REPO/codec/vaapi/Makefile"
+check "Y15 driver path" '/usr/local/lib/lfa-codec/dri' "$REPO/codec/vaapi/Makefile"
+check "Y15 driver vendor" 'LFA MediaCodec VA-API driver' "$REPO/codec/vaapi/src/driver.h"
+check "Y15 env driver" 'LFA_CODEC_DRIVER_NAME="lfa_codec"' "$CODECLIB"
+check "Y15 env endpoint" 'DMD_ENDPOINT=unix:/tmp/termux-va/termux-va.sock' "$CODECLIB"
+check "Y15 runtime copy" 'for _d in lib plugins assets web codec' "$REPO/install_linux.sh"
+check "Y15 start hook" 'lfa_codec_autostart' "$REPO/install_linux.sh"
+check "Y15 stop hook" 'lfa_codec_stop' "$REPO/install_linux.sh"
+check "Y15 daemon license" 'GNU GENERAL PUBLIC LICENSE' "$REPO/codec/daemon/LICENSE"
+check "Y15 driver license" 'Apache License' "$REPO/codec/vaapi/LICENSE"
+
+mkdir -p "$T/prefix/bin"
+printf '#!/bin/bash\nusage() { :; }\n' > "$T/prefix/bin/start-linux"
+printf '#!/bin/bash\necho stop\n' > "$T/prefix/bin/stop-linux"
+bash -c 'PREFIX="$1"; . "$2"; lfa_codec_patch_launchers' _ "$T/prefix" "$CODECLIB"
+check "Y15 patch start hook" 'lfa_codec_autostart' "$T/prefix/bin/start-linux"
+check "Y15 patch stop hook" 'lfa_codec_stop' "$T/prefix/bin/stop-linux"
+bash -c 'PREFIX="$1"; . "$2"; lfa_codec_patch_launchers' _ "$T/prefix" "$CODECLIB"
+[ "$(grep -c 'lfa_codec_autostart' "$T/prefix/bin/start-linux")" = "1" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y15 launcher patch is not idempotent"; }
 
 echo ""
 echo "===== Z: documentation links ====="

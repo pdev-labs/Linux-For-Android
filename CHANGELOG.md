@@ -15,6 +15,33 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- Hardware video decode. `lfa codec` installs a Termux MediaCodec daemon and
+  a VA-API driver in the container, so mpv, VLC, and ffmpeg decode H.264,
+  HEVC, VP9, and VP8 on the phone's decoder instead of the CPU. `enable -i NAME`
+  configures one instance and `enable --all` configures every installed one;
+  `disable`, `status`, `start`, `stop`, `doctor`, `test`, `play`, `env`, and
+  `run` cover the rest. `status` says whether the bridge is enabled and
+  working, and `status --probe` decodes a sample to confirm it. The bridge
+  copies frames through the CPU and does
+  not export dmabufs, so Chromium and Firefox still use software decode. The
+  daemon runs over a Unix socket in the shared `/tmp` and stops with
+  `lfa stop`.
+- Browser access to the desktop. `lfa web start` shares display `:1` with
+  another device on the local network, with `status`, `stop`, and `doctor`
+  alongside it. The command prints one 8-character passcode made of letters
+  and digits; every viewer who enters it gets mouse and keyboard control until
+  the share stops. `--view-only`, `--size`, `--fps`, `--encoder`, `--http`,
+  `--detach`, and `--transport` adjust the share. The default transport sends
+  H.264 over a WebSocket and decodes it with WebCodecs in the browser, which
+  works on Android. A browser without WebCodecs gets an MJPEG fallback.
+  Phone and tablet viewers get a floating touch panel with a relative
+  touchpad, tap-to-position, mouse buttons, hold-drag, scrolling, and an
+  on-screen keyboard. The panel also has Fit, Stretch, Fill, and 1:1 screen
+  modes with zoom. `--transport webrtc` uses go2rtc v1.9.15, downloaded on
+  first use after a SHA-256 check. Video uses `h264_mediacodec` when ffmpeg
+  supports it and falls back to `libx264 -preset ultrafast -tune zerolatency`.
+  The passcode stays in memory, and the only LAN listener is the Python
+  server, which serves a self-signed HTTPS page by default.
 - Separate Android and external storage policies. Guided setup now offers
   Both, Android only, External only, or None instead of one storage switch.
   `lfa install` accepts `--android-storage on|off` and

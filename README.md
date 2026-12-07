@@ -133,7 +133,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `965` checks with 0 failures. The same suite runs on the
+> The test suite runs `1073` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -152,6 +152,7 @@ same session:
 | Alpine 3.18, XFCE, and VNC on the Oppo A37fw (2016) | 3m 32s, 204 MB |
 | Ubuntu 24.04 and GNOME 46 on the Vivo V2437 | 27m 45s, about 2.5 GB |
 | Desktop cold start (XFCE, X11 on the Vivo) | about 10 seconds after `start-linux` |
+| Hardware decode on the Vivo (MT6878) | 1080p H.264/HEVC/VP9 and 4K H.264 matched software output byte-for-byte; the copy path is CPU-bound |
 | GNOME over software rendering | 1 to 7 FPS video playback, usable shell |
 
 ## Hard problems solved
@@ -481,14 +482,16 @@ is accepted.
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
+| `lfa web` | share the running desktop with a browser on the local network; `start`, `status`, `stop`, `doctor` |
+| `lfa codec` | hardware video decode through Android MediaCodec; `enable`, `disable`, `status`, `start`, `stop`, `doctor`, `test`, `play`, `env`, `run` |
 | `lfa diagnostics` (`diag`) | write a redacted support bundle |
 | `lfa notice` | `on`, `off`, or `status` for the `start-linux` change notice |
 | `lfa version` (`ver`) / `lfa help` | version and command list |
 | `lfa check-update` | ask GitHub for a newer manager release; prints it and posts an Android notification through Termux:API |
 
 Short commands exist only where they cannot be confused with another one:
-`status`, `stop`, `usb`, `storage`, and `android` stay spelled out. The long
-forms always work.
+`status`, `stop`, `usb`, `storage`, `web`, and `android` stay spelled out. The
+long forms always work.
 
 Examples:
 
@@ -510,6 +513,10 @@ lfa usb exec 001/002 -- lfa-usb desc
 lfa appimage add ~/Foo.AppImage
 lfa appimage run Foo
 lfa storage status
+lfa web start -i ubuntu
+lfa web status -i ubuntu
+lfa codec enable -i ubuntu
+lfa codec play ~/Videos/sample.mp4
 lfa notice off
 ```
 
@@ -676,6 +683,151 @@ only the binds you kept: Android shared storage at `/sdcard` and
 `/storage/emulated/0`, or external volumes at `/media/<VOLUME-ID>`. The
 disabled category is not reachable through `/storage`. Disabling both also
 hides the other Android and Termux host paths that `--isolated` skips.
+
+### Web desktop in a browser
+
+`lfa web` shares the running desktop with another device on the same Wi-Fi.
+The viewer opens a URL in a browser, types the passcode printed on the phone,
+and gets the desktop with mouse and keyboard control.
+
+```bash
+lfa web start -i ubuntu
+lfa web status -i ubuntu
+lfa web stop -i ubuntu
+```
+
+`start` prints the URL and one 8-character passcode:
+
+```text
+URL:      https://192.168.1.42:8765
+Passcode: K7M2Q9XA
+```
+
+The code uses uppercase letters and digits, with 0/O and 1/I left out so it is
+easier to read from a screen. It is generated per run, kept in memory, and
+never written to the log, the state file, or the diagnostics bundle. Every
+viewer that enters it gets full control until the share stops. Use
+`--view-only` to send video without input.
+
+The default transport sends H.264 over a WebSocket and the browser decodes it
+with WebCodecs. This works on Android, where WebRTC's network discovery is
+blocked by the platform. `--transport webrtc` uses go2rtc for a WebRTC stream
+on devices where that path is available.
+
+```bash
+lfa web start -i ubuntu --size 1920x1080 --fps 30
+lfa web start -i ubuntu --encoder x264
+lfa web start -i ubuntu --view-only --http
+lfa web start -i ubuntu --detach
+lfa web start -i ubuntu --transport webrtc
+```
+
+`--encoder auto` (the default) picks `h264_mediacodec` when ffmpeg reports it
+and falls back to `libx264 -preset ultrafast -tune zerolatency`. The default
+captures the whole display at 30 fps. `--size WxH` scales the capture to that
+output size, which is useful on a large desktop. The phone's hardware encoder
+keeps CPU use low, and the browser decodes H.264 with its own hardware path
+when it has one.
+
+The MJPEG fallback keeps up at 60 fps when you ask for it. On the test phone's
+hotspot, `--size 1280x720 --fps 60` used about 8 Mbps and
+`--size 960x540 --fps 60` about 6 Mbps. The H.264 path uses much less
+bandwidth for the same picture. The viewer HUD shows the actual frame rate and
+bitrate, so you can tune `--size` and `--fps` against what the viewer can
+decode.
+
+WebCodecs gives the lowest latency and needs Chrome 94+, Edge 94+, or Safari
+16.4+. Firefox support depends on the build. A browser without WebCodecs
+automatically gets an MJPEG fallback, which works in every browser but uses
+more bandwidth. Use a WebCodecs browser when you can.
+
+A phone or tablet viewer shows a floating menu button. The touch panel
+switches between a relative touchpad and tap-to-position pointer mode, and
+adds left, right, and middle click, hold-drag, scrolling, arrow and modifier
+keys, plus a text field that opens the on-screen keyboard. It also has Fit,
+Stretch, Fill, and 1:1 screen modes with a zoom control. The screen mode is
+remembered in the browser.
+
+`lfa web doctor` checks ffmpeg's X11 capture input (`x11grab` or `xcbgrab`)
+and H.264 encoders, the Python `websockets` and `python-xlib` modules, the
+display, and the LAN address. It also reports go2rtc, which only the optional
+WebRTC transport uses.
+
+The server binds to the Wi-Fi IPv4 address, not to cellular or to every
+interface. The passcode page runs over HTTPS with a self-signed certificate;
+the browser shows a warning once. `--http` skips TLS when the network is
+trusted. Five failed passcodes per minute per address are refused, and the
+comparison uses `hmac.compare_digest`. The video WebSocket uses the same
+session cookie as the page. In the WebRTC transport, go2rtc listens on
+`127.0.0.1` only and the Python server proxies the WebRTC handshake.
+
+`Ctrl-C`, `lfa web stop`, and `lfa stop` stop ffmpeg, go2rtc when it is in use,
+and the server. A stale PID is never signalled unless its command line still
+matches the server.
+
+The share is for the local network and does not open a port on the internet.
+If the browser connects but video stays black, check that the Wi-Fi access
+point allows client-to-client traffic; guest networks often block it. Try
+`--encoder x264` if the phone's hardware encoder fails on a large display.
+
+### Hardware video decode
+
+`lfa codec` routes VA-API decode from the container to Android's MediaCodec
+hardware decoders. H.264 (Constrained Baseline, Main, High), HEVC Main, VP9
+Profile 0, and VP8 are supported. The phone's decoder does the work; the
+container gets NV12 frames through a small driver.
+
+```bash
+lfa codec enable -i ubuntu     # one instance
+lfa codec enable --all         # every installed instance
+lfa codec status               # enabled and working?
+lfa codec status --probe       # also decode a sample
+lfa codec test
+lfa codec play ~/Videos/sample.mp4
+```
+
+`enable` builds a Termux-side daemon and a libva driver inside the container.
+Use `-i NAME` for one instance or `--all` for every installed instance. The
+daemon is shared, so it is built once. `disable -i NAME` and `disable --all`
+remove the driver again. The daemon starts with the desktop and stops with
+`lfa stop`. `test` decodes a small sample with the bridge and with software
+decode, then compares the two results. `play` runs mpv with
+`--hwdec=vaapi-copy` and the right environment. A Termux-local file is copied
+into the shared `/tmp` first; `/sdcard`, `/storage`, and container paths are
+used as they are.
+
+`status` reports `enabled and working`, `enabled, daemon stopped`, or
+`enabled, not working` with the first failing part. Add `--probe` to decode a
+sample and confirm the whole path. When more than one instance is enabled, add
+`-i NAME` to `status`, `doctor`, `test`, `play`, `env`, or `run` to choose one.
+
+Use it with any VA-API consumer:
+
+```bash
+lfa codec run -- ffmpeg -hwaccel vaapi -vaapi_device :1 \
+    -hwaccel_output_format vaapi -i in.mp4 -f null -
+lfa codec env
+```
+
+The container and Termux share `/tmp`, so the daemon socket is
+`/tmp/termux-va/termux-va.sock` in the guest. The driver is installed under
+`/usr/local/lib/lfa-codec/dri`, separate from the distro's Mesa files.
+
+Two limits matter:
+
+- The bridge copies each decoded frame through the CPU. At low resolutions
+  software decode can be just as fast; the gain is CPU headroom and larger
+  frames, not a guaranteed higher frame rate. The test phone decoded 1080p
+  H.264, HEVC, and VP9 byte-for-byte identically to software.
+- Chromium and Firefox need a DRM render node and dmabuf export to use a
+  hardware decoder. The container normally cannot open `/dev/dri`, so those
+  browsers stay on software decode. mpv and ffmpeg use the copy path; VLC can
+  decode with `--avcodec-hw=vaapi`, though its GL output may still choose
+  software.
+
+`lfa codec doctor` reports the daemon, socket, driver, libva, and whether a DRM
+render node is available. If decode fails, check that the desktop is running
+on `:1` and that `lfa codec status` shows the daemon as running.
 
 ### Android/data and Android/obb
 
@@ -1323,7 +1475,8 @@ short list is:
 - `systemd`, `snapd`, Flatpak and bubblewrap sandboxes
 - Docker, Podman, LXC/LXD, libvirt, VirtualBox, QEMU/KVM, Waydroid
 - WireGuard/OpenVPN/TUN/TAP, raw packet capture, iptables/nftables enforcement
-- CUDA, ROCm, vendor GPU compute, hardware video encode/decode
+- CUDA, ROCm, vendor GPU compute, hardware video encode (decode is available
+  through `lfa codec`)
 - kernel modules, real `mount`/`chroot`/`unshare`, real root/SELinux control
 - Bluetooth/BlueZ, NFC, camera as `/dev/video*`, sensors, USB host as device
   nodes (`lfa usb` provides userspace access instead)
@@ -1652,7 +1805,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=965 FAIL=0
+./tests/test-all.sh   # expect: PASS=1073 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

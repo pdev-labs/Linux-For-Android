@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>LFA web desktop</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="login">
+<main class="card">
+  <h1>LFA web desktop</h1>
+  <p class="muted">Enter the 8-character passcode shown on the phone.</p>
+  <form method="post" action="/login" autocomplete="off">
+    <label for="code">Passcode</label>
+    <input id="code" name="code" inputmode="text" autocapitalize="none"
+           autocorrect="off" autocomplete="one-time-code" spellcheck="false"
+           maxlength="8" pattern="[A-Za-z0-9]{8}" required autofocus>
+    <p id="err" class="error" hidden>Wrong passcode. Try again.</p>
+    <button type="submit">Connect</button>
+  </form>
+  <p class="hint">Letters and digits only. The code is valid until the share stops.</p>
+</main>
+<script src="/login.js"></script>
+</body>
+</html>
