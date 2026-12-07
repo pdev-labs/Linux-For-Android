@@ -15,6 +15,10 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- Rolling releases. A green CI run on `main` updates the `rolling` branch and
+  the `rolling-latest` pre-release with a source archive and SHA256 checksum,
+  so merged features are installable without a manual tag. Stable `vX.Y.Z`
+  releases remain the pinned channel.
 - GPU acceleration controls. `lfa gpu` manages the VirGL path that lets the
   guest draw with the phone's GPU. `status` reports the backend, `NEED_VIRGL`,
   the `virglrenderer-android` package, the `virgl_test_server_android` process,
