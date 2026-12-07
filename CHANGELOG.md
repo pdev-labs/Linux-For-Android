@@ -15,6 +15,32 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- GPU acceleration controls. `lfa gpu` manages the VirGL path that lets the
+  guest draw with the phone's GPU. `status` reports the backend, `NEED_VIRGL`,
+  the `virglrenderer-android` package, the `virgl_test_server_android` process,
+  the desktop state, the real guest renderer from `glxgears -info` with
+  `glxinfo`/`eglinfo` fallback, the codec video state, and a verdict. `on`
+  enables VirGL and installs the server when it is missing; `off` forces
+  llvmpipe; `test` runs the same probe. `on` and `off` ask before restarting a
+  running desktop, with `--restart` and `--no-restart` for scripts. VirGL needs
+  Termux:X11; VNC remains software. It accelerates OpenGL/GLES drawing only and
+  does not expose a usable Vulkan, OpenCL, or CUDA runtime. The Termux
+  `virglrenderer-android` build includes Venus, and a separate experimental
+  probe exposes it (see the next entry).
+- Experimental Vulkan compute over Venus. `lfa gpu compute status` reports
+  whether the phone-GPU compute path looks available. `lfa gpu compute test`
+  starts a separate Venus server on `/tmp/lfa-venus.sock`, compiles a small
+  Vulkan compute program in the guest, tries to dispatch a compute shader and
+  verify the result, and stops the server. `--install` adds `vulkan-tools` and
+  `libvulkan-dev` in the guest. The probe reported `Virtio-GPU Venus
+  (Mali-G615 MC2)`, Vulkan 1.3.247, and `DRIVER_ID_MESA_VENUS` on the test
+  phone. Device enumeration works, but the stock Termux 1.3.0 package has
+  minigbm and udmabuf allocation compiled out, so the dispatch is killed in
+  `vkMapMemory` before it can verify a result. `status` reports that reason and
+  `test` fails fast until the renderer is rebuilt with one of those enabled.
+  This is a research probe, not a stable compute runtime: Vulkan WSI and
+  presentation, performance, and other devices are not guaranteed, and it is
+  not CUDA or OpenCL.
 - Hardware video decode. `lfa codec` installs a Termux MediaCodec daemon and
   a VA-API driver in the container, so mpv, VLC, and ffmpeg decode H.264,
   HEVC, VP9, and VP8 on the phone's decoder instead of the CPU. `enable -i NAME`

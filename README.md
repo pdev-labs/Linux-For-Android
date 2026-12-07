@@ -133,7 +133,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1073` checks with 0 failures. The same suite runs on the
+> The test suite runs `1138` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -484,6 +484,8 @@ is accepted.
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
 | `lfa web` | share the running desktop with a browser on the local network; `start`, `status`, `stop`, `doctor` |
 | `lfa codec` | hardware video decode through Android MediaCodec; `enable`, `disable`, `status`, `start`, `stop`, `doctor`, `test`, `play`, `env`, `run` |
+| `lfa gpu` | VirGL GPU rendering for the desktop; `status`, `on`, `off`, `test` |
+| `lfa gpu compute` | experimental Vulkan compute over Venus; `status`, `test` (`--install`) |
 | `lfa diagnostics` (`diag`) | write a redacted support bundle |
 | `lfa notice` | `on`, `off`, or `status` for the `start-linux` change notice |
 | `lfa version` (`ver`) / `lfa help` | version and command list |
@@ -517,6 +519,8 @@ lfa web start -i ubuntu
 lfa web status -i ubuntu
 lfa codec enable -i ubuntu
 lfa codec play ~/Videos/sample.mp4
+lfa gpu status
+lfa gpu on -i ubuntu
 lfa notice off
 ```
 
@@ -769,6 +773,101 @@ The share is for the local network and does not open a port on the internet.
 If the browser connects but video stays black, check that the Wi-Fi access
 point allows client-to-client traffic; guest networks often block it. Try
 `--encoder x264` if the phone's hardware encoder fails on a large display.
+
+### GPU acceleration
+
+`lfa gpu` manages VirGL, the path that lets the guest draw with the phone's GPU.
+The guest sends OpenGL commands to `virgl_test_server_android`, which uses
+Android EGL/GLES and the phone's GPU.
+
+```bash
+lfa gpu status                 # every installed instance
+lfa gpu status -i ubuntu       # one instance
+lfa gpu on -i ubuntu           # enable VirGL, install the server if needed
+lfa gpu off -i ubuntu          # force software rendering (llvmpipe)
+lfa gpu test -i ubuntu         # run glxgears/glxinfo in the guest
+```
+
+`status` reports the backend, `NEED_VIRGL`, whether `virglrenderer-android` is
+installed, whether `virgl_test_server_android` is running, whether the desktop
+is running, the renderer the guest reports through `glxgears -info` (with
+`glxinfo` or `eglinfo` as fallback), and the codec video state. It ends with
+one of these verdicts:
+
+- `GPU rendering active`
+- `software fallback (llvmpipe)`
+- `GPU not active (server stopped)`
+- `GPU configured, desktop stopped`
+- `software (VirGL disabled)`
+- `software (VNC cannot use VirGL)`
+
+`on` writes `NEED_VIRGL="1"` and installs `virglrenderer-android` in Termux if
+it is missing. `off` writes `NEED_VIRGL="0"` and stops the VirGL server when no
+instance still needs it. In an interactive terminal, both commands ask before
+restarting a desktop that is already running, because the change applies to a
+new session. `--restart` answers yes without prompting; `--no-restart` saves
+the change and leaves the running desktop alone, so it takes effect on the next
+start. With several instances, pass `-i NAME` or `--all`.
+
+VirGL needs Termux:X11. `lfa gpu on` refuses a VNC instance and points to
+`lfa switch x11 -i NAME`, because the VNC server renders in software and has no
+path to the phone GPU. A `both` install can use VirGL when the desktop starts
+on X11.
+
+VirGL accelerates OpenGL and GLES drawing for the desktop, browsers, editors,
+and other GUI apps. It does not expose Vulkan, OpenCL, or CUDA to the
+container. The separate `lfa gpu compute` probe below exercises Vulkan compute
+over Venus; CUDA, OpenCL, and native vendor drivers remain unsupported. Browsers
+still decode video in software; hardware video decode is a separate path
+managed by `lfa codec`, covered next.
+
+### Experimental GPU compute
+
+`lfa gpu compute` is a research probe for running Vulkan compute on the phone's
+GPU through Venus. It is not a stable compute runtime.
+
+```bash
+lfa gpu compute status -i ubuntu          # does the path look available?
+lfa gpu compute test -i ubuntu            # compile, dispatch, verify
+lfa gpu compute test -i ubuntu --iterations 100
+lfa gpu compute test --all --install      # install guest tools first
+```
+
+`status` reports whether the guest Vulkan tools, the Venus client, the server
+package, and the host's host-visible memory support look available. `test`
+starts a separate Venus server on `/tmp/lfa-venus.sock`, compiles a small Vulkan
+compute program in the guest, tries to dispatch a compute shader and verify the
+result, and stops the server. The separate socket leaves the OpenGL desktop and
+its server alone. `--install` installs `vulkan-tools` and `libvulkan-dev` in the
+guest before the test.
+
+The chain is:
+
+```text
+guest Vulkan app
+  -> Mesa Venus client (libvulkan_virtio)
+  -> virgl_test_server_android --venus
+  -> Android Vulkan
+  -> Mali GPU
+```
+
+On the test phone the guest reported `Virtio-GPU Venus (Mali-G615 MC2)`,
+Vulkan 1.3.247, and `DRIVER_ID_MESA_VENUS`.
+
+Device enumeration works, but the stock Termux `virglrenderer-android` 1.3.0
+package cannot complete the dispatch. It is built with both `minigbm` and
+`udmabuf` allocation disabled, so the renderer cannot allocate host-visible
+Venus memory. The guest still sees the device, but the compute program is killed
+in `vkMapMemory` before it can read its result. `status` reports this reason and
+`test` stops before starting the server. A `virglrenderer` build with minigbm or
+udmabuf enabled is required, and the device must provide the matching allocator.
+The test phone has no `/dev/udmabuf`.
+
+Limits: Vulkan window-system integration (WSI) and presentation are not part
+of the test, performance is not characterised, and other devices are not
+guaranteed. It does not provide CUDA or OpenCL and does not make DXVK or Proton
+games work by itself. The Termux `virglrenderer-android` 1.3.0 package is built
+with Venus; this probe is the research path for that support.
 
 ### Hardware video decode
 
@@ -1805,7 +1904,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1073 FAIL=0
+./tests/test-all.sh   # expect: PASS=1138 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

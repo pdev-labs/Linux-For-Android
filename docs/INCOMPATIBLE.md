@@ -30,7 +30,7 @@ on a fast phone.
 | `tcpdump`, packet capture, `nmap -sS`, raw sockets | Termux has no raw-socket capability. `nmap -sT` (a normal connect scan) may work. |
 | `iptables`, `nftables`, `ufw`, `firewalld` enforcement | no `CAP_NET_ADMIN` and no netfilter control. A "success" stub would be a dangerous no-op, so LFA does not provide one. |
 | WireGuard, OpenVPN, Tailscale/ZeroTier **inside the guest** | no `/dev/net/tun` or TUN/TAP. Userspace proxies are the only workaround. |
-| CUDA, ROCm/HIP, GPU compute through the vendor runtime | no CUDA/ROCm runtime for Android, and no GPU device passthrough to the proot guest. See [GPU acceleration vs GPU compute](#gpu-acceleration-vs-gpu-compute). |
+| CUDA, ROCm/HIP, OpenCL, GPU compute through the vendor runtime | no CUDA, ROCm, or OpenCL runtime for the guest, and no GPU device passthrough to the proot guest. Vulkan compute over Venus is a separate experimental probe, not a stable compute runtime. See [GPU acceleration vs GPU compute](#gpu-acceleration-vs-gpu-compute). |
 | VA-API, V4L2, NVDEC, hardware video encode/decode | `lfa codec` provides VA-API decode through Android MediaCodec (H.264, HEVC, VP9, VP8) for mpv, VLC, and ffmpeg. There are no V4L2 codec devices, no NVDEC, no hardware encode, and no dmabuf export; Chromium and Firefox stay on software decode. |
 | Bluetooth/BlueZ, NFC, GPS as kernel devices, camera as `/dev/video*`, sensors, USB host as `/dev/bus/usb`, IR, fingerprint, telephony, Wi-Fi control | Android owns the hardware. Termux:API can expose some **Android framework** data (battery, location, camera files, sensor values), not kernel devices. |
 | Real reboot/shutdown/suspend/hibernate, `fastboot`/flashing, ADB host, Magisk modules, real root | an app cannot control the Android system or bootloader. |
@@ -91,23 +91,50 @@ guest app -> Mesa virpipe -> virgl -> virgl_test_server_android
 ```
 
 It gives OpenGL/GLES drawing for desktops, browsers and editors. It does not
-expose the vendor compute runtime, GPU device nodes, or command queues.
+expose a usable vendor graphics or compute runtime, a DRM render node, or
+command queues. proot can bind `/dev`, so `/dev/mali0` may be visible and even
+writable, but the guest has no Bionic vendor driver to use it.
+`lfa gpu status` reports the renderer and a verdict, `on` and `off` select
+VirGL or llvmpipe, and `test` runs `glxgears -info` with `glxinfo` or `eglinfo`
+as fallback. See the README's GPU acceleration section.
 
 | Technology | Status in LFA |
 |---|---|
-| OpenGL/GLES rendering through VirGL | supported where the device supports VirGL |
+| OpenGL/GLES rendering through VirGL | supported where the device supports VirGL; managed by `lfa gpu` |
 | Software rendering (llvmpipe) | supported fallback |
 | OpenCL on the CPU through POCL | optional, via `lfa compat enable opencl` |
 | Vulkan on the CPU through Mesa lavapipe | optional, via `lfa compat enable vulkan` |
-| OpenCL/Vulkan on the phone GPU | not enabled; research only |
-| CUDA / ROCm / vendor GPU compute | unavailable |
+| Vulkan compute on the phone GPU over Venus | experimental probe, via `lfa gpu compute status` and `lfa gpu compute test`; not a stable runtime |
+| OpenCL on the phone GPU | unavailable |
+| CUDA / ROCm / vendor GPU compute | unavailable; no vendor runtime |
+
+Native Vulkan compute on the phone GPU is reachable only through the
+experimental `lfa gpu compute` probe, which runs a small dispatch over Venus.
+OpenCL, CUDA, ROCm, and stable vendor compute remain unsupported, and the
+optional Vulkan and OpenCL entries above run on the CPU through Mesa lavapipe
+and POCL.
+
+The Termux `virglrenderer-android` 1.3.0 package is built with Venus and ships
+`virgl_render_server`; the Ubuntu guest also has Mesa's `libvulkan_virtio` and
+`virtio_icd.json`. `lfa gpu compute test` starts the server with `--venus` on
+its own socket and tries to dispatch a compute shader. The path was measured on
+a Mali-G615 MC2 (`Virtio-GPU Venus`, Vulkan 1.3.247, `DRIVER_ID_MESA_VENUS`),
+but that is device enumeration. The stock 1.3.0 package compiles out minigbm and
+udmabuf allocation, so it cannot allocate host-visible Venus memory and the
+dispatch is killed in `vkMapMemory`. `status` reports the blocker and `test`
+fails fast until the renderer is rebuilt with one of those enabled and the
+device exposes the matching allocator (the test phone has no `/dev/udmabuf`).
+Vulkan WSI
+and presentation, performance, and other devices are not guaranteed, and the
+probe does not make DXVK or Proton games work.
 
 VirGL is probed at runtime, not assumed. Some Android GPU drivers keep
 `virgl_test_server_android` running but fail at `glXCreateNewContext`; the
-window manager then dies and the desktop has no decorations. LFA detects
-that in the session log, writes `NEED_VIRGL="0"` for that instance, and
-restarts it with llvmpipe. Re-enable VirGL from the installer after a driver
-update if the device starts working.
+window manager then dies and the desktop has no decorations. `lfa gpu status`
+and `lfa gpu test` report the renderer the guest actually gets. LFA also
+detects the failure in the session log, writes `NEED_VIRGL="0"` for that
+instance, and restarts it with llvmpipe. Re-enable VirGL with
+`lfa gpu on -i NAME` after a driver update if the device starts working.
 
 ## What Termux:API can and cannot provide
 
