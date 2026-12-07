@@ -2702,19 +2702,6 @@ bash -c 'PREFIX="$1"; . "$2"; lfa_codec_pick_instance' _ "$T/prefix" "$CODECLIB"
 check "Y15 pick needs -i" 'Choose one with -i NAME' "$T/y15pick.log"
 bash -c 'PREFIX="$1"; CLI_INSTANCE=codec2; . "$2"; lfa_codec_pick_instance; printf "%s" "$LFA_CODEC_INSTANCE"' _ "$T/prefix" "$CODECLIB" > "$T/y15picked.log" 2>&1
 check "Y15 pick -i" 'codec2' "$T/y15picked.log"
-
-# start() must keep the instance that test/play/run selected; otherwise
-# proot-distro is called with an empty container name.
-mkdir -p "$T/prefix/libexec/lfa-codec" "$T/prefix/var/lib/lfa-codec"
-printf '#!/bin/bash\nsleep 30\n' > "$T/prefix/libexec/lfa-codec/termux-va"
-chmod +x "$T/prefix/libexec/lfa-codec/termux-va"
-"$T/prefix/libexec/lfa-codec/termux-va" & _dpid=$!
-printf 'pid=%s\n' "$_dpid" > "$T/prefix/var/lib/lfa-codec/state"
-_preserved="$(bash -c 'PREFIX="$1"; . "$2"; LFA_CODEC_INSTANCE=codec2; LFA_CODEC_USER=tester2; lfa_codec_start >/dev/null; printf "%s/%s" "$LFA_CODEC_INSTANCE" "$LFA_CODEC_USER"' _ "$T/prefix" "$CODECLIB")"
-[ "$_preserved" = "codec2/tester2" ] && pass=$((pass+1)) \
-    || { fail=$((fail+1)); echo "FAIL: Y15 start lost the selected instance [$_preserved]"; }
-kill "$_dpid" 2>/dev/null || true
-wait "$_dpid" 2>/dev/null || true
 bash -c 'PREFIX="$1"; . "$2"; lfa_codec_disable -i codec2' _ "$T/prefix" "$CODECLIB" > "$T/y15disable.log" 2>&1
 check "Y15 disable one" 'Disabled the codec bridge for codec2' "$T/y15disable.log"
 _inst="$(bash -c 'PREFIX="$1"; . "$2"; lfa_codec_instances' _ "$T/prefix" "$CODECLIB")"

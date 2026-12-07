@@ -11,9 +11,7 @@ The current line restarted at `v1.5.0` in October 2026 and continues upward.
 `v1.6.1` is newer than `v4.6.0` despite the smaller number. Git tag dates, not
 tag names, define the order. See the table at the bottom.
 
-## [1.8.0-alpha] - 2026-12-07
-
-This is the first alpha of the 1.8 line. The stable release remains `v1.7.1`.
+## [Unreleased]
 
 ### Added
 
@@ -550,7 +548,6 @@ Newest first. `v4.x` is older than `v1.5.x`; see the note at the top.
 
 | Tag | Date |
 |---|---|
-| 1.8.0-alpha | 2026-12-07 (unreleased) |
 | v1.7.1 | 2026-11-01 |
 | v1.7.0 | 2026-10-31 |
 | v1.6.1 | 2026-10-29 |
