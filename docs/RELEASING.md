@@ -64,7 +64,7 @@ not mark a rolling build as latest.
 ## Alpha builds
 
 An alpha is a snapshot published on the `alpha` branch with `LFA_VERSION` set
-to a suffix such as `1.8.0-alpha`. The branch is separate from `main`, so the
+to a suffix such as `2.0.0-alpha`. The branch is separate from `main`, so the
 stable and rolling channels keep the tested tree. Alpha builds are not tagged
 as latest, and the update check only reads stable numeric tags, so an alpha
 build is not offered a downgrade to the current stable release.

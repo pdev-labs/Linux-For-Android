@@ -5,7 +5,7 @@
   <p>
     <a href="https://github.com/pdev-labs/Linux-For-Android/actions/workflows/ci.yml"><img src="https://github.com/pdev-labs/Linux-For-Android/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <img src="https://img.shields.io/github/v/release/pdev-labs/Linux-For-Android" alt="Latest release">
-    <img src="https://img.shields.io/badge/version-1.8.0--alpha-orange" alt="1.8.0 alpha">
+    <img src="https://img.shields.io/badge/version-2.0.0--alpha-orange" alt="2.0.0 alpha">
     <img src="https://img.shields.io/badge/Android-5.1%20to%2016-blue" alt="Android 5.1 to 16">
     <img src="https://img.shields.io/badge/distros-8-green" alt="8 distributions">
     <img src="https://img.shields.io/badge/License-GPL%203.0-orange" alt="License">
@@ -19,44 +19,8 @@
 > 38 fixed, 11 partial, and 5 deliberately deferred. Read it before installing
 > anything experimental.
 
-## Alpha 1.8.0
-
-Most users should install the stable `v1.7.1` release. The `alpha` branch is a
-development snapshot for testing the next feature set. It can break between
-commits, an alpha install may need to be replaced rather than upgraded, and
-the experimental GPU compute path is blocked on the stock Termux renderer.
-Back up your instances before switching.
-
-The alpha collects the custom image, storage policy, GPU, codec, web desktop,
-and rolling release work. It adds:
-
-- Custom rootfs tarballs, extracted directories, and live ISO images beside the
-  eight built-in distributions.
-- Separate Android and external storage policies, including isolated launches
-  when one side is disabled.
-- `lfa gpu` for VirGL and the experimental `lfa gpu compute` probe over Venus.
-- `lfa codec` for MediaCodec-backed H.264, HEVC, VP9, and VP8 decode.
-- `lfa web` for a browser desktop on the local network.
-- Rolling releases published from `main` after CI passes.
-
-Install the alpha from the `alpha` branch:
-
-```bash
-pkg update -y && pkg install git -y
-git clone --depth 1 --branch alpha \
-  https://github.com/pdev-labs/Linux-For-Android.git
-cd Linux-For-Android && ./install_linux.sh
-```
-
-The `rolling` branch follows `main`; `alpha` is the separate pre-release
-snapshot.
-
-The stable release remains `v1.7.1`. Pin it with `--branch v1.7.1`. GPU compute
-is a research probe, not a CUDA, OpenCL, or stable Vulkan runtime.
-
 ## Table of contents
 
-- [Alpha 1.8.0](#alpha-180)
 - [Quick start](#quick-start)
 - [Screenshots](#screenshots)
 - [About the project](#about-the-project)
@@ -92,8 +56,8 @@ Choose Guided setup, pick a distro and desktop, answer a few questions, and you
 get the `linux` desktop shortcut, the `lfa` command line, and the classic
 `start-linux` / `stop-linux` commands plus a home-screen shortcut. Pin a
 different version by changing `--branch`. `main` is development. The command
-above installs the stable `v1.7.1` release; for the `1.8.0-alpha` build, use the
-`alpha` command in [Alpha 1.8.0](#alpha-180).
+above installs the stable `v1.7.1` release; the `2.0.0-alpha` build is on the
+`alpha` branch (see [Alpha build](#alpha-build)).
 
 Requirements: about 1 GB free for a CLI install, 2.5 GB for a desktop, and
 3.5 GB for GNOME. Android 5.1 or newer. The installer checks free space before
@@ -177,7 +141,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
 > marked verified only after a real install on the device named above. The
-> `1.8.0-alpha` tree was checked on the Vivo on 2026-12-07 for VirGL, hardware
+> `2.0.0-alpha` tree was checked on the Vivo on 2026-12-07 for VirGL, hardware
 > decode, and web access; the distro table still reflects the last full matrix.
 
 Fresh v1.7.0 capture: Ubuntu 24.04, XFCE4, and Termux:X11 on the Vivo V2437
@@ -486,6 +450,29 @@ Update it later with `git -C ~/Linux-For-Android pull --ff-only`. The same build
 is available as a source archive from the
 [`rolling-latest` release](https://github.com/pdev-labs/Linux-For-Android/releases/tag/rolling-latest).
 See [docs/RELEASING.md](docs/RELEASING.md) for both channels.
+
+### Alpha build
+
+> The `2.0.0-alpha` snapshot is on the `alpha` branch, separate from `main` and
+> the rolling channel. It adds custom rootfs and ISO images, separate storage
+> policies, VirGL, MediaCodec decode, browser access, and an experimental
+> Vulkan compute probe. It can break between commits, and the GPU compute path
+> is blocked on the stock Termux renderer. Install the stable `v1.7.1` unless
+> you are testing it, and back up your instances first.
+
+See [docs/ALPHA.md](docs/ALPHA.md) for the detailed install and setup guide.
+
+```bash
+pkg update -y && pkg install git -y
+git clone --depth 1 --branch alpha \
+  https://github.com/pdev-labs/Linux-For-Android.git
+cd Linux-For-Android
+chmod +x install_linux.sh
+./install_linux.sh
+```
+
+Choose Guided setup when the installer starts. To return to the stable release,
+install again with `--branch v1.7.1`.
 
 ### Install a release
 

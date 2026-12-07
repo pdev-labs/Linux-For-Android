@@ -19,7 +19,7 @@ fi
 
 # Directory containing this script (lib/ lives next to it).
 LFA_DIR="$(cd "$(dirname "$0")" && pwd)"
-LFA_VERSION="1.8.0-alpha"
+LFA_VERSION="2.0.0-alpha"
 LFA_RUNTIME="$PREFIX/lib/linux-for-android"
 LFA_PREFS="$HOME/.config/linux-for-android/preferences.conf"
 LFA_CLI_MODE="${LFA_CLI_MODE:-0}"
