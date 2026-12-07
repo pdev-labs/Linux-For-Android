@@ -21,11 +21,14 @@
 
 ## Alpha 1.8.0
 
-This is the `1.8.0-alpha` development snapshot. It collects the custom image,
-storage policy, GPU, codec, web desktop, and rolling release work. It is not a
-stable release, and commits on `main` can break between CI runs.
+Most users should install the stable `v1.7.1` release. The `alpha` branch is a
+development snapshot for testing the next feature set. It can break between
+commits, an alpha install may need to be replaced rather than upgraded, and
+the experimental GPU compute path is blocked on the stock Termux renderer.
+Back up your instances before switching.
 
-The alpha adds:
+The alpha collects the custom image, storage policy, GPU, codec, web desktop,
+and rolling release work. It adds:
 
 - Custom rootfs tarballs, extracted directories, and live ISO images beside the
   eight built-in distributions.
@@ -36,14 +39,17 @@ The alpha adds:
 - `lfa web` for a browser desktop on the local network.
 - Rolling releases published from `main` after CI passes.
 
-Install the alpha from the `rolling` branch:
+Install the alpha from the `alpha` branch:
 
 ```bash
 pkg update -y && pkg install git -y
-git clone --depth 1 --branch rolling \
+git clone --depth 1 --branch alpha \
   https://github.com/pdev-labs/Linux-For-Android.git
 cd Linux-For-Android && ./install_linux.sh
 ```
+
+The `rolling` branch follows `main`; `alpha` is the separate pre-release
+snapshot.
 
 The stable release remains `v1.7.1`. Pin it with `--branch v1.7.1`. GPU compute
 is a research probe, not a CUDA, OpenCL, or stable Vulkan runtime.
@@ -87,7 +93,7 @@ get the `linux` desktop shortcut, the `lfa` command line, and the classic
 `start-linux` / `stop-linux` commands plus a home-screen shortcut. Pin a
 different version by changing `--branch`. `main` is development. The command
 above installs the stable `v1.7.1` release; for the `1.8.0-alpha` build, use the
-`rolling` command in [Alpha 1.8.0](#alpha-180).
+`alpha` command in [Alpha 1.8.0](#alpha-180).
 
 Requirements: about 1 GB free for a CLI install, 2.5 GB for a desktop, and
 3.5 GB for GNOME. Android 5.1 or newer. The installer checks free space before
