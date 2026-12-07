@@ -125,8 +125,9 @@ should print matching hardware and software MD5 values.
 Back up the instances you want to keep, then install the stable branch again:
 
 ```bash
-git -C ~/Linux-For-Android fetch origin v1.7.1
-git -C ~/Linux-For-Android switch v1.7.1
+cd ~/Linux-For-Android
+git fetch --tags origin
+git switch --detach v1.7.1
 ./install_linux.sh
 ```
 
