@@ -11,155 +11,155 @@ The current line restarted at `v1.5.0` in October 2026 and continues upward.
 `v1.6.1` is newer than `v4.6.0` despite the smaller number. Git tag dates, not
 tag names, define the order. See the table at the bottom.
 
-## [Unreleased]
+## [1.8.0-alpha] - 2026-12-07
+
+This is the first alpha of the 1.8 line. The stable release remains `v1.7.1`.
 
 ### Added
 
-- Rolling releases. A green CI run on `main` updates the `rolling` branch and
-  the `rolling-latest` pre-release with a source archive and SHA256 checksum,
-  so merged features are installable without a manual tag. Stable `vX.Y.Z`
-  releases remain the pinned channel.
-- GPU acceleration controls. `lfa gpu` manages the VirGL path that lets the
-  guest draw with the phone's GPU. `status` reports the backend, `NEED_VIRGL`,
-  the `virglrenderer-android` package, the `virgl_test_server_android` process,
-  the desktop state, the real guest renderer from `glxgears -info` with
-  `glxinfo`/`eglinfo` fallback, the codec video state, and a verdict. `on`
-  enables VirGL and installs the server when it is missing; `off` forces
-  llvmpipe; `test` runs the same probe. `on` and `off` ask before restarting a
-  running desktop, with `--restart` and `--no-restart` for scripts. VirGL needs
-  Termux:X11; VNC remains software. It accelerates OpenGL/GLES drawing only and
-  does not expose a usable Vulkan, OpenCL, or CUDA runtime. The Termux
-  `virglrenderer-android` build includes Venus, and a separate experimental
-  probe exposes it (see the next entry).
+- Rolling releases. When CI passes on `main`, the workflow updates the `rolling`
+  branch and publishes the `rolling-latest` pre-release with a source archive
+  and SHA256 checksum. Merged features can be installed without waiting for a
+  tag. Stable `vX.Y.Z` releases remain the pinned channel.
+- GPU acceleration controls. `lfa gpu` manages VirGL, which lets the guest draw
+  with the phone GPU. `status` reports the backend, `NEED_VIRGL`, the
+  `virglrenderer-android` package, the `virgl_test_server_android` process,
+  whether the desktop runs, the real guest renderer from `glxgears -info`
+  (falling back to `glxinfo` or `eglinfo`), the codec video state, and a
+  verdict. `on` enables VirGL and installs the server if it is missing, `off`
+  forces llvmpipe, and `test` runs the same probe. Both `on` and `off` ask
+  before restarting a running desktop; `--restart` and `--no-restart` skip the
+  question for scripts. VirGL needs Termux:X11, and VNC stays on software
+  rendering. It accelerates OpenGL and GLES drawing only; there is no usable
+  Vulkan, OpenCL, or CUDA runtime. The Termux `virglrenderer-android` build
+  includes Venus, which the experimental probe below exposes.
 - Experimental Vulkan compute over Venus. `lfa gpu compute status` reports
-  whether the phone-GPU compute path looks available. `lfa gpu compute test`
+  whether the phone GPU compute path looks available. `lfa gpu compute test`
   starts a separate Venus server on `/tmp/lfa-venus.sock`, compiles a small
-  Vulkan compute program in the guest, tries to dispatch a compute shader and
-  verify the result, and stops the server. `--install` adds `vulkan-tools` and
-  `libvulkan-dev` in the guest. The probe reported `Virtio-GPU Venus
-  (Mali-G615 MC2)`, Vulkan 1.3.247, and `DRIVER_ID_MESA_VENUS` on the test
-  phone. Device enumeration works, but the stock Termux 1.3.0 package has
-  minigbm and udmabuf allocation compiled out, so the dispatch is killed in
-  `vkMapMemory` before it can verify a result. `status` reports that reason and
-  `test` fails fast until the renderer is rebuilt with one of those enabled.
-  This is a research probe, not a stable compute runtime: Vulkan WSI and
+  Vulkan compute program in the guest, dispatches a compute shader, verifies
+  the result, and stops the server. `--install` adds `vulkan-tools` and
+  `libvulkan-dev` in the guest. On the test phone the probe reported
+  `Virtio-GPU Venus (Mali-G615 MC2)`, Vulkan 1.3.247, and
+  `DRIVER_ID_MESA_VENUS`. Device enumeration works, but the stock Termux 1.3.0
+  package is built without minigbm and udmabuf allocation, so the dispatch dies
+  in `vkMapMemory` before it can verify a result. `status` gives that reason
+  and `test` fails fast until the renderer is rebuilt with one of them enabled.
+  Treat this as a research probe, not a stable compute runtime. Vulkan WSI,
   presentation, performance, and other devices are not guaranteed, and it is
   not CUDA or OpenCL.
-- Hardware video decode. `lfa codec` installs a Termux MediaCodec daemon and
-  a VA-API driver in the container, so mpv, VLC, and ffmpeg decode H.264,
-  HEVC, VP9, and VP8 on the phone's decoder instead of the CPU. `enable -i NAME`
-  configures one instance and `enable --all` configures every installed one;
-  `disable`, `status`, `start`, `stop`, `doctor`, `test`, `play`, `env`, and
-  `run` cover the rest. `status` says whether the bridge is enabled and
-  working, and `status --probe` decodes a sample to confirm it. The bridge
-  copies frames through the CPU and does
-  not export dmabufs, so Chromium and Firefox still use software decode. The
-  daemon runs over a Unix socket in the shared `/tmp` and stops with
-  `lfa stop`.
+- Hardware video decode. `lfa codec` installs a Termux MediaCodec daemon and a
+  VA-API driver in the container, so mpv, VLC, and ffmpeg decode H.264, HEVC,
+  VP9, and VP8 on the phone decoder instead of the CPU. `enable -i NAME`
+  configures one instance and `enable --all` configures every installed
+  instance. `disable`, `status`, `start`, `stop`, `doctor`, `test`, `play`,
+  `env`, and `run` cover the rest. `status` says whether the bridge is enabled
+  and working, and `status --probe` decodes a sample to confirm it. Frames still
+  pass through the CPU and the bridge does not export dmabufs, so Chromium and
+  Firefox keep using software decode. The daemon runs over a Unix socket in the
+  shared `/tmp` and stops with `lfa stop`.
 - Browser access to the desktop. `lfa web start` shares display `:1` with
-  another device on the local network, with `status`, `stop`, and `doctor`
-  alongside it. The command prints one 8-character passcode made of letters
-  and digits; every viewer who enters it gets mouse and keyboard control until
+  another device on the local network; `status`, `stop`, and `doctor` sit
+  alongside it. The command prints one 8-character passcode of letters and
+  digits, and every viewer who enters it gets mouse and keyboard control until
   the share stops. `--view-only`, `--size`, `--fps`, `--encoder`, `--http`,
   `--detach`, and `--transport` adjust the share. The default transport sends
   H.264 over a WebSocket and decodes it with WebCodecs in the browser, which
-  works on Android. A browser without WebCodecs gets an MJPEG fallback.
-  Phone and tablet viewers get a floating touch panel with a relative
-  touchpad, tap-to-position, mouse buttons, hold-drag, scrolling, and an
-  on-screen keyboard. The panel also has Fit, Stretch, Fill, and 1:1 screen
-  modes with zoom. `--transport webrtc` uses go2rtc v1.9.15, downloaded on
-  first use after a SHA-256 check. Video uses `h264_mediacodec` when ffmpeg
-  supports it and falls back to `libx264 -preset ultrafast -tune zerolatency`.
-  The passcode stays in memory, and the only LAN listener is the Python
-  server, which serves a self-signed HTTPS page by default.
-- Separate Android and external storage policies. Guided setup now offers
-  Both, Android only, External only, or None instead of one storage switch.
+  works on Android; a browser without WebCodecs gets MJPEG instead. Phone and
+  tablet viewers get a floating touch panel with a relative touchpad,
+  tap-to-position, mouse buttons, hold-drag, scrolling, and an on-screen
+  keyboard. The panel also offers Fit, Stretch, Fill, and 1:1 screen modes with
+  zoom. `--transport webrtc` uses go2rtc v1.9.15, downloaded on first use after
+  a SHA-256 check. Video uses `h264_mediacodec` when ffmpeg supports it and
+  falls back to `libx264 -preset ultrafast -tune zerolatency`. The passcode
+  stays in memory, and the Python server is the only LAN listener; it serves a
+  self-signed HTTPS page by default.
+- Separate Android and external storage policies. Guided setup offers Both,
+  Android only, External only, or None instead of one storage switch.
   `lfa install` accepts `--android-storage on|off` and
-  `--external-storage on|off` (plus `--no-android-storage` and
-  `--no-external-storage`), and
-  `lfa storage android|external enable|disable|status` changes an existing
-  instance without reinstalling, and `--all` applies it to every instance
-  (`on`/`off` remain aliases). Disabling either
-  category starts the guest with proot-distro's `--isolated` mode and adds
-  back only the enabled binds, so the disabled tree is not reachable through
+  `--external-storage on|off`, plus `--no-android-storage` and
+  `--no-external-storage`. `lfa storage android|external enable|disable|status`
+  changes an existing instance without reinstalling, and `--all` applies the
+  change to every instance; `on` and `off` remain aliases. Disabling either
+  category starts the guest with proot-distro's `--isolated` mode and adds back
+  only the enabled binds, so the disabled tree cannot be reached through
   `/storage`.
-- Custom Linux userlands. Guided setup gained option 9, and `lfa install`
-  gained `--iso PATH` and `--rootfs PATH`, so a rootfs tarball, an extracted
+- Custom Linux userlands. Guided setup has option 9, and `lfa install` accepts
+  `--iso PATH` and `--rootfs PATH`, so a rootfs tarball, an extracted
   directory, or a live ISO can run under proot next to the eight built-in
   distros. LFA checks the CPU architecture, extracts a live squashfs (or the
   ext4 inside Fedora's `squashfs.img`), reads `/etc/os-release`, and maps the
-  image to a package-manager family so the normal desktop/software setup can
-  run. Unknown families install terminal-only instead of calling a package
+  image to a package-manager family so the normal desktop and software setup
+  can run. Unknown families install terminal-only rather than calling a package
   manager that does not exist. The ISO is never booted, proot cannot emulate
   another CPU, and installer-only images still need a rootfs tarball.
-- LFA notices now reach Android. `ui_ok`, `ui_warn`, and `ui_err` post a
+- LFA notices reach Android. `ui_ok`, `ui_warn`, and `ui_err` post a
   `termux-notification` through Termux:API as well as printing the terminal
-  line, so install, update, backup, restore, repair, import, and error
-  notices show up on the phone. The cached release check does the same, and
-  `lfa check-update` forces a fresh check. The comparison is version-aware,
-  so a development build is not told to downgrade to an older release, and a
-  failed refresh falls back to the last cached version.
-  `LFA_NO_ANDROID_NOTIFY=1` keeps every notice terminal-only; Android still
-  needs the Notifications permission for Termux:API.
+  line, so install, update, backup, restore, repair, import, and error notices
+  appear on the phone. The cached release check does the same, and
+  `lfa check-update` forces a fresh check. The comparison is version-aware, so a
+  development build is not told to downgrade to an older release, and a failed
+  refresh falls back to the last cached version. `LFA_NO_ANDROID_NOTIFY=1`
+  keeps every notice in the terminal. Termux:API still needs the Android
+  Notifications permission.
 - Short commands and options. `lfa i`, `ls`, `sh`, `sw`, `as`, `upg`, `fx`,
   `doc`, `bk`, `rs`, `rm`, `cx`, `ai`, `diag`, `ver`, and `desktop` work
   alongside the long names, and `lfa usb` accepts `ls`, `l`, `rf`, `sc`, `w`,
-  `en`, `dis`, `at`, `t`, `x`, `fl`, `bt`, and `blk`. Options gained short
-  forms too: `-D` desktop, `-u` user, `-H` hostname, `-t` timezone, `-s`
-  software, `-r/-k/-f` for `switch`, `-x/-v/-r` for `start`, and `-j`, `-d`,
-  `-b`, `-C`, `-n`, `-c`, `-v`, `-y`, `-f` on the USB commands. A short name
-  exists only where it cannot be confused with another command in the same
-  group; `status`, `stop`, `usb`, `storage`, and `android` stay spelled out,
-  and every long form still works.
+  `en`, `dis`, `at`, `t`, `x`, `fl`, `bt`, and `blk`. Options have short forms
+  too: `-D` desktop, `-u` user, `-H` hostname, `-t` timezone, `-s` software,
+  `-r/-k/-f` for `switch`, `-x/-v/-r` for `start`, and `-j`, `-d`, `-b`, `-C`,
+  `-n`, `-c`, `-v`, `-y`, `-f` on the USB commands. A short name exists only
+  where it cannot be confused with another command in the same group. `status`,
+  `stop`, `usb`, `storage`, and `android` stay spelled out, and every long form
+  still works.
 - `lfa usb storage` lists the storage cards Android mounts for apps
-  (`/storage/<VOLUME-ID>`), with filesystem, size, free space and a real
-  read/write probe. Sessions started by LFA bind the first card at
-  `/media/<VOLUME-ID>` and the largest card at `/mnt/card`, avoiding the
-  `/sdcard` and `/mnt/sdcard` destinations proot-distro already uses for
-  internal storage. A card reader then behaves like a normal directory.
-  Mounting the block device itself stays impossible without root: Android's
-  `usb-storage` driver owns the interface and proot has no block layer.
+  (`/storage/<VOLUME-ID>`), with filesystem, size, free space, and a real
+  read/write probe. LFA sessions bind the first card at `/media/<VOLUME-ID>`
+  and the largest card at `/mnt/card`, avoiding the `/sdcard` and `/mnt/sdcard`
+  destinations proot-distro already uses for internal storage. A card reader
+  then behaves like a normal directory. Mounting the block device itself still
+  needs root: Android's `usb-storage` driver owns the interface, and proot has
+  no block layer.
 - `lfa usb block` reports the card's real backing device
   (`/dev/block/vold/public:X,Y`), whether this app can open it, and whether a
   root shell is available. `lfa usb block write IMAGE [-v VOLUME]` plans a
-  write and, with root and `--yes`, unmounts, `dd`s the image and verifies it
-  by reading the bytes back. Without root it refuses explicitly instead of
-  simulating a block device, since a fake `/dev/sdb1` would let `dd` and
-  Ventoy report success while writing to a file.
-- `lfa usb bot` reaches the storage card's sectors with no block device and
-  no root: it detaches Android's `usb-storage` driver from the
-  `termux-usb` descriptor and speaks USB Mass Storage Bulk-Only Transport.
-  `--probe` is read-only (INQUIRY, READ CAPACITY, sector 0 partition table);
-  `--write IMAGE --yes` writes with `WRITE(10)`, flushes the cache and reads
+  write and, with root and `--yes`, unmounts the card, writes the image with
+  `dd`, and verifies it by reading the bytes back. Without root it refuses
+  rather than simulating a block device, because a fake `/dev/sdb1` would let
+  `dd` and Ventoy report success while writing to a file.
+- `lfa usb bot` reaches the storage card's sectors with no block device and no
+  root. It detaches Android's `usb-storage` driver from the `termux-usb`
+  descriptor and speaks USB Mass Storage Bulk-Only Transport. `--probe` is
+  read-only (INQUIRY, READ CAPACITY, and the sector 0 partition table);
+  `--write IMAGE --yes` writes with `WRITE(10)`, flushes the cache, and reads
   the range back to verify it. The card leaves `/storage` while the driver is
-  detached, and a ROM that refuses the detach gets a real errno, not a
+  detached, and a ROM that refuses the detach returns a real errno instead of a
   simulated success.
-- `lfa usb bot --export FILE` reads the card into a sparse image and
+- `lfa usb bot --export FILE` reads the card into a sparse image, and
   `--import FILE --yes` writes it back, rewriting only the 1 MiB chunks that
-  differ and verifying those. Partitioning, `mkfs`, `dd` and `fsck` then work
-  on the card from inside a desktop session using the normal tools; a block
+  differ and verifying those. Partitioning, `mkfs`, `dd`, and `fsck` then work
+  on the card from inside a desktop session with the normal tools. A block
   device still cannot exist in the guest, so `losetup` and `mount -o loop`
   remain impossible.
-- USB automatic mode. `lfa usb enable -i NAME` now makes every later session
-  that LFA starts (`lfa shell`, `lfa desktop`, the Terminal shortcut) open
-  with the plugged-in device already available: the launchers call
-  `lfa-usb-auto`, which takes the real descriptor from Termux:API, prepares
-  the synthetic sysfs tree once per device, and re-runs the launcher with
-  `--bind` flags and the guest preload exported. No `lfa usb attach`, no
-  environment variables, and GUI programs inherit the same view. Sessions
-  still start normally when nothing is plugged in; `lfa usb disable` turns
-  the mode off again.
-- `lfa appimage` (alias `lfa app`) adds first-class AppImage support. `add`
-  extracts an AppImage once into `~/.local/opt/appimages`, writes a launcher
-  in `~/.local/bin`, and adds a desktop entry; `list`, `run`, and `remove`
-  manage it. `lfa run FILE` runs an AppImage once without installing it.
-- `lfa fix -i NAME` runs "Apply Latest Fixes" without the interactive
-  manager, so upgrades over SSH or from a script are deterministic.
-- `lfa storage status|fix|exec|open` handles Android shared storage. `fix`
-  gives the desktop user gid 1023, recreates the Termux links, and adds a
-  Thunar bookmark, a desktop shortcut, and a **Run in Linux** right-click
-  action. `exec` runs a script from shared storage without needing `chmod`.
-  `status` shows the permission, group, write access, and the chmod result.
+- USB automatic mode. `lfa usb enable -i NAME` makes every later session that
+  LFA starts (`lfa shell`, `lfa desktop`, the Terminal shortcut) open with the
+  plugged-in device already available. The launchers call `lfa-usb-auto`, which
+  takes the real descriptor from Termux:API, prepares the synthetic sysfs tree
+  once per device, and re-runs the launcher with `--bind` flags and the guest
+  preload exported. There is no `lfa usb attach` step and no environment
+  variables to set, and GUI programs inherit the same view. Sessions still
+  start normally when nothing is plugged in, and `lfa usb disable` turns the
+  mode off.
+- `lfa appimage` (alias `lfa app`) adds AppImage support. `add` extracts an
+  AppImage once into `~/.local/opt/appimages`, writes a launcher in
+  `~/.local/bin`, and adds a desktop entry; `list`, `run`, and `remove` manage
+  it. `lfa run FILE` runs an AppImage once without installing it.
+- `lfa fix -i NAME` runs "Apply Latest Fixes" without the interactive manager,
+  so upgrades over SSH or from a script are deterministic.
+- `lfa storage status|fix|exec|open` handles Android shared storage. `fix` gives
+  the desktop user gid 1023, recreates the Termux links, and adds a Thunar
+  bookmark, a desktop shortcut, and a **Run in Linux** right-click action.
+  `exec` runs a script from shared storage without needing `chmod`. `status`
+  shows the permission, group, write access, and the chmod result.
 - `lfa storage data status|list|pull` copies an app's `Android/data` and
   `Android/obb` folders through adb into shared storage. Android blocks both
   folders for apps, including Termux, so direct access is not possible without
@@ -167,115 +167,109 @@ tag names, define the order. See the table at the bottom.
 - `lfa usb` exposes real USB devices through Termux:API. `status`, `list`, and
   `refresh` read `termux-usb -l`; `scan` requests Android permission and reads
   real descriptors; `enable` installs the guest helpers.
-- `lfa usb attach` opens a guest session with a real `/dev/bus/usb/BBB/DDD`
-  and a `/sys/bus/usb/devices` tree built from the device's descriptors.
+- `lfa usb attach` opens a guest session with a real `/dev/bus/usb/BBB/DDD` and
+  a `/sys/bus/usb/devices` tree built from the device's descriptors.
   `lib/lfa-usb-node.c`, preloaded for the session, duplicates the usbfs
-  descriptor that Termux:API opened, reports sysfs magic for libudev, and
-  stubs the hotplug monitor, so unmodified `lsusb`, PyUSB, dfu-util and other
-  libusb tools work with real ioctls and transfers. The preload is built for
-  the guest architecture with clang/cc and falls back to
-  `lib/prebuilt/lfa-usb-node-<arch>.so` (aarch64 bundled).
+  descriptor that Termux:API opened, reports sysfs magic for libudev, and stubs
+  the hotplug monitor, so unmodified `lsusb`, PyUSB, dfu-util, and other libusb
+  tools work with real ioctls and transfers. The preload is built for the guest
+  architecture with clang or cc and falls back to
+  `lib/prebuilt/lfa-usb-node-<arch>.so` (aarch64 is bundled).
 - `lfa usb tty` bridges the device's bulk endpoints to a pty and exposes
-  `/dev/ttyUSB0` for serial tools. CDC-ACM, CP210x and CH340 are supported;
-  baud changes and DTR/RTS are forwarded to the chip, so esptool's reset
+  `/dev/ttyUSB0` for serial tools. CDC-ACM, CP210x, and CH340 are supported.
+  Baud changes and DTR/RTS are forwarded to the chip, so esptool's reset
   sequence works. `lfa usb flash` installs and runs `esptool` inside the
   distribution instead of delegating to nrflash.
 - `lfa usb exec DEV -- CMD` still forwards the raw descriptor as
   `TERMUX_USB_FD` for guests where the preload cannot be built. proot still
   cannot create device nodes; the node is a preload over the real descriptor.
   See `docs/USB.md`.
-- `lfa usb status` no longer asks you to install Termux:API when `pm list
-  packages` cannot see other apps (Android 11 and newer); a working
-  `termux-usb -l` counts as proof, and host mode is reported as
-  "not advertised" rather than "no".
+- `lfa usb status` no longer asks you to install Termux:API when
+  `pm list packages` cannot see other apps (Android 11 and newer). A working
+  `termux-usb -l` counts as proof, and host mode is reported as "not advertised"
+  rather than "no".
 - USB commands fall back to the instance remembered by `lfa usb enable`, so
-  `lfa usb scan` works with several distros installed, and an unusable or
-  missing instance is reported instead of exiting silently.
-- `lfa usb attach`, `lfa usb tty` and `lfa usb exec` keep the terminal:
-  a zero-second timeout no longer wraps the session in GNU `timeout`, which
-  put the guest shell in a background process group so reads stopped with
-  SIGTTIN (or failed with EIO).
+  `lfa usb scan` works with several distros installed. An unusable or missing
+  instance is reported instead of exiting silently.
+- `lfa usb attach`, `lfa usb tty`, and `lfa usb exec` keep the terminal. A
+  zero-second timeout no longer wraps the session in GNU `timeout`, which put
+  the guest shell in a background process group so reads stopped with SIGTTIN
+  or failed with EIO.
 - USB sessions show output live. `termux-usb` runs its callback inside
   `OUTPUT="$(...)"`, so the guest's stdout was captured and only printed when
-  the session ended; the callback now points stdout at the terminal when
-  stderr is still a tty. Redirecting both streams (`> log 2>&1`) still
-  captures the session.
-- USB enumeration works in real usbutils/libusb. libudev scans `/sys/bus`
+  the session ended. The callback now points stdout at the terminal when stderr
+  is still a tty. Redirecting both streams (`> log 2>&1`) still captures the
+  session.
+- USB enumeration works in real usbutils and libusb. libudev scans `/sys/bus`
   and `/sys/class` before `/sys/bus/usb/devices`, and Android's `/sys` is not
   readable for an app, so `udev_enumerate_scan_devices()` failed with `EACCES`
-  and `lsusb` listed nothing even though the device tree was bound. The
-  session now binds a small readable `/sys/bus` (containing our
-  `usb/devices` tree) and an empty `/sys/class`, and the synthetic
-  `subsystem` links are absolute so proot cannot resolve them out of `/sys`.
+  and `lsusb` listed nothing even though the device tree was bound. The session
+  now binds a small readable `/sys/bus` (containing our `usb/devices` tree) and
+  an empty `/sys/class`, and the synthetic `subsystem` links are absolute so
+  proot cannot resolve them out of `/sys`.
 - USB tools can open the device from inside the session's login shell. bash
   marks the descriptors it inherited close-on-exec when it starts as an
   interactive login shell, so the shell kept the device fd while every child
   (`lsusb`, `python3`, `esptool`) got `EBADF`: `lsusb -v` printed
-  `Couldn't open device` and kept going on sysfs descriptors alone. The
-  preload now clears `FD_CLOEXEC` on `execve`, so the first child inherits a
-  plain descriptor and the flag is never set again for the rest of the
-  session.
+  `Couldn't open device` and kept going on sysfs descriptors alone. The preload
+  now clears `FD_CLOEXEC` on `execve`, so the first child inherits a plain
+  descriptor and the flag is never set again for the rest of the session.
 - The inherited USB descriptor survives into child processes. Termux:API can
-  hand it over with `FD_CLOEXEC`, so `lsusb`, `python3` and `esptool` started
+  hand it over with `FD_CLOEXEC`, so `lsusb`, `python3`, and `esptool` started
   without it (`os.dup(7)` returned `EBADF`, control transfers `ENOTTY`) while
   descriptors still came from sysfs. The generated session script now
   duplicates it onto a free fd with a plain redirection (`dup2()` clears the
   flag; bash's `{var}<&N` form allocates with `F_DUPFD_CLOEXEC` on some
-  builds), rewrites `LFA_USB_MAP` to the new number and prints whether
-  children really inherited it, and the login profile keeps `TERMUX_USB_FD`
-  in a USB session.
-- The guest login profile keeps the USB session's `LD_PRELOAD`. The
-  "make env look normal" cleanup unset every `LD_PRELOAD`, including the
-  usbfs shim a `bash -l` session needs, so libusb still failed with `-99`.
-  It now removes only a Termux/bionic preload, recognised by the absence of
-  `LFA_USB_MAP`.
+  builds), rewrites `LFA_USB_MAP` to the new number, and prints whether children
+  really inherited it. The login profile keeps `TERMUX_USB_FD` in a USB
+  session.
+- The guest login profile keeps the USB session's `LD_PRELOAD`. The "make env
+  look normal" cleanup unset every `LD_PRELOAD`, including the usbfs shim a
+  `bash -l` session needs, so libusb still failed with `-99`. It now removes
+  only a Termux/bionic preload, recognized by the absence of `LFA_USB_MAP`.
 - The usbfs preload is set inside the guest script. proot-distro v5 removes
   `LD_PRELOAD` from the environment it passes to proot, so libusb started
   without the udev stubs and failed with `unable to initialize libusb: -99`.
   The generated session scripts export it after proot has started.
 - `/dev/bus/usb/BBB/DDD` is visible inside the guest. proot-distro binds the
-  host `/dev` over the rootfs, which hid the placeholder node; the node is now
+  host `/dev` over the rootfs, which hid the placeholder node. The node is now
   also kept in a Termux-side shadow tree and bound over `/dev/bus/usb`, so
-  `ls`, `stat()` and tools that check the path before opening it work.
-- Guest sessions now export `APPIMAGE_EXTRACT_AND_RUN=1`, because proot does
-  not expose `/dev/fuse` and an AppImage cannot self-mount. A direct
+  `ls`, `stat()`, and tools that check the path before opening it work.
+- Guest sessions export `APPIMAGE_EXTRACT_AND_RUN=1`, because proot does not
+  expose `/dev/fuse` and an AppImage cannot self-mount. A direct
   `./Foo.AppImage`, a file-manager double-click, and a menu entry all work.
   Every distro gets the setting at install time, and `lfa appimage` adds it to
   existing instances on demand.
-- New `lfa` command line: `install`, `list`, `status`, `start`, `shell`,
-  `stop`, `switch`, `autostart`, `update`, `fix`, `doctor`, `backup`,
-  `restore`, `remove`, `compat`, `android`, `appimage`, `run`, `diagnostics`,
-  `notice`, `version`, and `help`. `-i` is shorthand for `--instance`
-  everywhere the
-  long form is accepted.
+- New `lfa` command line: `install`, `list`, `status`, `start`, `shell`, `stop`,
+  `switch`, `autostart`, `update`, `fix`, `doctor`, `backup`, `restore`,
+  `remove`, `compat`, `android`, `appimage`, `run`, `diagnostics`, `notice`,
+  `version`, and `help`. `-i` is shorthand for `--instance` everywhere the long
+  form is accepted.
 - New `linux` shortcut starts the desktop directly without the classic
   terminal/desktop menu. It is a script, not an alias, so it works from
   widgets, SSH, and boot scripts. `start-linux` keeps the full advanced menu.
-- `lfa switch x11|vnc|both` changes the backend in place. `--remove-old`
-  removes the packages of the backend being left, and `--keep-packages` is
-  the default. The new backend is installed before anything is removed.
-- `lfa switch` keeps the shared Termux:X11 host package when another
-  installed distro still uses it, and switches this instance anyway. `--force`
-  removes the package and warns that the other distro's desktop will break.
-  VNC removal also deletes the per-user `.vnc` and `.config/tigervnc`
-  directories.
+- `lfa switch x11|vnc|both` changes the backend in place. `--remove-old` removes
+  the packages of the backend being left, and `--keep-packages` is the default.
+  The new backend is installed before anything is removed.
+- `lfa switch` keeps the shared Termux:X11 host package when another installed
+  distro still uses it, and switches this instance anyway. `--force` removes
+  the package and warns that the other distro's desktop will break. VNC removal
+  also deletes the per-user `.vnc` and `.config/tigervnc` directories.
 - Menu 14, Change Display Backend, wraps the same switch and removal logic.
-- A short change notice is printed by interactive `start-linux` runs. Hide it
-  with `lfa notice off`, `start-linux --no-notice`, or `LFA_NO_NOTICE=1`;
-  restore it with `lfa notice on`. The preference is stored per user, not per
-  distro.
-- Android 5/6 refuses X11 and Both switches and installer requests with an
-  explanation. If `--remove-old` was requested, the manager warns that
-  deleting VNC would leave no desktop and prints the command that reinstalls
-  VNC.
+- Interactive `start-linux` runs print a short change notice. Hide it with
+  `lfa notice off`, `start-linux --no-notice`, or `LFA_NO_NOTICE=1`; restore it
+  with `lfa notice on`. The preference is stored per user, not per distro.
+- Android 5 and 6 refuse X11 and Both switches and installer requests with an
+  explanation. If `--remove-old` was requested, the manager warns that deleting
+  VNC would leave no desktop and prints the command that reinstalls VNC.
 - Guided setup can install Termux:X11, VNC, or both. With both, `start-linux`
   asks which backend to use, remembers the last desktop choice, and
   `stop-linux` stops either or both.
 - Apply Latest Fixes (menu 12) can add the missing backend to an existing
   single-backend install after confirmation.
 - Termux:Boot can start either backend when both are installed. X11 autostart
-  starts the server and desktop in the background; open the Termux:X11 app
-  when you want to see it.
+  starts the server and desktop in the background; open the Termux:X11 app when
+  you want to see it.
 - `lfa compat` lists, explains, enables, and disables optional compatibility
   shims for `systemctl`, `loginctl`, `upower`, `snap`, `bwrap`, CPU Vulkan, and
   CPU OpenCL. Unsupported kernel features (Docker, Flatpak, TUN/TAP, CUDA,
@@ -556,6 +550,7 @@ Newest first. `v4.x` is older than `v1.5.x`; see the note at the top.
 
 | Tag | Date |
 |---|---|
+| 1.8.0-alpha | 2026-12-07 (unreleased) |
 | v1.7.1 | 2026-11-01 |
 | v1.7.0 | 2026-10-31 |
 | v1.6.1 | 2026-10-29 |

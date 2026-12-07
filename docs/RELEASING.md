@@ -61,6 +61,13 @@ gh release create v1.7.2 --title "v1.7.2" --notes-file notes.md
 Stable releases are what `lfa check-update` reads from `/releases/latest`. Do
 not mark a rolling build as latest.
 
+## Alpha builds
+
+An alpha is a `main` snapshot with `LFA_VERSION` set to a suffix such as
+`1.8.0-alpha`. It ships through the rolling channel and is not tagged as
+latest. The update check only reads stable numeric tags, so an alpha build is
+not offered a downgrade to the current stable release.
+
 ## Constraints
 
 - The `rolling` branch is generated. Do not commit to it.

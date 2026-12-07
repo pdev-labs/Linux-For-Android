@@ -5,6 +5,7 @@
   <p>
     <a href="https://github.com/pdev-labs/Linux-For-Android/actions/workflows/ci.yml"><img src="https://github.com/pdev-labs/Linux-For-Android/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <img src="https://img.shields.io/github/v/release/pdev-labs/Linux-For-Android" alt="Latest release">
+    <img src="https://img.shields.io/badge/version-1.8.0--alpha-orange" alt="1.8.0 alpha">
     <img src="https://img.shields.io/badge/Android-5.1%20to%2016-blue" alt="Android 5.1 to 16">
     <img src="https://img.shields.io/badge/distros-8-green" alt="8 distributions">
     <img src="https://img.shields.io/badge/License-GPL%203.0-orange" alt="License">
@@ -18,8 +19,38 @@
 > 38 fixed, 11 partial, and 5 deliberately deferred. Read it before installing
 > anything experimental.
 
+## Alpha 1.8.0
+
+This is the `1.8.0-alpha` development snapshot. It collects the custom image,
+storage policy, GPU, codec, web desktop, and rolling release work. It is not a
+stable release, and commits on `main` can break between CI runs.
+
+The alpha adds:
+
+- Custom rootfs tarballs, extracted directories, and live ISO images beside the
+  eight built-in distributions.
+- Separate Android and external storage policies, including isolated launches
+  when one side is disabled.
+- `lfa gpu` for VirGL and the experimental `lfa gpu compute` probe over Venus.
+- `lfa codec` for MediaCodec-backed H.264, HEVC, VP9, and VP8 decode.
+- `lfa web` for a browser desktop on the local network.
+- Rolling releases published from `main` after CI passes.
+
+Install the alpha from the `rolling` branch:
+
+```bash
+pkg update -y && pkg install git -y
+git clone --depth 1 --branch rolling \
+  https://github.com/pdev-labs/Linux-For-Android.git
+cd Linux-For-Android && ./install_linux.sh
+```
+
+The stable release remains `v1.7.1`. Pin it with `--branch v1.7.1`. GPU compute
+is a research probe, not a CUDA, OpenCL, or stable Vulkan runtime.
+
 ## Table of contents
 
+- [Alpha 1.8.0](#alpha-180)
 - [Quick start](#quick-start)
 - [Screenshots](#screenshots)
 - [About the project](#about-the-project)
@@ -54,7 +85,9 @@ cd Linux-For-Android && ./install_linux.sh
 Choose Guided setup, pick a distro and desktop, answer a few questions, and you
 get the `linux` desktop shortcut, the `lfa` command line, and the classic
 `start-linux` / `stop-linux` commands plus a home-screen shortcut. Pin a
-different version by changing `--branch`. `main` is development.
+different version by changing `--branch`. `main` is development. The command
+above installs the stable `v1.7.1` release; for the `1.8.0-alpha` build, use the
+`rolling` command in [Alpha 1.8.0](#alpha-180).
 
 Requirements: about 1 GB free for a CLI install, 2.5 GB for a desktop, and
 3.5 GB for GNOME. Android 5.1 or newer. The installer checks free space before
@@ -133,11 +166,13 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1138` checks with 0 failures. The same suite runs on the
+> The test suite runs `1139` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
-> marked verified only after a real install on the device named above.
+> marked verified only after a real install on the device named above. The
+> `1.8.0-alpha` tree was checked on the Vivo on 2026-12-07 for VirGL, hardware
+> decode, and web access; the distro table still reflects the last full matrix.
 
 Fresh v1.7.0 capture: Ubuntu 24.04, XFCE4, and Termux:X11 on the Vivo V2437
 (Android 16), 2026-10-31, with the suite and `--diagnostics` verified in the
@@ -1925,7 +1960,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1138 FAIL=0
+./tests/test-all.sh   # expect: PASS=1139 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

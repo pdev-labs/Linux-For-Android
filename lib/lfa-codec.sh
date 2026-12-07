@@ -341,10 +341,15 @@ lfa_codec_driver_path() {
 }
 
 lfa_codec_start() {
+    # state_load() resets the per-instance fields. Keep the instance a caller
+    # already picked (test, play, run), or proot-distro gets an empty name.
+    local _inst="${LFA_CODEC_INSTANCE:-}" _user="${LFA_CODEC_USER:-}"
     lfa_codec_state_load || {
         echo "[!] The codec bridge is not enabled. Run: lfa codec enable -i NAME" >&2
         return 1
     }
+    LFA_CODEC_INSTANCE="$_inst"
+    LFA_CODEC_USER="$_user"
     local _pid
     _pid="$(lfa_codec_pid)"
     if [ -n "$_pid" ]; then
