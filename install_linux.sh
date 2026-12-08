@@ -7093,7 +7093,15 @@ lfa_custom_extract_image() {  # $1 = ISO/raw image, $2 = target
             :
         else
             find "$_stage" -mindepth 1 -delete 2>/dev/null || true
-            if ! 7z x -y -o"$_stage" "$_cand" >"$_log" 2>&1; then
+            # Termux ships squashfs-tools-ng (rdsquashfs), not unsquashfs.
+            # 7z rewrites absolute symlinks to host paths, so try rdsquashfs
+            # before the generic unpacker.
+            if command -v rdsquashfs >/dev/null 2>&1 && \
+               ( umask 022; rdsquashfs -u / -p "$_stage" -C -D -S -F "$_cand" ) >"$_log" 2>&1; then
+                :
+            elif 7z x -y -o"$_stage" "$_cand" >"$_log" 2>&1; then
+                :
+            else
                 echo "[!] Could not unpack $(basename "$_cand")."
                 continue
             fi

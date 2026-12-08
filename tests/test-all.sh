@@ -2324,6 +2324,7 @@ rm -f "$T/fakebin/7z"
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y12c custom ISO exit $rc"; }
 check "Y12c unpacks image" 'Unpacking fake.iso' "$T/y12c.log"
 check "Y12c finds squashfs" 'Found filesystem.squashfs' "$T/y12c.log"
+check "Y12c rdsquashfs fallback" 'rdsquashfs -u / -p "$_stage" -C' "$REPO/install_linux.sh"
 check "Y12c detected name" 'Test Alpine' "$T/y12c.log"
 CROOT="$T/prefix/var/lib/proot-distro/containers/customiso/rootfs"
 [ -d "$CROOT" ] || CROOT="$T/prefix/var/lib/proot-distro/installed-rootfs/customiso"
