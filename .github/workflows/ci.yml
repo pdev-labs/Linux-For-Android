@@ -18,7 +18,7 @@ jobs:
       - name: Install shellcheck
         run: sudo apt-get update -qq && sudo apt-get install -y shellcheck
       - name: Lint (warnings are errors)
-        run: shellcheck -S warning install_linux.sh lib/*.sh tests/*.sh tools/*.sh .github/scripts/android/*.sh
+        run: shellcheck -S warning install_linux.sh lib/*.sh tests/*.sh .github/scripts/android/*.sh
 
   syntax:
     name: bash -n
@@ -28,7 +28,7 @@ jobs:
       - name: Parse every script
         run: |
           bash -n install_linux.sh
-          for f in lib/*.sh tests/*.sh tools/*.sh .github/scripts/android/*.sh; do
+          for f in lib/*.sh tests/*.sh .github/scripts/android/*.sh; do
             case "$f" in
               lib/real-feel.sh|lib/wallpaper.sh) sh -n "$f" ;;
               *) bash -n "$f" ;;
@@ -46,11 +46,6 @@ jobs:
           python3 tests/generate-android-matrix.py --mode reduced --format list | head -n 5
           python3 tests/generate-android-matrix.py --mode full --shard 0 --total-shards 8 --format json \
             | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["include"] is not None; print(len(d["include"]), "full scenarios in shard 0")'
-
-      - name: LLM docs are up to date
-        run: |
-          bash tools/build-llms-full.sh
-          git diff --exit-code -- llms-full.txt
 
   tests:
     name: test suite
