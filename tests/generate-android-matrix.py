@@ -58,8 +58,10 @@ class Scenario:
 
 
 def arch_for(api: int) -> str:
-    # API 23 is the reliable legacy image; use x86. Modern images are x86_64.
-    return "x86" if api <= 23 else "x86_64"
+    # API 24 is the oldest image that still runs modern Termux; its x86_64
+    # image hangs at boot with the current emulator, so use x86 like the
+    # upstream action's own matrix does.
+    return "x86" if api <= 24 else "x86_64"
 
 
 def target_for(api: int) -> str:

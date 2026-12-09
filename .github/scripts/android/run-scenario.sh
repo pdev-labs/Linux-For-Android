@@ -22,6 +22,27 @@ SSH=(ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev
 
 log() { printf '\n[scenario] %s\n' "$*"; }
 
+# The emulator can be "booted" before its resolver works, and 8.8.8.8 is
+# blocked on some hosted runners. Give DNS time before Termux starts.
+for _dns_try in $(seq 1 30); do
+    _dns_out="$(timeout 15 adb shell ping -c 1 -W 2 packages.termux.dev 2>&1 || true)"
+    case "$_dns_out" in
+        *"unknown host"*|*"No address associated"*|*"Network is unreachable"*|"") ;;
+        *) log "Emulator DNS is ready (attempt $_dns_try)"; break ;;
+    esac
+    if [ "$_dns_try" = 6 ] || [ "$_dns_try" = 18 ]; then
+        log "Reinitialising emulator networking (attempt $_dns_try)"
+        adb shell 'svc wifi disable' >/dev/null 2>&1 || true
+        sleep 2
+        adb shell 'svc wifi enable' >/dev/null 2>&1 || true
+    fi
+    sleep 10
+done
+case "${_dns_out:-}" in
+    *"unknown host"*|*"No address associated"*|*"Network is unreachable"*)
+        echo "::warning::Emulator DNS is still failing; the Termux bootstrap will retry" ;;
+esac
+
 export TERMUX_API_LEVEL="$API" TERMUX_ARCH="$ARCH"
 log "Preparing emulator: API $API, $ARCH, $DISTRO/$DESKTOP/$BACKEND, kind=$KIND"
 bash "$HERE/install-termux.sh" || { log "Termux install failed"; exit 1; }

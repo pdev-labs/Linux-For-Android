@@ -27,6 +27,16 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 APT_OPTS=(-o Dpkg::Options::=--force-confnew)
 
+# A booted emulator can still have a dead resolver; apt would then "succeed"
+# with empty indexes. Wait for one real HTTPS fetch before updating.
+if command -v curl >/dev/null 2>&1; then
+    for _i in $(seq 1 12); do
+        curl -fsSI --max-time 8 https://packages.termux.dev >/dev/null 2>&1 && break
+        echo "network is not ready (attempt $_i/12); waiting..." >&2
+        sleep 5
+    done
+fi
+
 # `apt-get update` exits 0 even when every index download fails, which is
 # common right after boot before the emulator has DNS. Treat a fetch error
 # as failure and retry until the indexes actually arrive.
@@ -34,7 +44,7 @@ apt_update() {
     local _i _out _mirrors _m
     _mirrors=("https://packages-cf.termux.dev/apt/termux-main"
               "https://packages.termux.dev/apt/termux-main")
-    for _i in 1 2 3 4 5 6; do
+    for _i in 1 2 3 4 5 6 7 8; do
         if [ "$_i" -ge 2 ]; then
             # Rotate the mirror: one name may fail to resolve while the
             # other does, especially on an emulator's first DNS lookup.
@@ -48,7 +58,7 @@ apt_update() {
             'Failed to fetch|Some index files failed|Temporary failure resolving|No address associated'; then
             return 0
         fi
-        echo "apt-get update could not reach the mirror (attempt $_i/6); retrying..." >&2
+        echo "apt-get update could not reach the mirror (attempt $_i/8); retrying..." >&2
         sleep 10
     done
     return 1
