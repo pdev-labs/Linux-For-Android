@@ -113,10 +113,11 @@ adb shell settings put global animator_duration_scale 0 >/dev/null 2>&1 || true
 adb shell am start -W -n com.termux/.app.TermuxActivity 2>&1 | sed 's/^/[termux] /' || true
 
 bootstrap_ready() {
-    # Run bash itself instead of `test`: some API 26 images have no
-    # standalone test binary for run-as to exec.
-    adb shell run-as com.termux /data/data/com.termux/files/usr/bin/bash \
-        -c 'exit 0' >/dev/null 2>&1
+    # Just check that the file exists. Executing bash through run-as made
+    # bash fail with a non-zero status on some images (its cwd is in a path
+    # the runas domain cannot search), which is not a bootstrap problem.
+    adb shell run-as com.termux ls /data/data/com.termux/files/usr/bin/bash \
+        >/dev/null 2>&1
 }
 
 # The app normally extracts the bundled bootstrap on first launch. Some
@@ -200,7 +201,7 @@ SH
 }
 
 echo "Waiting for the Termux bootstrap..."
-for _i in $(seq 1 120); do
+for _i in $(seq 1 60); do
     if bootstrap_ready; then
         echo "Termux bootstrap is ready."
         adb shell am force-stop com.termux >/dev/null 2>&1 || true
@@ -209,7 +210,7 @@ for _i in $(seq 1 120); do
     sleep 2
 done
 
-echo "Termux bootstrap did not appear within 240 seconds; installing the bundled copy." >&2
+echo "Termux bootstrap did not appear within 120 seconds; installing the bundled copy." >&2
 if manual_bootstrap; then
     echo "Termux bootstrap installed from the APK."
     adb shell am force-stop com.termux >/dev/null 2>&1 || true
