@@ -227,7 +227,7 @@ _lfa_bridge_gen_mountinfo() {  # $1 = destination (mountinfo format)
 }
 
 lfa_bridge_prepare() {  # $1 = instance, $2 = rootfs (optional)
-    local _inst="${1:-}" _root="${2:-}" _s _now _start _up _boot _cpu
+    local _inst="${1:-}" _root="${2:-}" _s _now _start _up _boot _cpu _pre
     [ -n "$_inst" ] || return 2
     case "$_inst" in
         .|..|*[!A-Za-z0-9._-]*) return 2 ;;
@@ -261,6 +261,7 @@ lfa_bridge_prepare() {  # $1 = instance, $2 = rootfs (optional)
     _lfa_bridge_gen_mounts "$_s/mounts" || return 1
     _lfa_bridge_gen_mountinfo "$_s/mountinfo" || return 1
     _cpu="$(_lfa_bridge_cpu_count)"
+    _pre="$(lfa_bridge_stage_preload "$_root" 2>/dev/null || true)"
     {
         printf 'instance=%s\n' "$_inst"
         printf 'rootfs=%s\n' "$_root"
@@ -268,13 +269,17 @@ lfa_bridge_prepare() {  # $1 = instance, $2 = rootfs (optional)
         printf 'fuse=%s\n' "$([ -r /dev/fuse ] && echo yes || echo no)"
         printf 'dri=%s\n' "$(ls /dev/dri/renderD* 2>/dev/null | head -n 1 || true)"
         printf 'shm=%s\n' "$_s/shm"
-        printf 'preload=%s\n' "$(lfa_bridge_stage_preload "$_root" 2>/dev/null || echo none)"
+        printf 'preload=%s\n' "${_pre:-none}"
     } > "$_s/status" 2>/dev/null || true
     # proot-distro v5 drops LD_PRELOAD from -e, so login shells get it from
     # profile.d. Non-login desktop commands get the same exports via the
-    # generated launchers (BRIDGE_ENV).
+    # generated launchers (BRIDGE_ENV). Never write the hook without a shim:
+    # on an architecture with no preload it would make every login warn about
+    # a missing object file.
     if _lfa_bridge_disabled; then
         _lfa_bridge_disable_profile "$_root"
+    elif [ -z "$_pre" ]; then
+        _lfa_bridge_remove_profile "$_root"
     elif [ -d "$_root/etc/profile.d" ]; then
         rm -f "$_root$LFA_BRIDGE_PROFILE_OLD" 2>/dev/null || true
         cat > "$_root$LFA_BRIDGE_PROFILE_GUEST" <<EOF

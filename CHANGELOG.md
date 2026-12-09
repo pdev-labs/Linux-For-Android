@@ -29,6 +29,15 @@ tag names, define the order. See the table at the bottom.
   opens the manager directly, and the one-time notice describes the menu
   that actually appears.
 
+### Fixed
+
+- Bridge preparation no longer writes the login profile hook on an
+  architecture with no preload shim, and removes a stale hook. A missing
+  `.so` used to make every login print a dynamic-loader warning.
+- The Android CI harness follows Termux:X11's renamed nightly APK
+  (`termux-x11-default-release.apk`), so API 26+ scenarios install it
+  again instead of failing on a 404.
+
 ## [2.0.0-alpha] - 2026-12-07
 
 This is the first alpha of the 2.0 line. It is not the old `v2.0.0` tag from
