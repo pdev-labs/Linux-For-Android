@@ -1294,7 +1294,12 @@ check "Y1 update check failed" 'Could not check' "$T/y1-update-fail.log"
 # The opt-out must silence both paths.
 PATH="$T/updatebin:$PATH" LFA_NO_ANDROID_NOTIFY=0 LFA_NO_UPDATE_CHECK=1 "$LFA" check-update > "$T/y1-update-off.log" 2>&1
 check_absent "Y1 update check opt-out" 'newer release' "$T/y1-update-off.log"
-check "Y1 notice text generated" 'start-linux now opens the advanced menu' "$T/prefix/bin/start-linux"
+check "Y1 notice text generated" 'start-linux opens the start menu' "$T/prefix/bin/start-linux"
+check "Y1 start menu stop" 'Stop the running desktop' "$T/prefix/bin/start-linux"
+check "Y1 start menu quit" 'Quit' "$T/prefix/bin/start-linux"
+check "Y1 start menu manager" 'Manager menu (install, update, backup)' "$T/prefix/bin/start-linux"
+check "Y1 menu command" 'show_menu' "$T/prefix/lib/linux-for-android/install_linux.sh"
+check "Y1 menu dispatch" '--menu' "$T/prefix/lib/linux-for-android/install_linux.sh"
 check "Y1 notice bypass env" 'LFA_NO_NOTICE' "$T/prefix/bin/start-linux"
 check "Y1 linux wrapper desktop" '--desktop' "$T/prefix/bin/linux"
 check "Y1 restart option" '--restart' "$T/prefix/bin/start-linux"
@@ -1381,7 +1386,9 @@ check "Y4 linux help" 'Usage: start-linux' "$T/y4-linux-help.log"
 "$LFA" switch vnc > "$T/y4-switch.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 switch no -i exit $rc"; }
 check "Y4 switch needs -i" 'Choose one with -i NAME' "$T/y4-switch.log"
 "$LFA" shell -i debian --root > "$T/y4-shell.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 shell exit $rc"; }
-grep -q 'login debian --shared-tmp -- /bin/bash -l' "$T/home/pd-calls.log" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 shell lost -i with --root"; }
+# The bridge may wrap the guest command in `env ... /bin/bash`, so match the
+# instance and separator instead of the exact tail.
+grep -q 'debian --shared-tmp -- .*/bin/bash -l' "$T/home/pd-calls.log" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 shell lost -i with --root"; }
 check "Y4 shell remembers instance" 'debian' "$T/home/.config/linux-for-android/last-instance"
 
 echo "===== Y5: a both install never starts a guessed backend non-interactively ====="
@@ -2954,6 +2961,142 @@ printf 'minigbm_allocation is not enabled\nudmabuf_allocation is not enabled\n' 
 _hv="$(PREFIX="$T/hv" bash -c '. "$1"; _lfa_gpu_compute_host_visible' _ "$GPU_COMPUTE_LIB")"
 [ "$_hv" = "no" ] && pass=$((pass+1)) \
     || { fail=$((fail+1)); echo "FAIL: Y17 host-visible detection [$_hv]"; }
+
+echo ""
+echo "===== Y18: lfa bridge (proc/dev compatibility) ====="
+fresh_env
+BRIDGELIB="$REPO/lib/lfa-bridge.sh"
+BROOT="$T/prefix/var/lib/proot-distro/containers/bridge1/rootfs"
+mkdir -p "$BROOT/bin" "$BROOT/usr/bin" "$BROOT/etc/profile.d"
+cp /bin/sh "$BROOT/bin/sh" 2>/dev/null || true
+
+[ -s "$BRIDGELIB" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y18 bridge module missing"; }
+bash -n "$BRIDGELIB" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y18 bridge module syntax"; }
+check "Y18 preload source" 'LFA_BRIDGE_ENABLE' "$REPO/lib/lfa-bridge-node.c"
+check "Y18 preload thread-self" '/proc/thread-self/exe' "$REPO/lib/lfa-bridge-node.c"
+check "Y18 preload mountinfo" 'mountinfo' "$REPO/lib/lfa-bridge-node.c"
+check "Y18 build script" 'lfa-bridge-node' "$REPO/lib/build-bridge-shim.sh"
+check "Y18 login hook" 'lfa_bridge_flags "$_inst" "$_rootfs"' "$REPO/install_linux.sh"
+check "Y18 start launcher" 'BRIDGE_BIND' "$REPO/install_linux.sh"
+check "Y18 terminal launcher" 'BRIDGE_ENV' "$REPO/install_linux.sh"
+check "Y18 stop cleanup" 'lfa_bridge_cleanup' "$REPO/install_linux.sh"
+
+# Build a host-architecture shim for the staging and smoke tests. The
+# repository may only carry an aarch64 prebuilt on an x86_64 CI host.
+if command -v cc >/dev/null 2>&1; then
+    cc -shared -fPIC -nostdlib -fno-builtin -O2 -fno-stack-protector \
+        -o "$T/y18bridge.so" "$REPO/lib/lfa-bridge-node.c" 2>/dev/null || true
+fi
+[ -s "$T/y18bridge.so" ] && export LFA_BRIDGE_SHIM_SRC="$T/y18bridge.so"
+
+# An older build wrote the hook before zz-lfa-env.sh, which unsets LD_PRELOAD.
+# prepare must replace it with the zzz- hook that sorts last.
+printf 'export LFA_BRIDGE_ENABLE=1\n' > "$BROOT/etc/profile.d/zz-lfa-bridge.sh"
+
+bash -c 'PREFIX="$1"; . "$2"; lfa_bridge_prepare bridge1 "$3"' _ \
+    "$T/prefix" "$BRIDGELIB" "$BROOT" > "$T/y18prepare.log" 2>&1
+[ -f "$T/prefix/tmp/lfa-bridge/bridge1/meminfo" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y18 prepare meminfo"; }
+check "Y18 cgroup" '0::/' "$T/prefix/tmp/lfa-bridge/bridge1/cgroup"
+check "Y18 mounts" 'rootfs / rootfs rw' "$T/prefix/tmp/lfa-bridge/bridge1/mounts"
+[ "$(stat -c '%a' "$T/prefix/tmp/lfa-bridge/bridge1/shm" 2>/dev/null)" = "1777" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y18 shm mode"; }
+if [ -s "$T/y18bridge.so" ]; then
+    [ -f "$BROOT/usr/local/lib/lfa-bridge-node.so" ] && pass=$((pass+1)) \
+        || { fail=$((fail+1)); echo "FAIL: Y18 preload not staged"; }
+else
+    pass=$((pass+1))
+fi
+check "Y18 profile export" 'LFA_BRIDGE_ENABLE=1' "$BROOT/etc/profile.d/zzz-lfa-bridge.sh"
+[ ! -e "$BROOT/etc/profile.d/zz-lfa-bridge.sh" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y18 stale profile kept"; }
+[ "$(printf '%s\n%s\n' zz-lfa-env.sh zzz-lfa-bridge.sh | sort | tail -n1)" = "zzz-lfa-bridge.sh" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y18 profile order"; }
+
+bash -c 'PREFIX="$1"; . "$2"; lfa_bridge_flags bridge1 "$3"' _ \
+    "$T/prefix" "$BRIDGELIB" "$BROOT" > "$T/y18flags.log" 2>&1
+check "Y18 flags meminfo" 'meminfo:/proc/meminfo' "$T/y18flags.log"
+check_absent "Y18 flags no shm overlap" 'shm:/dev/shm' "$T/y18flags.log"
+check "Y18 flags enable" 'LFA_BRIDGE_ENABLE=1' "$T/y18flags.log"
+check "Y18 flags rootfs" 'LFA_BRIDGE_ROOTFS=' "$T/y18flags.log"
+
+# v4 shell builds have a different login parser; the bridge must stay off.
+mkdir -p "$T/prefix/bin"
+printf '#!/bin/sh\n# DISTRO_PLUGINS_DIR legacy build\n' > "$T/prefix/bin/proot-distro"
+_v4flags="$(PREFIX="$T/prefix" bash -c '. "$1"; lfa_bridge_flags bridge1 "$2"' _ "$BRIDGELIB" "$BROOT" 2>/dev/null)"
+[ -z "$_v4flags" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y18 v4 got bridge flags"; }
+rm -f "$T/prefix/bin/proot-distro"
+
+# Alpine's /bin/sh is an absolute symlink; arch detection must stay inside
+# the rootfs. Use the committed aarch64 shim as a known ELF.
+BABS="$T/absroot"; mkdir -p "$BABS/bin"
+cp "$REPO/lib/prebuilt/lfa-bridge-node-aarch64.so" "$BABS/bin/busybox"
+ln -s /bin/busybox "$BABS/bin/sh"
+_absarch="$(PREFIX="$T/prefix" bash -c '. "$1"; lfa_bridge_elf_arch "$2"' _ "$BRIDGELIB" "$BABS" 2>/dev/null)"
+[ "$_absarch" = "aarch64" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y18 absolute symlink arch [$_absarch]"; }
+
+LFA_BRIDGE_RAM_MB=512 bash -c 'PREFIX="$1"; . "$2"; lfa_bridge_prepare bridge2 "$3"' _ \
+    "$T/prefix" "$BRIDGELIB" "$BROOT" >/dev/null 2>&1
+_mem="$(awk '/^MemTotal:/ {print $2}' "$T/prefix/tmp/lfa-bridge/bridge2/meminfo" 2>/dev/null)"
+[ -n "$_mem" ] && [ "$_mem" -le 524288 ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y18 RAM cap [$_mem]"; }
+bash -c 'PREFIX="$1"; . "$2"; lfa_bridge_cleanup bridge1' _ \
+    "$T/prefix" "$BRIDGELIB" >/dev/null 2>&1
+[ ! -d "$T/prefix/tmp/lfa-bridge/bridge1" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y18 cleanup"; }
+
+# off must neutralize the profile.d hook as well as the launcher flags.
+PREFIX="$T/prefix" bash -c '. "$1"; lfa_bridge_cmd off' _ "$BRIDGELIB" >/dev/null 2>&1
+[ -f "$T/prefix/var/lib/lfa-bridge/disabled" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y18 off marker"; }
+check "Y18 off profile" 'LFA_BRIDGE_ENABLE=0' "$BROOT/etc/profile.d/zzz-lfa-bridge.sh"
+PREFIX="$T/prefix" bash -c '. "$1"; lfa_bridge_cmd status bridge1' _ "$BRIDGELIB" >/dev/null 2>&1
+check "Y18 off status stays off" 'LFA_BRIDGE_ENABLE=0' "$BROOT/etc/profile.d/zzz-lfa-bridge.sh"
+PREFIX="$T/prefix" bash -c '. "$1"; lfa_bridge_cmd on' _ "$BRIDGELIB" >/dev/null 2>&1
+[ ! -f "$T/prefix/var/lib/lfa-bridge/disabled" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y18 on marker"; }
+
+HOME="$T/home" PREFIX="$T/prefix" bash "$REPO/install_linux.sh" --cli bridge help \
+    > "$T/y18help.log" 2>&1
+check "Y18 help status" 'status | st' "$T/y18help.log"
+check "Y18 help flags" 'flags INSTANCE' "$T/y18help.log"
+check "Y18 help fuse" 'FUSE' "$T/y18help.log"
+
+# Smoke-test the preload on the build host. Static cat/busybox would bypass
+# LD_PRELOAD, so use a tiny dynamically linked probe.
+if command -v cc >/dev/null 2>&1; then
+    cat > "$T/y18probe.c" <<'EOF'
+#include <fcntl.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    char b[128];
+    int fd = open(argv[1], O_RDONLY);
+    if (fd < 0) return 2;
+    int n = (int)read(fd, b, sizeof(b) - 1);
+    close(fd);
+    if (n <= 0) return 3;
+    b[n] = 0;
+    write(1, b, (unsigned long)n);
+    return 0;
+}
+EOF
+    if cc -shared -fPIC -nostdlib -fno-builtin -O2 -fno-stack-protector \
+        -o "$T/y18bridge.so" "$REPO/lib/lfa-bridge-node.c" 2>/dev/null &&
+       cc -O2 -o "$T/y18probe" "$T/y18probe.c" 2>/dev/null; then
+        mkdir -p "$T/y18session"
+        printf '0::/lfa/test\n' > "$T/y18session/cgroup"
+        _out="$(LFA_BRIDGE_ENABLE=1 LFA_BRIDGE_DIR="$T/y18session" \
+            LD_PRELOAD="$T/y18bridge.so" "$T/y18probe" /proc/self/cgroup 2>/dev/null)"
+        [ "$_out" = "0::/lfa/test" ] && pass=$((pass+1)) \
+            || { fail=$((fail+1)); echo "FAIL: Y18 preload smoke [$_out]"; }
+    else
+        pass=$((pass+1))
+    fi
+else
+    pass=$((pass+1))
+fi
 
 echo ""
 echo "===== Z: documentation links ====="

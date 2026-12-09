@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1140` checks with 0 failures. The same suite runs on the
+> The test suite runs `1179` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -517,6 +517,7 @@ is accepted.
 | `lfa start` (`desktop`) | start the desktop; `-x/--x11` or `-v/--vnc` forces a backend, `-r/--restart` replaces a running session |
 | `lfa shell` (`sh`) | open a terminal; `--root` or `-u/--user` picks the account |
 | `lfa stop` | stop a desktop; `--all` stops every instance |
+| `lfa menu` (`manager`) | open the full interactive manager menu (install, update, backup, repair) |
 | `lfa switch` (`sw`) | switch `x11`, `vnc`, or `both`; `-r` removes the old backend's packages, `-k` keeps them, `-f` forces |
 | `lfa autostart` (`as`) | set boot desktop to `x11`, `vnc`, or `none` |
 | `lfa update` (`upg`) | update one distribution |
@@ -604,6 +605,38 @@ Neither layer provides a kernel feature. Docker, Podman, Flatpak,
 TUN/TAP, iptables, CUDA, ROCm, KVM, and kernel modules remain unavailable.
 The full list, with reasons, is in
 [docs/INCOMPATIBLE.md](docs/INCOMPATIBLE.md).
+
+### Guest `/proc` and `/dev` bridge
+
+`lfa bridge` makes the guest look less like an Android app and more like a
+normal Linux box. It keeps proot-distro's per-container `/dev/shm` (mode
+1777), binds synthetic `meminfo`, `cpuinfo`, `swaps`, `boot_id`, and
+`hostname`, and preloads a small freestanding library that fixes the paths
+Android gets wrong:
+
+```bash
+lfa bridge status                 # session, preload, FUSE, DRI, shm
+lfa bridge doctor                 # explain what can and cannot be bridged
+lfa bridge flags ubuntu           # the proot-distro login flags
+lfa bridge ps ubuntu              # guest processes, listed from the host
+lfa bridge off                    # disable for new sessions
+lfa bridge on                     # enable again
+```
+
+The preload normalizes `/proc/thread-self/{exe,cwd,root}` and
+`/proc/self/root`, and returns a guest-sized `/proc/self/mounts`,
+`/proc/self/mountinfo`, and `/proc/self/cgroup` instead of the host tables.
+Login shells get the same variables from
+`/etc/profile.d/zzz-lfa-bridge.sh`; the generated `start-linux` and
+`terminal-linux` launchers set them on the guest command because proot-distro
+v5 drops `LD_PRELOAD` from `-e`.
+
+This is a compatibility view, not a security boundary. FUSE and a DRM render
+node are not faked: AppImages are extracted, squashfs images use
+`unsquashfs`/`rdsquashfs`, GL uses VirGL, VA-API uses the MediaCodec bridge,
+and Vulkan/OpenCL fall back to lavapipe/pocl. Static binaries and Go programs
+that bypass libc keep the host view of `/proc`; FUSE mounts, PID namespaces,
+and raw DRM ioctls still need kernel support Android does not expose.
 
 ### USB devices
 
@@ -1277,7 +1310,7 @@ linux
 `linux --vnc` or `linux -i ubuntu`. It is a real script in `$PREFIX/bin`, so it
 also works from widgets, SSH sessions, and boot scripts.
 
-The classic launcher is still available and now opens the advanced menu:
+The classic launcher is still available and opens a start menu:
 
 ```bash
 start-linux
@@ -1285,11 +1318,12 @@ start-linux
 
 If you installed multiple distributions, it shows a menu asking which one to
 boot (or uses the last one). If the install has a GUI, `start-linux` asks what
-you want: full desktop, root terminal only, or user terminal only. Terminal
-modes do not start display or audio servers. CLI-only installs ask root or
-user terminal. Terminal choices default to root when you press Enter. Use
-`start-linux --desktop` when you want the direct desktop behaviour without the
-menu.
+you want: full desktop, root terminal only, user terminal only, stop the
+running desktop, the manager menu, or quit. Terminal modes do not start
+display or audio servers. CLI-only installs ask root terminal, user terminal,
+manager menu, or quit. Terminal choices default to root when you press Enter.
+Use `start-linux --desktop` when you want the direct desktop behaviour without
+the menu, or `lfa menu` to open the full manager menu directly.
 
 The first interactive `start-linux` run after upgrading shows a short notice
 about `linux` and `lfa`. Hide it permanently with `lfa notice off`, hide it for
@@ -1953,7 +1987,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1140 FAIL=0
+./tests/test-all.sh   # expect: PASS=1179 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.
