@@ -28,7 +28,6 @@ source path shown in the "file:" comment above that section.
   <p>
     <a href="https://github.com/pdev-labs/Linux-For-Android/actions/workflows/ci.yml"><img src="https://github.com/pdev-labs/Linux-For-Android/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <img src="https://img.shields.io/github/v/release/pdev-labs/Linux-For-Android" alt="Latest release">
-    <img src="https://img.shields.io/badge/version-2.0.0--alpha-orange" alt="2.0.0 alpha">
     <img src="https://img.shields.io/badge/Android-5.1%20to%2016-blue" alt="Android 5.1 to 16">
     <img src="https://img.shields.io/badge/distros-8-green" alt="8 distributions">
     <img src="https://img.shields.io/badge/License-GPL%203.0-orange" alt="License">
@@ -180,7 +179,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1179` checks with 0 failures. The same suite runs on the
+> The test suite runs `1138` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -561,7 +560,6 @@ is accepted.
 | `lfa start` (`desktop`) | start the desktop; `-x/--x11` or `-v/--vnc` forces a backend, `-r/--restart` replaces a running session |
 | `lfa shell` (`sh`) | open a terminal; `--root` or `-u/--user` picks the account |
 | `lfa stop` | stop a desktop; `--all` stops every instance |
-| `lfa menu` (`manager`) | open the full interactive manager menu (install, update, backup, repair) |
 | `lfa switch` (`sw`) | switch `x11`, `vnc`, or `both`; `-r` removes the old backend's packages, `-k` keeps them, `-f` forces |
 | `lfa autostart` (`as`) | set boot desktop to `x11`, `vnc`, or `none` |
 | `lfa update` (`upg`) | update one distribution |
@@ -649,38 +647,6 @@ Neither layer provides a kernel feature. Docker, Podman, Flatpak,
 TUN/TAP, iptables, CUDA, ROCm, KVM, and kernel modules remain unavailable.
 The full list, with reasons, is in
 [docs/INCOMPATIBLE.md](docs/INCOMPATIBLE.md).
-
-### Guest `/proc` and `/dev` bridge
-
-`lfa bridge` makes the guest look less like an Android app and more like a
-normal Linux box. It keeps proot-distro's per-container `/dev/shm` (mode
-1777), binds synthetic `meminfo`, `cpuinfo`, `swaps`, `boot_id`, and
-`hostname`, and preloads a small freestanding library that fixes the paths
-Android gets wrong:
-
-```bash
-lfa bridge status                 # session, preload, FUSE, DRI, shm
-lfa bridge doctor                 # explain what can and cannot be bridged
-lfa bridge flags ubuntu           # the proot-distro login flags
-lfa bridge ps ubuntu              # guest processes, listed from the host
-lfa bridge off                    # disable for new sessions
-lfa bridge on                     # enable again
-```
-
-The preload normalizes `/proc/thread-self/{exe,cwd,root}` and
-`/proc/self/root`, and returns a guest-sized `/proc/self/mounts`,
-`/proc/self/mountinfo`, and `/proc/self/cgroup` instead of the host tables.
-Login shells get the same variables from
-`/etc/profile.d/zzz-lfa-bridge.sh`; the generated `start-linux` and
-`terminal-linux` launchers set them on the guest command because proot-distro
-v5 drops `LD_PRELOAD` from `-e`.
-
-This is a compatibility view, not a security boundary. FUSE and a DRM render
-node are not faked: AppImages are extracted, squashfs images use
-`unsquashfs`/`rdsquashfs`, GL uses VirGL, VA-API uses the MediaCodec bridge,
-and Vulkan/OpenCL fall back to lavapipe/pocl. Static binaries and Go programs
-that bypass libc keep the host view of `/proc`; FUSE mounts, PID namespaces,
-and raw DRM ioctls still need kernel support Android does not expose.
 
 ### USB devices
 
@@ -1354,7 +1320,7 @@ linux
 `linux --vnc` or `linux -i ubuntu`. It is a real script in `$PREFIX/bin`, so it
 also works from widgets, SSH sessions, and boot scripts.
 
-The classic launcher is still available and opens a start menu:
+The classic launcher is still available and now opens the advanced menu:
 
 ```bash
 start-linux
@@ -1362,12 +1328,11 @@ start-linux
 
 If you installed multiple distributions, it shows a menu asking which one to
 boot (or uses the last one). If the install has a GUI, `start-linux` asks what
-you want: full desktop, root terminal only, user terminal only, stop the
-running desktop, the manager menu, or quit. Terminal modes do not start
-display or audio servers. CLI-only installs ask root terminal, user terminal,
-manager menu, or quit. Terminal choices default to root when you press Enter.
-Use `start-linux --desktop` when you want the direct desktop behaviour without
-the menu, or `lfa menu` to open the full manager menu directly.
+you want: full desktop, root terminal only, or user terminal only. Terminal
+modes do not start display or audio servers. CLI-only installs ask root or
+user terminal. Terminal choices default to root when you press Enter. Use
+`start-linux --desktop` when you want the direct desktop behaviour without the
+menu.
 
 The first interactive `start-linux` run after upgrading shows a short notice
 about `linux` and `lfa`. Hide it permanently with `lfa notice off`, hide it for
@@ -2031,7 +1996,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1179 FAIL=0
+./tests/test-all.sh   # expect: PASS=1138 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.
@@ -2279,7 +2244,7 @@ with `lfa backup -i NAME`. Remove with `lfa remove -i NAME -y` or menu option
 
 ## How is the project tested?
 
-The host suite runs 1179 stubbed end-to-end checks with zero failures. Two
+The host suite runs 1,138 stubbed end-to-end checks with zero failures. Two
 physical devices (a 2016 Oppo A37fw on Android 5.1 and a Vivo V2437 on Android
 16) were tested for real installs. GitHub Actions boots Android emulators and
 runs the same installer over SSH. See [TEST-REPORT.md](TEST-REPORT.md) and
@@ -2541,7 +2506,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | `Cannot establish any listening sockets` | [§3.1](#31-cannot-establish-any-listening-sockets) |
 | `No distributions installed` | [§3.2](#32-no-distributions-installed) |
 | `Multiple distributions found` / `Choose one with -i NAME` | [§3.10](#310-lfa-needs-an-instance-name) |
-| `start-linux opens the start menu` | [§3.11](#311-the-start-linux-change-notice) |
+| `start-linux now opens the advanced menu` | [§3.11](#311-the-start-linux-change-notice) |
 | `Termux:X11 is still used by another installed distro` | [§3.9](#39-how-do-i-switch-between-termuxx11-and-vnc) |
 | `Termux:X11 requires Android 8 or newer` | [§3.9](#39-how-do-i-switch-between-termuxx11-and-vnc) |
 | Black screen, `Unable to contact settings server` | [§3.3](#33-black-screen-or-unable-to-contact-settings-server) |
@@ -3192,12 +3157,11 @@ lfa list
 ### 3.11 The `start-linux` change notice
 
 Symptom: every interactive `start-linux` run prints a short notice about
-`linux`, `lfa`, and the start menu.
+`linux`, `lfa`, and the advanced menu.
 
-Why: `start-linux` keeps its menu (desktop, terminals, stop, manager, quit),
-but the new daily commands are `linux` (desktop) and `lfa` (everything else).
-The notice is shown once per interactive classic run so existing users can
-find them.
+Why: `start-linux` kept its old behaviour, but the new daily commands are
+`linux` (desktop) and `lfa` (everything else). The notice is shown once per
+interactive classic run so existing users can find them.
 
 Fix: hide it permanently with `lfa notice off`. `lfa notice on` brings it back,
 and `lfa notice status` reports the current value. For one run use
@@ -5357,31 +5321,6 @@ lfa storage status -i NAME
 guest with proot-distro's `--isolated` mode and adds back only the enabled
 binds.
 
-### Guest `/proc` and `/dev` bridge
-
-```bash
-lfa bridge status
-lfa bridge doctor
-lfa bridge flags ubuntu
-lfa bridge ps ubuntu
-```
-
-The bridge keeps proot-distro's per-container `/dev/shm` (mode 1777) and
-binds synthetic `/proc` memory, CPU, swap, boot-id, and hostname files. A small
-freestanding preload fixes `/proc/thread-self/{exe,cwd,root}` and
-`/proc/self/root`, and serves guest-sized `mounts`, `mountinfo`, and `cgroup`
-files. Login shells get the environment from
-`/etc/profile.d/zzz-lfa-bridge.sh`; `start-linux` and `terminal-linux` inject
-it into the guest command because proot-distro v5 drops `LD_PRELOAD` from
-`-e`.
-
-This is a compatibility view, not a kernel feature. FUSE and a DRM render
-node are not faked. AppImages are extracted, squashfs images use
-`unsquashfs`/`rdsquashfs`, GL uses VirGL, VA-API uses MediaCodec, and
-Vulkan/OpenCL fall back to lavapipe/pocl. Static binaries and Go programs that
-bypass libc keep the host `/proc` view; PID namespaces, FUSE mounts, and raw
-DRM ioctls still need kernel support Android does not expose.
-
 ## Verify
 
 ```bash
@@ -5389,7 +5328,6 @@ lfa --version
 lfa gpu status -i NAME
 lfa codec status --probe
 lfa web status
-lfa bridge status NAME
 ```
 
 The version should say `Linux for Android Manager 2.0.0-alpha`. GPU status
@@ -7375,47 +7313,6 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
-- Guest `/proc` and `/dev` bridge. `lfa bridge` keeps proot-distro's
-  per-container `/dev/shm` (mode 1777), binds synthetic `/proc`
-  memory/CPU/swap/boot-id/hostname files,
-  and preloads a freestanding shim that fixes `/proc/thread-self/*`,
-  `/proc/self/root`, mount tables, and cgroup paths.
-  `lfa bridge status`, `doctor`, `flags`, `ps`, `on`, and `off` expose the
-  state. The bridge is a compatibility view, not a kernel feature; FUSE,
-  render nodes, PID namespaces, and raw DRM ioctls keep their honest
-  fallbacks.
-- The `start-linux` start menu now includes stop-the-desktop, the full
-  manager menu, and quit, so leaving no longer needs Ctrl-C. `lfa menu`
-  opens the manager directly, and the one-time notice describes the menu
-  that actually appears.
-
-### Fixed
-
-- Bridge preparation no longer writes the login profile hook on an
-  architecture with no preload shim, and removes a stale hook. A missing
-  `.so` used to make every login print a dynamic-loader warning.
-- The Android CI harness follows Termux:X11's renamed nightly APK
-  (`termux-x11-default-release.apk`), so API 26+ scenarios install it
-  again instead of failing on a 404.
-- The Android CI harness extracts the Termux bootstrap on the runner and
-  copies it in through `run-as`. Older emulator images (API 24 x86,
-  API 26) fail the app's first-launch extraction and have no `unzip`
-  applet in toybox, which used to leave those scenarios dead.
-- The Android CI harness pushes its bootstrap script and runs it by path.
-  Piping it to `bash -s` through `adb exec-out` gave bash a tty, so it
-  opened an interactive prompt and every scenario stalled at 90 minutes.
-- The Android CI harness requests software rendering (`NEED_VIRGL=0`),
-  and CLI installs honor that value. Emulator GPUs cannot run VirGL's
-  virpipe, so Xvnc aborted with `lost connection to rendering server`
-  instead of starting the desktop.
-
-## [2.0.0-alpha] - 2026-12-07
-
-This is the first alpha of the 2.0 line. It is not the old `v2.0.0` tag from
-July 2026; the suffix keeps the two apart. The stable release remains `v1.7.1`.
-
-### Added
-
 - Rolling releases. When CI passes on `main`, the workflow updates the `rolling`
   branch and publishes the `rolling-latest` pre-release with a source archive
   and SHA256 checksum. Merged features can be installed without waiting for a
@@ -7949,7 +7846,6 @@ Newest first. `v4.x` is older than `v1.5.x`; see the note at the top.
 
 | Tag | Date |
 |---|---|
-| 2.0.0-alpha | 2026-12-07 (unreleased) |
 | v1.7.1 | 2026-11-01 |
 | v1.7.0 | 2026-10-31 |
 | v1.6.1 | 2026-10-29 |

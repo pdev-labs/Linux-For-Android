@@ -155,7 +155,7 @@ with `lfa backup -i NAME`. Remove with `lfa remove -i NAME -y` or menu option
 
 ## How is the project tested?
 
-The host suite runs 1179 stubbed end-to-end checks with zero failures. Two
+The host suite runs 1,138 stubbed end-to-end checks with zero failures. Two
 physical devices (a 2016 Oppo A37fw on Android 5.1 and a Vivo V2437 on Android
 16) were tested for real installs. GitHub Actions boots Android emulators and
 runs the same installer over SSH. See [TEST-REPORT.md](TEST-REPORT.md) and
