@@ -26,19 +26,52 @@ if ! grep -qE '^[[:space:]]*deb[[:space:]]' "$PREFIX/etc/apt/sources.list" 2>/de
 fi
 export DEBIAN_FRONTEND=noninteractive
 APT_OPTS=(-o Dpkg::Options::=--force-confnew)
-for _i in 1 2 3; do
-    if apt-get update -y; then break; fi
-    echo "apt-get update failed (attempt $_i/3); retrying..." >&2
-    sleep 5
-done
+
+# `apt-get update` exits 0 even when every index download fails, which is
+# common right after boot before the emulator has DNS. Treat a fetch error
+# as failure and retry until the indexes actually arrive.
+apt_update() {
+    local _i _out _mirrors _m
+    _mirrors=("https://packages-cf.termux.dev/apt/termux-main"
+              "https://packages.termux.dev/apt/termux-main")
+    for _i in 1 2 3 4 5 6; do
+        if [ "$_i" -ge 2 ]; then
+            # Rotate the mirror: one name may fail to resolve while the
+            # other does, especially on an emulator's first DNS lookup.
+            _m="${_mirrors[$(( (_i - 1) % 2 ))]}"
+            printf 'deb %s stable main\n' "$_m" \
+                > "$PREFIX/etc/apt/sources.list"
+        fi
+        _out="$(apt-get update -y 2>&1)" || true
+        printf '%s\n' "$_out"
+        if ! printf '%s' "$_out" | grep -qE \
+            'Failed to fetch|Some index files failed|Temporary failure resolving|No address associated'; then
+            return 0
+        fi
+        echo "apt-get update could not reach the mirror (attempt $_i/6); retrying..." >&2
+        sleep 10
+    done
+    return 1
+}
+apt_update || true
 
 # The APK bootstrap can predate the repo. Upgrading only curl pulls a
 # libcurl built for a newer OpenSSL than the bootstrap's libssl, and curl
 # then cannot link ("cannot locate symbol SSL_set_quic..."). Upgrade the
 # whole set to one consistent version before installing anything.
 apt-get "${APT_OPTS[@]}" upgrade -y || true
-apt-get "${APT_OPTS[@]}" install -y \
-    proot wget curl tar openssh pulseaudio termux-api || true
+for _i in 1 2 3; do
+    apt-get "${APT_OPTS[@]}" install -y \
+        proot wget curl tar openssh pulseaudio termux-api && break
+    echo "package install failed (attempt $_i/3); refreshing indexes..." >&2
+    apt_update || true
+    sleep 5
+done
+if ! command -v sshd >/dev/null 2>&1; then
+    echo "openssh is still missing; one more install attempt..." >&2
+    apt_update || true
+    apt-get "${APT_OPTS[@]}" install -y openssh || true
+fi
 if ! curl --version >/dev/null 2>&1; then
     echo "curl still cannot run; reinstalling it with OpenSSL..." >&2
     apt-get "${APT_OPTS[@]}" install --reinstall -y openssl libcurl curl || true
@@ -66,10 +99,16 @@ fi
 
 # Make sure sshd is running on the standard Termux port. Generate host keys
 # if the package did not ship them; sshd does not create them itself.
-command -v ssh-keygen >/dev/null 2>&1 && ssh-keygen -A >/dev/null 2>&1 || true
-if ! pgrep -x sshd >/dev/null 2>&1; then
-    sshd 2>/dev/null || true
+if ! command -v sshd >/dev/null 2>&1; then
+    echo "sshd is not installed (openssh install failed)." >&2
+    exit 1
 fi
+ssh-keygen -A >/dev/null 2>&1 || true
+for _i in 1 2 3 4 5; do
+    pgrep -x sshd >/dev/null 2>&1 && break
+    sshd 2>/dev/null || true
+    sleep 2
+done
 if pgrep -x sshd >/dev/null 2>&1; then
     echo "sshd is running on port 8022."
 else
