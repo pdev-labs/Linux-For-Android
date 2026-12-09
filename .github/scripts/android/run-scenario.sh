@@ -39,6 +39,8 @@ scp -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "$KEY" -P 
 }
 
 log "Running tests/termux-e2e.sh"
+# Headless emulators have no usable host GPU: virpipe starts but aborts the
+# session with "lost connection to rendering server". Test software rendering.
 set +e
 "${SSH[@]}" "cd ~/lfa && \
     LFA_E2E_DISTRO='$DISTRO' \
@@ -48,6 +50,7 @@ set +e
     LFA_E2E_INSTANCE='$INSTANCE' \
     LFA_VNC_PASSWORD='$VNC_PASSWORD' \
     LFA_E2E_DIAGNOSTICS=1 \
+    NEED_VIRGL=0 \
     bash tests/termux-e2e.sh"
 E2E_RC=$?
 set -e

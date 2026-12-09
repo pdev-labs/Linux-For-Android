@@ -6308,7 +6308,9 @@ lfa_cli_install() {
     TIMEZONE="$_tz"; HOSTNAME="$_host"; PSTYLE="minimal"; COLOR_MODE="light"
     RESOLUTION="${LFA_RESOLUTION:-1280x720}"
     APP_CHOICES="$_software_choices"
-    NEED_VIRGL=1; [ "$IS_LEGACY" = "1" ] && NEED_VIRGL=0
+    # Respect an explicit NEED_VIRGL=0 (headless CI, emulators without a
+    # working host GPU). Legacy devices still force it off.
+    NEED_VIRGL="${NEED_VIRGL:-1}"; [ "$IS_LEGACY" = "1" ] && NEED_VIRGL=0
     [ "$_de" = "none" ] && NEED_VIRGL=0
     DO_AUTOSTART=0; AUTOSTART_SERVER="none"
     if [ -n "$_auto" ] && [ "$_auto" != "none" ]; then

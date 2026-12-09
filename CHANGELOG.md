@@ -44,6 +44,10 @@ tag names, define the order. See the table at the bottom.
 - The Android CI harness pushes its bootstrap script and runs it by path.
   Piping it to `bash -s` through `adb exec-out` gave bash a tty, so it
   opened an interactive prompt and every scenario stalled at 90 minutes.
+- The Android CI harness requests software rendering (`NEED_VIRGL=0`),
+  and CLI installs honor that value. Emulator GPUs cannot run VirGL's
+  virpipe, so Xvnc aborted with `lost connection to rendering server`
+  instead of starting the desktop.
 
 ## [2.0.0-alpha] - 2026-12-07
 
