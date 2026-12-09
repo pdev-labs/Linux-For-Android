@@ -27,6 +27,19 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 APT_OPTS=(-o Dpkg::Options::=--force-confnew)
 
+# When the harness provides a host-side proxy, point apt and the HTTP tools
+# at it. Some emulator images never resolve names inside apps even though the
+# host can, and the proxy sidesteps that.
+if [ -n "${http_proxy:-}" ]; then
+    export HTTP_PROXY="$http_proxy"
+    export HTTPS_PROXY="${https_proxy:-$http_proxy}"
+    mkdir -p "$PREFIX/etc/apt/apt.conf.d"
+    cat > "$PREFIX/etc/apt/apt.conf.d/99lfa-ci-proxy" <<EOF
+Acquire::http::Proxy "$http_proxy";
+Acquire::https::Proxy "${https_proxy:-$http_proxy}";
+EOF
+fi
+
 # A booted emulator can still have a dead resolver; apt would then "succeed"
 # with empty indexes. Wait for one real HTTPS fetch before updating.
 if command -v curl >/dev/null 2>&1; then

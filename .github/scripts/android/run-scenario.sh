@@ -43,6 +43,19 @@ case "${_dns_out:-}" in
         echo "::warning::Emulator DNS is still failing; the Termux bootstrap will retry" ;;
 esac
 
+# Host-side proxy: some images never resolve names inside apps, while the
+# host resolver works. Termux reaches it at 10.0.2.2.
+PROXY_PORT=8899
+export LFA_CI_HTTP_PROXY="http://10.0.2.2:$PROXY_PORT"
+python3 "$HERE/http-proxy.py" --port "$PROXY_PORT" \
+    > "${RUNNER_TEMP:-/tmp}/lfa-proxy.log" 2>&1 &
+PROXY_PID=$!
+trap 'kill "$PROXY_PID" 2>/dev/null || true' EXIT
+for _proxy_try in $(seq 1 20); do
+    (exec 3<>"/dev/tcp/127.0.0.1/$PROXY_PORT") 2>/dev/null && break
+    sleep 1
+done
+
 export TERMUX_API_LEVEL="$API" TERMUX_ARCH="$ARCH"
 log "Preparing emulator: API $API, $ARCH, $DISTRO/$DESKTOP/$BACKEND, kind=$KIND"
 bash "$HERE/install-termux.sh" || { log "Termux install failed"; exit 1; }
@@ -64,6 +77,9 @@ log "Running tests/termux-e2e.sh"
 # session with "lost connection to rendering server". Test software rendering.
 set +e
 "${SSH[@]}" "cd ~/lfa && \
+    http_proxy='$LFA_CI_HTTP_PROXY' https_proxy='$LFA_CI_HTTP_PROXY' \
+    HTTP_PROXY='$LFA_CI_HTTP_PROXY' HTTPS_PROXY='$LFA_CI_HTTP_PROXY' \
+    all_proxy='$LFA_CI_HTTP_PROXY' ALL_PROXY='$LFA_CI_HTTP_PROXY' \
     LFA_E2E_DISTRO='$DISTRO' \
     LFA_E2E_DESKTOP='$DESKTOP' \
     LFA_E2E_BACKEND='$BACKEND' \
@@ -85,18 +101,19 @@ if [ "$BACKEND" = "vnc" ] || [ "$BACKEND" = "both" ]; then
         adb forward tcp:5901 tcp:5901
         # Authenticate with the key actually stored in the guest. Guessing the
         # password has produced misleading "authentication failed" results.
-        _pw_b64="$("${SSH[@]}" 'f=$(find "$PREFIX/var/lib/proot-distro" -path "*/.vnc/passwd" -type f -print -quit 2>/dev/null); [ -n "$f" ] && base64 -w0 "$f"' 2>/dev/null || true)"
-        _probe_key=""
-        if [ -n "$_pw_b64" ]; then
-            _probe_key="$(printf '%s' "$_pw_b64" | base64 -d 2>/dev/null \
+        # Both ~/.vnc/passwd and ~/.config/tigervnc/passwd can exist; try each.
+        _pw_b64_list="$("${SSH[@]}" 'for f in $(find "$PREFIX/var/lib/proot-distro" \( -path "*/.vnc/passwd" -o -path "*/.config/tigervnc/passwd" \) -type f 2>/dev/null); do printf "%s " "$(base64 -w0 "$f")"; done' 2>/dev/null || true)"
+        _probe_args=()
+        for _pw_b64 in $_pw_b64_list; do
+            _k="$(printf '%s' "$_pw_b64" | base64 -d 2>/dev/null \
                 | openssl enc -d -des-ecb -K 23526b06234e5807 -nopad \
                     -provider legacy -provider default 2>/dev/null \
                 | od -An -tx1 | tr -d ' \n')"
-            [ "${#_probe_key}" = 16 ] || _probe_key=""
-        fi
-        if [ -n "$_probe_key" ]; then
-            log "Using the stored VNC key from the guest"
-            python3 "$HERE/vnc-probe.py" --key "$_probe_key" --wait 90
+            [ "${#_k}" = 16 ] && _probe_args+=(--key "$_k")
+        done
+        if [ ${#_probe_args[@]} -gt 0 ]; then
+            log "Trying the stored VNC keys from the guest"
+            python3 "$HERE/vnc-probe.py" "${_probe_args[@]}" --wait 90
         else
             log "Guest VNC password file unreadable; using the supplied password"
             python3 "$HERE/vnc-probe.py" --password "$VNC_PASSWORD" --wait 90

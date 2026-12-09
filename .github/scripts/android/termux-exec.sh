@@ -29,6 +29,21 @@ adb push "$script" "$remote" >/dev/null 2>&1 || {
 }
 
 rc=0
+# When the harness runs the forward proxy, hand its URL to Termux. The guest
+# resolver on some emulator images never works, but the proxy runs on the
+# host where DNS does.
+proxy_env=()
+if [ -n "${LFA_CI_HTTP_PROXY:-}" ]; then
+    proxy_env=(
+        http_proxy="$LFA_CI_HTTP_PROXY"
+        https_proxy="$LFA_CI_HTTP_PROXY"
+        HTTP_PROXY="$LFA_CI_HTTP_PROXY"
+        HTTPS_PROXY="$LFA_CI_HTTP_PROXY"
+        all_proxy="$LFA_CI_HTTP_PROXY"
+        ALL_PROXY="$LFA_CI_HTTP_PROXY"
+    )
+fi
+
 timeout 1800 adb exec-out run-as "$pkg" env \
     HOME="$home" \
     PREFIX="$prefix" \
@@ -37,6 +52,7 @@ timeout 1800 adb exec-out run-as "$pkg" env \
     LD_LIBRARY_PATH="$prefix/lib" \
     TERM=dumb \
     LANG=C.UTF-8 \
+    "${proxy_env[@]}" \
     "$prefix/bin/bash" "$remote" "$@" || rc=$?
 
 adb shell rm -f "$remote" >/dev/null 2>&1 || true

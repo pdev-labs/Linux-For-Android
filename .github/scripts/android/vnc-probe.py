@@ -159,8 +159,8 @@ def main() -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5901)
     parser.add_argument("--password", default="lfaci")
-    parser.add_argument("--key", default="",
-                        help="VNC DES key as hex; takes precedence over --password")
+    parser.add_argument("--key", action="append", default=[],
+                        help="VNC DES key as hex (repeatable); tried before --password")
     parser.add_argument("--wait", type=int, default=60,
                         help="seconds to wait for the server to accept")
     args = parser.parse_args()
@@ -171,6 +171,7 @@ def main() -> int:
     while time.time() < deadline:
         try:
             sock = connect(args.host, args.port)
+            sock.close()
             break
         except OSError as exc:
             last_error = exc
@@ -179,14 +180,28 @@ def main() -> int:
         print(f"FAIL: could not connect to {args.host}:{args.port}: {last_error}", file=sys.stderr)
         return 1
 
-    try:
-        width, height, name = handshake(sock, args.password, args.key or None)
-        pixels = one_update(sock, width, height)
-    except Exception as exc:  # noqa: BLE001 - this is a test probe
-        print(f"FAIL: RFB handshake/update failed: {exc}", file=sys.stderr)
+    candidates: list[str | None] = [k for k in args.key if k]
+    candidates.append(None)  # --password as the final fallback
+    width = height = 0
+    name = ""
+    pixels = b""
+    failure: Exception | None = None
+    for index, key in enumerate(candidates):
+        sock = connect(args.host, args.port)
+        try:
+            width, height, name = handshake(sock, args.password, key)
+            pixels = one_update(sock, width, height)
+        except Exception as exc:  # noqa: BLE001 - this is a test probe
+            failure = exc
+            continue
+        finally:
+            sock.close()
+        if index:
+            print(f"Authenticated with key {index + 1}/{len(candidates)}")
+        break
+    else:
+        print(f"FAIL: RFB handshake/update failed: {failure}", file=sys.stderr)
         return 1
-    finally:
-        sock.close()
 
     unique, mean = analyse(pixels)
     print(f"RFB desktop: {width}x{height}, name={name!r}, unique colours={unique}, mean={mean:.1f}")
