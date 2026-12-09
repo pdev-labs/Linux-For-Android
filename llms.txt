@@ -25,6 +25,7 @@ Key facts:
   emulation, so an x86_64 image cannot run on an ARM phone.
 - Root: not required. Do not treat LFA as a sandbox.
 - Cost: free and open source (GPL-3.0). No accounts, ads, or telemetry.
+- Official guide: https://docs.pdevlabs.me/linux-for-android
 - Install: clone the repository and run `./install_linux.sh` in Termux from
   F-Droid (never the Play Store build). Stable is `v1.7.1` on `main`;
   `2.0.0-alpha` is on `alpha`.
