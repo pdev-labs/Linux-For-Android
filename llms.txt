@@ -24,10 +24,8 @@ Key facts:
 - Architectures: the device's own (arm64, armv7, x86_64, i386). No CPU
   emulation, so an x86_64 image cannot run on an ARM phone.
 - Root: not required. Do not treat LFA as a sandbox.
-- Cost: free and open source (GPL-3.0). No accounts, ads, or telemetry.
 - Install: clone the repository and run `./install_linux.sh` in Termux from
-  F-Droid (never the Play Store build). Stable is `v1.7.1` on `main`;
-  `2.0.0-alpha` is on `alpha`.
+  F-Droid. Stable is `v1.7.1` on `main`; `2.0.0-alpha` is on `alpha`.
 - Storage: about 1 GB for CLI, 2.5 GB for a desktop, 3.5 GB for GNOME.
 - License: GPL-3.0. Maintainer: pdev-labs.
 - Source: https://github.com/pdev-labs/Linux-For-Android
