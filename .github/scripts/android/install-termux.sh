@@ -113,7 +113,10 @@ adb shell settings put global animator_duration_scale 0 >/dev/null 2>&1 || true
 adb shell am start -W -n com.termux/.app.TermuxActivity 2>&1 | sed 's/^/[termux] /' || true
 
 bootstrap_ready() {
-    adb shell run-as com.termux test -x /data/data/com.termux/files/usr/bin/bash >/dev/null 2>&1
+    # Run bash itself instead of `test`: some API 26 images have no
+    # standalone test binary for run-as to exec.
+    adb shell run-as com.termux /data/data/com.termux/files/usr/bin/bash \
+        -c 'exit 0' >/dev/null 2>&1
 }
 
 # The app normally extracts the bundled bootstrap on first launch. Some
@@ -183,6 +186,11 @@ chmod 700 bin/* 2>/dev/null || true
 [ -f etc/termux/bootstrap/termux-bootstrap-second-stage.sh ] && \
     chmod 700 etc/termux/bootstrap/termux-bootstrap-second-stage.sh
 mv "$STAGE" "$FILES/usr"
+# The app's installer runs this with the Termux prefix on PATH; our adb
+# shell does not. Without it dpkg is "command not found" and set -e kills
+# the second stage before it finishes.
+PATH="$FILES/usr/bin" LD_LIBRARY_PATH="$FILES/usr/lib" \
+TERMUX_PACKAGE_MANAGER=apt \
 PREFIX=$FILES/usr HOME=$FILES/home TMPDIR=$FILES/usr/tmp TERMUX_PREFIX=$FILES/usr \
     "$FILES/usr/bin/bash" "$FILES/usr/etc/termux/bootstrap/termux-bootstrap-second-stage.sh" || true
 SH
