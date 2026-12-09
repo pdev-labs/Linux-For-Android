@@ -55,6 +55,7 @@ systemd, storage, security, and what cannot run.
 - [Software that cannot run](#software-that-cannot-run) and [full compatibility list](docs/INCOMPATIBLE.md)
 - [Troubleshooting index](#troubleshooting-index) and [detailed guide](docs/TROUBLESHOOTING.md)
 - [FAQ](docs/FAQ.md)
+- [Machine-readable docs](llms.txt) ([llms.txt](llms.txt), [llms-full.txt](llms-full.txt))
 - [Android CI](docs/CI-ANDROID.md)
 - [Architecture](docs/ARCHITECTURE.md), [design decisions](docs/DECISIONS.md), and [changelog](CHANGELOG.md)
 - [Known issues](issues.md), [contributing](CONTRIBUTING.md), and [security](SECURITY.md)
