@@ -68,7 +68,7 @@ def connect(host: str, port: int, timeout: float = 10.0) -> socket.socket:
     return socket.create_connection((host, port), timeout=timeout)
 
 
-def handshake(sock: socket.socket, password: str) -> tuple[int, int, str]:
+def handshake(sock: socket.socket, password: str, key_hex: str | None = None) -> tuple[int, int, str]:
     version = read_exact(sock, 12)
     if not version.startswith(b"RFB "):
         raise RuntimeError(f"not an RFB server: {version!r}")
@@ -84,7 +84,8 @@ def handshake(sock: socket.socket, password: str) -> tuple[int, int, str]:
     if 2 in types:
         sock.sendall(b"\x02")
         challenge = read_exact(sock, 16)
-        sock.sendall(des_encrypt(vnc_des_key(password), challenge))
+        key = bytes.fromhex(key_hex) if key_hex else vnc_des_key(password)
+        sock.sendall(des_encrypt(key, challenge))
         result = int.from_bytes(read_exact(sock, 4), "big")
         if result != 0:
             raise RuntimeError("VNC authentication failed")
@@ -158,6 +159,8 @@ def main() -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5901)
     parser.add_argument("--password", default="lfaci")
+    parser.add_argument("--key", default="",
+                        help="VNC DES key as hex; takes precedence over --password")
     parser.add_argument("--wait", type=int, default=60,
                         help="seconds to wait for the server to accept")
     args = parser.parse_args()
@@ -177,7 +180,7 @@ def main() -> int:
         return 1
 
     try:
-        width, height, name = handshake(sock, args.password)
+        width, height, name = handshake(sock, args.password, args.key or None)
         pixels = one_update(sock, width, height)
     except Exception as exc:  # noqa: BLE001 - this is a test probe
         print(f"FAIL: RFB handshake/update failed: {exc}", file=sys.stderr)

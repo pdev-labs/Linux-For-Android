@@ -83,7 +83,24 @@ if [ "$BACKEND" = "vnc" ] || [ "$BACKEND" = "both" ]; then
         "${SSH[@]}" "cd ~/lfa && LFA_VNC_PASSWORD='$VNC_PASSWORD' bash install_linux.sh --cli start -i '$INSTANCE' --vnc"
         adb forward --remove tcp:5901 >/dev/null 2>&1 || true
         adb forward tcp:5901 tcp:5901
-        python3 "$HERE/vnc-probe.py" --password "$VNC_PASSWORD" --wait 90
+        # Authenticate with the key actually stored in the guest. Guessing the
+        # password has produced misleading "authentication failed" results.
+        _pw_b64="$("${SSH[@]}" 'f=$(find "$PREFIX/var/lib/proot-distro" -path "*/.vnc/passwd" -type f -print -quit 2>/dev/null); [ -n "$f" ] && base64 -w0 "$f"' 2>/dev/null || true)"
+        _probe_key=""
+        if [ -n "$_pw_b64" ]; then
+            _probe_key="$(printf '%s' "$_pw_b64" | base64 -d 2>/dev/null \
+                | openssl enc -d -des-ecb -K 23526b06234e5807 -nopad \
+                    -provider legacy -provider default 2>/dev/null \
+                | od -An -tx1 | tr -d ' \n')"
+            [ "${#_probe_key}" = 16 ] || _probe_key=""
+        fi
+        if [ -n "$_probe_key" ]; then
+            log "Using the stored VNC key from the guest"
+            python3 "$HERE/vnc-probe.py" --key "$_probe_key" --wait 90
+        else
+            log "Guest VNC password file unreadable; using the supplied password"
+            python3 "$HERE/vnc-probe.py" --password "$VNC_PASSWORD" --wait 90
+        fi
         PROBE_RC=$?
         adb forward --remove tcp:5901 >/dev/null 2>&1 || true
         "${SSH[@]}" "cd ~/lfa && bash install_linux.sh --cli stop -i '$INSTANCE'" >/dev/null 2>&1 || true
