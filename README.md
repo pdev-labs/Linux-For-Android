@@ -19,6 +19,24 @@
 > 38 fixed, 11 partial, and 5 deliberately deferred. Read it before installing
 > anything experimental.
 
+**Linux for Android Manager (LFA)** is a Bash installer and manager that runs
+a Linux userspace and desktop on an Android phone or tablet through Termux and
+`proot-distro`. It needs no root, no custom ROM, and no PC.
+
+| At a glance | |
+|---|---|
+| Root required | No. Guest `root` is simulated; this is not a security sandbox. |
+| Android | 5.1+ (API 22+). Termux:X11 needs 8.0+ (API 26+); older devices use VNC. |
+| CPU | The device's own architecture (arm64, armv7, x86_64, i386). No emulation. |
+| Distributions | Ubuntu, Debian, Kali, Arch, Fedora, openSUSE, Void, Alpine. |
+| Desktops | XFCE (default), LXDE, MATE, GNOME (experimental). |
+| Display | Termux:X11 or VNC. Display `:1`, VNC port `5901`; not both at once. |
+| Disk | ~1 GB for CLI, ~2.5 GB for a desktop, ~3.5 GB for GNOME. |
+| License | GPL-3.0. Maintained by [pdev-labs](https://github.com/pdev-labs). |
+
+See [the FAQ](docs/FAQ.md) for short answers about root, GPUs, Docker,
+systemd, storage, security, and what cannot run.
+
 ## Table of contents
 
 - [Quick start](#quick-start)
@@ -36,6 +54,7 @@
 - [Software and app fixes](#software-and-app-fixes)
 - [Software that cannot run](#software-that-cannot-run) and [full compatibility list](docs/INCOMPATIBLE.md)
 - [Troubleshooting index](#troubleshooting-index) and [detailed guide](docs/TROUBLESHOOTING.md)
+- [FAQ](docs/FAQ.md)
 - [Android CI](docs/CI-ANDROID.md)
 - [Architecture](docs/ARCHITECTURE.md), [design decisions](docs/DECISIONS.md), and [changelog](CHANGELOG.md)
 - [Known issues](issues.md), [contributing](CONTRIBUTING.md), and [security](SECURITY.md)
