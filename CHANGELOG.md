@@ -37,6 +37,10 @@ tag names, define the order. See the table at the bottom.
 - The Android CI harness follows Termux:X11's renamed nightly APK
   (`termux-x11-default-release.apk`), so API 26+ scenarios install it
   again instead of failing on a 404.
+- The Android CI harness extracts the Termux bootstrap on the runner and
+  copies it in through `run-as`. Older emulator images (API 24 x86,
+  API 26) fail the app's first-launch extraction and have no `unzip`
+  applet in toybox, which used to leave those scenarios dead.
 
 ## [2.0.0-alpha] - 2026-12-07
 
