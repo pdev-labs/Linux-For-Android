@@ -32,6 +32,7 @@ a Linux userspace and desktop on an Android phone or tablet through Termux and
 | Desktops | XFCE (default), LXDE, MATE, GNOME (experimental). |
 | Display | Termux:X11 or VNC. Display `:1`, VNC port `5901`; not both at once. |
 | Disk | ~1 GB for CLI, ~2.5 GB for a desktop, ~3.5 GB for GNOME. |
+| Cost | Free and open source (GPL-3.0). No accounts, ads, or telemetry. |
 | License | GPL-3.0. Maintained by [pdev-labs](https://github.com/pdev-labs). |
 
 See [the FAQ](docs/FAQ.md) for short answers about root, GPUs, Docker,
