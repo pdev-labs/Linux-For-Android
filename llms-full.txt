@@ -55,6 +55,7 @@ a Linux userspace and desktop on an Android phone or tablet through Termux and
 | Desktops | XFCE (default), LXDE, MATE, GNOME (experimental). |
 | Display | Termux:X11 or VNC. Display `:1`, VNC port `5901`; not both at once. |
 | Disk | ~1 GB for CLI, ~2.5 GB for a desktop, ~3.5 GB for GNOME. |
+| Cost | Free and open source (GPL-3.0). No accounts, ads, or telemetry. |
 | License | GPL-3.0. Maintained by [pdev-labs](https://github.com/pdev-labs). |
 
 See [the FAQ](docs/FAQ.md) for short answers about root, GPUs, Docker,
@@ -2153,6 +2154,27 @@ bookkeeping for a Linux userspace, but it shares the Android kernel and has no
 namespaces, cgroups, real init, or device passthrough. It is not Docker, not a
 VM, and not a security boundary. That is why Docker, systemd, Snap, Flatpak,
 and Wayland compositors do not work.
+
+## How is LFA different from Termux, Andronix, UserLAnd, or a VM app?
+
+Termux is the Android terminal and package source; LFA runs inside Termux and
+does not replace it. LFA is a free, open-source Bash script that wraps
+`proot-distro`; it is not a standalone store app and not a virtual machine.
+Other projects bundle their own apps or take different approaches, so compare
+features directly. A VM app runs a separate kernel and is the right choice when
+you need real isolation.
+
+## Is LFA free? Does it collect data?
+
+Yes, it is free and open source under GPL-3.0. There are no accounts, ads, or
+telemetry. The installer downloads packages from Termux and distribution
+mirrors, and `lfa status` may check GitHub for a newer manager release.
+
+## Do I need Termux from F-Droid?
+
+Yes. Install Termux from [F-Droid](https://f-droid.org/packages/com.termux/)
+or the official Termux GitHub releases, never the Play Store build, which is
+outdated and missing the packages LFA needs.
 
 ## Which Android versions are supported?
 
