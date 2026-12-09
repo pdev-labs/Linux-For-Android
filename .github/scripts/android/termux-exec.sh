@@ -17,14 +17,27 @@ command -v adb >/dev/null 2>&1 || { echo "adb is required" >&2; exit 2; }
 pkg="com.termux"
 home="/data/data/$pkg/files/home"
 prefix="/data/data/$pkg/files/usr"
+remote="/data/local/tmp/lfa-termux-exec.sh"
 
-# adb exec-out keeps stdout/stderr separate and avoids CRLF mangling.
-adb exec-out run-as "$pkg" env \
+# Push the script and run it by path. Piping it into `bash -s` through
+# `adb exec-out` made the recent platform-tools hand bash a tty: it came up
+# as an interactive prompt and waited until the job timed out.
+# `run-as` can read /data/local/tmp; world-readable is enough.
+adb push "$script" "$remote" >/dev/null 2>&1 || {
+    echo "Could not push $script to the emulator" >&2
+    exit 1
+}
+
+rc=0
+timeout 1800 adb exec-out run-as "$pkg" env \
     HOME="$home" \
     PREFIX="$prefix" \
     TMPDIR="$prefix/tmp" \
     PATH="$prefix/bin:/system/bin:/system/xbin" \
     LD_LIBRARY_PATH="$prefix/lib" \
-    TERM=xterm-256color \
+    TERM=dumb \
     LANG=C.UTF-8 \
-    "$prefix/bin/bash" -s -- "$@" < "$script"
+    "$prefix/bin/bash" "$remote" "$@" || rc=$?
+
+adb shell rm -f "$remote" >/dev/null 2>&1 || true
+exit "$rc"
