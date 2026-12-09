@@ -5,7 +5,6 @@ Start here to understand the project rather than install it.
 | Document | What it answers |
 |---|---|
 | [README](../README.md) | What it does, screenshots, install, troubleshooting |
-| [FAQ.md](FAQ.md) | Short answers: root, VM vs proot, Android versions, GPU, Docker, storage |
 | [AUTHORS.md](../AUTHORS.md) | Project authorship and credits |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Diagnosis: evidence, root causes, verification, recovery |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How the installer, launchers, and display back ends fit together |
@@ -31,13 +30,3 @@ Start here to understand the project rather than install it.
 4. `TROUBLESHOOTING.md`. The failures users hit.
 5. `issues.md`. Pick an item marked partial or deferred.
 6. `CONTRIBUTING.md`. The lint and device-test gate before a pull request.
-
-## For machine readers
-
-- [llms.txt](../llms.txt) is a short, link-based index for LLM crawlers and
-  answer engines, with a one-paragraph definition and the honest limits.
-- [llms-full.txt](../llms-full.txt) is a single-file bundle of the README, FAQ,
-  and documentation. Regenerate it with `tools/build-llms-full.sh` after
-  changing any listed document; CI fails when it is stale.
-- [CITATION.cff](../CITATION.cff) lets GitHub render a "Cite this repository"
-  entry.
