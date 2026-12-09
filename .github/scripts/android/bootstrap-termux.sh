@@ -16,18 +16,43 @@ use-black-ui=true
 EOF
 
 echo "Updating Termux packages..."
+# Use apt directly: `pkg` probes mirrors with the bootstrap's curl, and a
+# version-mismatched bootstrap can make that probe fail before it updates
+# anything. Pin the main repo if the bootstrap has no active entry.
+if ! grep -qE '^[[:space:]]*deb[[:space:]]' "$PREFIX/etc/apt/sources.list" 2>/dev/null; then
+    mkdir -p "$PREFIX/etc/apt"
+    echo "deb https://packages.termux.dev/apt/termux-main stable main" \
+        > "$PREFIX/etc/apt/sources.list"
+fi
+export DEBIAN_FRONTEND=noninteractive
+APT_OPTS=(-o Dpkg::Options::=--force-confnew)
 for _i in 1 2 3; do
-    if pkg update -y; then break; fi
-    echo "pkg update failed (attempt $_i/3); retrying..." >&2
+    if apt-get update -y; then break; fi
+    echo "apt-get update failed (attempt $_i/3); retrying..." >&2
     sleep 5
 done
 
+# The APK bootstrap can predate the repo. Upgrading only curl pulls a
+# libcurl built for a newer OpenSSL than the bootstrap's libssl, and curl
+# then cannot link ("cannot locate symbol SSL_set_quic..."). Upgrade the
+# whole set to one consistent version before installing anything.
+apt-get "${APT_OPTS[@]}" upgrade -y || true
+apt-get "${APT_OPTS[@]}" install -y \
+    proot wget curl tar openssh pulseaudio termux-api || true
+if ! curl --version >/dev/null 2>&1; then
+    echo "curl still cannot run; reinstalling it with OpenSSL..." >&2
+    apt-get "${APT_OPTS[@]}" install --reinstall -y openssl libcurl curl || true
+fi
+curl --version >/dev/null 2>&1 || echo "[!] curl is still broken" >&2
+
 # proot-distro may be missing on Android 5/6; LFA has a source fallback, so a
 # failure here is not fatal.
-pkg install -y proot wget curl tar openssh pulseaudio termux-api 2>/dev/null || true
-pkg install -y proot-distro 2>/dev/null || echo "[i] proot-distro will be installed by LFA's fallback" >&2
-pkg install -y x11-repo 2>/dev/null || true
-pkg install -y termux-x11-nightly 2>/dev/null || echo "[i] termux-x11-nightly unavailable on this device" >&2
+apt-get "${APT_OPTS[@]}" install -y proot-distro \
+    || echo "[i] proot-distro will be installed by LFA's fallback" >&2
+apt-get "${APT_OPTS[@]}" install -y x11-repo || true
+apt-get update -y >/dev/null 2>&1 || true
+apt-get "${APT_OPTS[@]}" install -y termux-x11-nightly \
+    || echo "[i] termux-x11-nightly unavailable on this device" >&2
 
 # Keep the emulator awake during long distro installs (-w would time out).
 command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock || true

@@ -41,6 +41,9 @@ tag names, define the order. See the table at the bottom.
   copies it in through `run-as`. Older emulator images (API 24 x86,
   API 26) fail the app's first-launch extraction and have no `unzip`
   applet in toybox, which used to leave those scenarios dead.
+- The Android CI harness pushes its bootstrap script and runs it by path.
+  Piping it to `bash -s` through `adb exec-out` gave bash a tty, so it
+  opened an interactive prompt and every scenario stalled at 90 minutes.
 
 ## [2.0.0-alpha] - 2026-12-07
 
