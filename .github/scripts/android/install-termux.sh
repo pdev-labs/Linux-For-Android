@@ -123,35 +123,48 @@ bootstrap_ready() {
 # instead of leaving the whole scenario dead.
 manual_bootstrap() {
     local _zip="$CACHE/bootstrap-$ARCH.zip"
+    local _tree="$CACHE/bootstrap-$ARCH"
     local _script="$CACHE/lfa-bootstrap.sh"
+    command -v unzip >/dev/null 2>&1 || {
+        echo "host unzip is required for the bootstrap fallback" >&2
+        return 1
+    }
     if [ ! -s "$_zip" ]; then
         unzip -p "$APK" "lib/$ARCH/libtermux-bootstrap.so" > "$_zip" 2>/dev/null || return 1
     fi
     [ -s "$_zip" ] || return 1
+    # Extract on the runner. The system images that fail the app's own
+    # extraction are the same old ones whose toybox has no unzip: API 24
+    # (x86) and API 26 lacked it, so the on-device fallback could never
+    # produce bin/bash. Push a plain tree instead.
+    if [ ! -f "$_tree/bin/bash" ]; then
+        rm -rf "$_tree"
+        mkdir -p "$_tree"
+        # The bundled .so is an ELF header followed by the zip; unzip warns
+        # about the extra bytes and exits non-zero even when extraction is
+        # complete, so check the result rather than the status.
+        unzip -q "$_zip" -d "$_tree" 2>/dev/null || true
+    fi
+    [ -f "$_tree/bin/bash" ] || {
+        echo "could not extract the bundled bootstrap on this runner" >&2
+        return 1
+    }
     adb shell am force-stop com.termux >/dev/null 2>&1 || true
-    adb push "$_zip" /data/local/tmp/lfa-bootstrap.zip >/dev/null || return 1
+    adb shell rm -rf /data/local/tmp/lfa-bootstrap-tree >/dev/null 2>&1 || true
+    adb shell mkdir -p /data/local/tmp/lfa-bootstrap-tree >/dev/null || return 1
+    # The trailing /. copies the contents, not a nested bootstrap-$ARCH dir.
+    adb push "$_tree"/. /data/local/tmp/lfa-bootstrap-tree/ >/dev/null || return 1
     cat > "$_script" <<'SH'
 #!/system/bin/sh
 set -e
 FILES=/data/data/com.termux/files
 STAGE=$FILES/usr-staging
-ZIP=/data/local/tmp/lfa-bootstrap.zip
+SRC=/data/local/tmp/lfa-bootstrap-tree
 rm -rf "$STAGE" "$FILES/usr"
 mkdir -p "$STAGE" "$FILES/home"
+cp -R "$SRC"/. "$STAGE"/
+[ -f "$STAGE/bin/bash" ] || { echo "bootstrap copy did not produce bin/bash" >&2; exit 1; }
 cd "$STAGE"
-# The bundled .so is an ELF header followed by the zip; unzip warns about
-# the extra bytes and exits non-zero even when extraction is complete.
-if [ -x /system/bin/unzip ]; then
-    /system/bin/unzip -q "$ZIP" || true
-elif [ -x /system/xbin/unzip ]; then
-    /system/xbin/unzip -q "$ZIP" || true
-elif [ -x /system/bin/toybox ]; then
-    /system/bin/toybox unzip -q "$ZIP" || true
-else
-    echo "no unzip binary on this image" >&2
-    exit 1
-fi
-[ -f bin/bash ] || { echo "bootstrap extraction did not produce bin/bash" >&2; exit 1; }
 if [ -f SYMLINKS.txt ]; then
     while IFS= read -r line; do
         [ -n "$line" ] || continue
