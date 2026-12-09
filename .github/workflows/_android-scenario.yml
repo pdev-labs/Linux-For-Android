@@ -93,6 +93,7 @@ jobs:
             -no-window -no-snapshot -noaudio -no-boot-anim
             -gpu swiftshader_indirect -camera-back none -camera-front none
             -netdelay none -netspeed full
+            -dns-server 8.8.8.8,1.1.1.1
           script: |
             chmod +x .github/scripts/android/*.sh .github/scripts/android/*.py
             bash .github/scripts/android/run-scenario.sh
