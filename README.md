@@ -1,6 +1,6 @@
 <div align="center">
   <h1>Linux for Android Manager</h1>
-  <p>Run a real Linux desktop on an Android phone, with Ubuntu, Debian, Kali, Arch, Fedora, openSUSE, Void, or Alpine.<br>One script, no root, verified on a 2016 phone and a 2026 phone.</p>
+  <p>Run a real Linux desktop on an Android phone, with Ubuntu, Debian, Kali, Arch, Fedora, openSUSE, Void, or Alpine, or your own rootfs/ISO.<br>One script, no root, verified on a 2016 phone and a 2026 phone.</p>
   <p>Created and maintained by <a href="https://github.com/pdev-labs">pdev-labs</a>, a solo developer.</p>
   <p>
     <a href="https://github.com/pdev-labs/Linux-For-Android/actions/workflows/ci.yml"><img src="https://github.com/pdev-labs/Linux-For-Android/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
