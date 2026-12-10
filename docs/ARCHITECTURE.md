@@ -173,6 +173,39 @@ Neither layer may fake a kernel facility. Docker, Podman, Flatpak, TUN/TAP,
 iptables, CUDA, ROCm, KVM, and modules are listed as unsupported by
 `lfa compat list` and explained by `lfa compat explain`.
 
+## adb control layer
+
+`lfa adb` does not add a kernel feature. It runs one adb server in Termux
+and pairs it with the phone's own Wireless debugging (Android 11+), or
+connects to the `127.0.0.1:5555` port opened once by `adb tcpip` on older
+releases. The saved state is `~/.config/lfa/adb.conf`; the pairing code is
+never stored.
+
+The server has two interchangeable engines on the same port. `stock` is the
+`android-tools` adb. `termux-adb` is a drop-in build that also enumerates USB
+devices through `termux-usb`, because an app cannot open `/dev/bus/usb`
+directly. `lfa adb otg on` switches to it and persists `ADB_OTG_AUTO=1`;
+`otg off` returns to stock. LFA probes `host:version` before switching, never
+kills a non-adb listener, rolls back to stock if the USB engine fails, and
+moves its own server with `lfa adb port` when 5037 is busy.
+
+The guest is optional and is only a client:
+
+```
+Termux                         Linux guest
+lfa adb pair/connect           lfa adb guest on
+  └─ adb server :5037  <────── ADB_SERVER_SOCKET=tcp:127.0.0.1:<port>
+       ├─ Wireless debugging        └─ distro adb (uid 2000 shell)
+       └─ USB via termux-usb
+```
+
+The guest hook is `/etc/profile.d/zzz-lfa-adb.sh` plus a guarded block in the
+user's `~/.bashrc`. `lfa adb guest off` removes both; `--purge` asks before
+removing the package. The guest client must report 1.0.41 to match the server's
+protocol version; an older client kills a newer server, so it is refused by
+default. `lfa adb` does not touch `fastboot`, Gradle, the Studio debugger,
+Layout Inspector, or the profiler.
+
 ### USB bridge
 
 ```

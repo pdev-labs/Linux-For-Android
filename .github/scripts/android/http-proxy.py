@@ -82,8 +82,13 @@ def handle(conn: socket.socket) -> None:
             path = parts.path or "/"
             if parts.query:
                 path += "?" + parts.query
-            header = f"{method} {path} {version}\r\n".encode("latin1")
-            upstream.sendall(header + rest)
+            # Rewrite the absolute request line to origin form but keep every
+            # header and the terminating blank line. Sending only the request
+            # line makes the origin wait for the rest of the headers and
+            # answer 408 Request Timeout after its read timeout.
+            head_lines = head.split(b"\r\n")
+            head_lines[0] = f"{method} {path} {version}".encode("latin1")
+            upstream.sendall(b"\r\n".join(head_lines) + b"\r\n\r\n" + rest)
 
         threading.Thread(target=pump, args=(upstream, conn), daemon=True).start()
         pump(conn, upstream)

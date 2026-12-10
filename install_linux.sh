@@ -56,6 +56,12 @@ if [ -f "$LFA_DIR/lib/lfa-bridge.sh" ]; then
     . "$LFA_DIR/lib/lfa-bridge.sh"
 fi
 
+# Android adb control (`lfa adb`). Definitions only; nothing runs here.
+if [ -f "$LFA_DIR/lib/lfa-adb.sh" ]; then
+    # shellcheck source=lib/lfa-adb.sh
+    . "$LFA_DIR/lib/lfa-adb.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -594,8 +600,15 @@ ensure_dependencies() {
     echo "[*] Updating Termux packages (best effort)..."
     pkg update -y 2>/dev/null || true
     # NOTE: 'pkg upgrade' on EOL Android 5 repos can break things;
-    # run it but never abort on failure.
-    pkg upgrade -y 2>/dev/null || true
+    # run it but never abort on failure. Over SSH it can also upgrade
+    # openssh and restart the daemon, which kills this very session and
+    # leaves the install half-finished. Skip it there; the caller can
+    # upgrade later, or force it with LFA_FORCE_TERMUX_UPGRADE=1.
+    if [ -n "${SSH_CONNECTION:-}" ] && [ "${LFA_FORCE_TERMUX_UPGRADE:-0}" != "1" ]; then
+        echo "[i] Skipping 'pkg upgrade' while running over SSH (it can restart sshd)."
+    else
+        pkg upgrade -y 2>/dev/null || true
+    fi
 
     echo "[*] Installing core dependencies (proot, wget, curl, pulseaudio)..."
     # NOTE: v4.2.0 proot-distro downloads rootfs with 'curl' (not wget)
@@ -644,12 +657,40 @@ ensure_dependencies() {
 # login dies with "unknown option '--sysvipc'". Opt out when needed.
 # Detection is file-based (no execution), safe on modern builds too:
 # v5+ pkg builds keep working untouched.
+# v5 builds start the guest with a curated environment (os.environ is not
+# inherited), so a proxy exported in Termux would never reach apt/curl in
+# the guest. Pass it explicitly with --env, which v5 login/run support.
+pd_env_flag_supported() {
+    [ -f "$PREFIX/bin/proot-distro" ] || return 1
+    head -n 1 "$PREFIX/bin/proot-distro" 2>/dev/null | grep -qi 'python'
+}
+
+pd_proxy_flags() {
+    local _v _val _out=""
+    for _v in http_proxy https_proxy all_proxy no_proxy \
+              HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY; do
+        _val="${!_v:-}"
+        [ -n "$_val" ] || continue
+        # Keep the flag a single word; proxy URLs do not contain blanks.
+        case "$_val" in
+            *[[:space:]\'\"]*) continue ;;
+        esac
+        _out="$_out --env $_v=$_val"
+    done
+    printf '%s' "$_out"
+}
+
 pd_login_flags() {  # [instance]; prints proot-distro login flags
     local _inst="${1:-${INSTANCE_NAME:-${CLI_INSTANCE:-}}}" _rootfs
     if command -v proot >/dev/null 2>&1 && ! lfa_match "$(proot --help 2>&1)" 'sysvipc'; then
         if [ -f "$PREFIX/bin/proot-distro" ] && grep -q "no-sysvipc" "$PREFIX/bin/proot-distro" 2>/dev/null; then
             echo "--no-sysvipc"
         fi
+    fi
+    if pd_env_flag_supported; then
+        local _proxy_flags
+        _proxy_flags="$(pd_proxy_flags)"
+        [ -n "$_proxy_flags" ] && printf '%s\n' "$_proxy_flags"
     fi
     # The /proc bridge needs an existing guest. Skip it while installing a
     # fresh rootfs; there is nothing to prepare yet.
@@ -1562,6 +1603,7 @@ Usage: lfa <command> [options]
   remove (rm)              delete a distro
   compat (cx)              inspect or enable compatibility shims
   android                  inspect or enable the Termux:API bridge
+  adb                      Wireless debugging, wired OTG (termux-usb), guest client
   usb                      real USB devices: list, scan, attach, tty, flash
   storage                  Android shared storage: status, repair, run helpers
   web                      share the desktop with a browser on the LAN
@@ -5924,7 +5966,44 @@ pair Termux's adb once.
 DATAHELP
 }
 
+lfa_storage_adb() {  # use the configured engine/port when the module is loaded
+    if command -v lfa_adb_run >/dev/null 2>&1; then
+        lfa_adb_run "$@"
+    else
+        adb "$@"
+    fi
+}
+
 lfa_storage_adb_serial() {
+    # The shared helper knows the saved wireless port as well as the legacy
+    # 127.0.0.1:5555 and any already-connected device.
+    if command -v lfa_adb_serial >/dev/null 2>&1; then
+        local _s
+        if _s="$(lfa_adb_serial)"; then
+            printf '%s\n' "$_s"
+            return 0
+        fi
+        # Preserve the old storage behaviour: try the saved wireless port,
+        # then the USB-forwarded port, once each.
+        if command -v lfa_adb_connect >/dev/null 2>&1; then
+            if command -v lfa_adb_conf_load >/dev/null 2>&1; then
+                lfa_adb_conf_load
+                if [ -n "$ADB_PORT" ]; then
+                    lfa_adb_connect "$ADB_HOST" "$ADB_PORT" 1 >/dev/null 2>&1 || true
+                    if _s="$(lfa_adb_serial)"; then
+                        printf '%s\n' "$_s"
+                        return 0
+                    fi
+                fi
+            fi
+            lfa_adb_connect 127.0.0.1 5555 1 >/dev/null 2>&1 || true
+            if _s="$(lfa_adb_serial)"; then
+                printf '%s\n' "$_s"
+                return 0
+            fi
+        fi
+        return 1
+    fi
     local _d
     command -v adb >/dev/null 2>&1 || return 1
     if adb -s 127.0.0.1:5555 get-state >/dev/null 2>&1; then
@@ -5967,12 +6046,12 @@ lfa_storage_data_status() {
         return 0
     fi
     echo "device:    $_s"
-    if adb -s "$_s" shell ls /sdcard/Android/data >/dev/null 2>&1; then
+    if lfa_storage_adb -s "$_s" shell ls /sdcard/Android/data >/dev/null 2>&1; then
         echo "data:      readable"
     else
         echo "data:      not readable"
     fi
-    if adb -s "$_s" shell ls /sdcard/Android/obb >/dev/null 2>&1; then
+    if lfa_storage_adb -s "$_s" shell ls /sdcard/Android/obb >/dev/null 2>&1; then
         echo "obb:       readable"
     else
         echo "obb:       not readable"
@@ -5986,9 +6065,9 @@ lfa_storage_data_list() {
         return 1
     fi
     echo "Android/data:"
-    adb -s "$_s" shell ls /sdcard/Android/data 2>/dev/null | sed 's/^/  /'
+    lfa_adb_run -s "$_s" shell ls /sdcard/Android/data 2>/dev/null | sed 's/^/  /'
     echo "Android/obb:"
-    adb -s "$_s" shell ls /sdcard/Android/obb 2>/dev/null | sed 's/^/  /'
+    lfa_adb_run -s "$_s" shell ls /sdcard/Android/obb 2>/dev/null | sed 's/^/  /'
 }
 
 lfa_storage_data_pull() {
@@ -6012,8 +6091,8 @@ lfa_storage_data_pull() {
     local _rc=0
     case "$_what" in
         data|both)
-            if adb -s "$_s" shell test -d "/sdcard/Android/data/$_pkg" 2>/dev/null; then
-                adb -s "$_s" pull "/sdcard/Android/data/$_pkg" "$_dest/data" || _rc=1
+            if lfa_adb_run -s "$_s" shell test -d "/sdcard/Android/data/$_pkg" 2>/dev/null; then
+                lfa_adb_run -s "$_s" pull "/sdcard/Android/data/$_pkg" "$_dest/data" || _rc=1
             else
                 echo "No Android/data folder for $_pkg" >&2
                 [ "$_what" = "data" ] && _rc=1
@@ -6021,8 +6100,8 @@ lfa_storage_data_pull() {
     esac
     case "$_what" in
         obb|both)
-            if adb -s "$_s" shell test -d "/sdcard/Android/obb/$_pkg" 2>/dev/null; then
-                adb -s "$_s" pull "/sdcard/Android/obb/$_pkg" "$_dest/obb" || _rc=1
+            if lfa_adb_run -s "$_s" shell test -d "/sdcard/Android/obb/$_pkg" 2>/dev/null; then
+                lfa_adb_run -s "$_s" pull "/sdcard/Android/obb/$_pkg" "$_dest/obb" || _rc=1
             else
                 echo "No Android/obb folder for $_pkg" >&2
                 [ "$_what" = "obb" ] && _rc=1
@@ -6479,6 +6558,7 @@ lfa_cli() {
         install) lfa_cli_install "$@" ;;
         compat) lfa_cli_compat "$@" ;;
         android) lfa_android_cmd "$@" ;;
+        adb) lfa_adb_cmd "$@" ;;
         usb) lfa_cli_usb "$@" ;;
         appimage|app) lfa_cli_appimage "$@" ;;
         storage) lfa_cli_storage "$@" ;;
@@ -6635,6 +6715,7 @@ show_menu() {
         "12|Apply Latest Fixes|migrate an older install in place"
         "14|Change Display Backend|switch X11/VNC/Both and remove packages"
         "0|Repair a Distro (Doctor)|fix broken apt/dpkg, missing users"
+        "15|Android adb control|wireless pairing, wired OTG, real adb in the guest"
         "13|Exit|close the manager"
     )
     if ! ui_select "Linux for Termux Manager" "1" "${_menu[@]}"; then
@@ -6657,6 +6738,7 @@ show_menu() {
         11) optimize_browser ;;
         12) upgrade_existing ;;
         14) menu_change_backend ;;
+        15) lfa_adb_menu ;;
         13) exit 0 ;;
     esac
 }
@@ -8784,6 +8866,10 @@ EOF
         cp -f "$LFA_DIR/lib/lfa-bridge.sh" "$PREFIX/bin/lfa-bridge.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-bridge.sh" 2>/dev/null || true
     fi
+    if [ -f "$LFA_DIR/lib/lfa-adb.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-adb.sh" "$PREFIX/bin/lfa-adb.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-adb.sh" 2>/dev/null || true
+    fi
     echo "[*] Generating Universal Quick-Launch Scripts..."
     cat << 'EOF' > $PREFIX/bin/start-linux
 #!/bin/bash
@@ -8801,6 +8887,13 @@ fi
 if [ -f "$PREFIX/bin/lfa-codec.sh" ]; then
     . "$PREFIX/bin/lfa-codec.sh"
     lfa_codec_autostart 2>/dev/null || true
+fi
+
+# Keep the adb server and wireless connection alive with the desktop when
+# the user enabled it. Silent: a missing adb must not block the desktop.
+if [ -f "$PREFIX/bin/lfa-adb.sh" ]; then
+    . "$PREFIX/bin/lfa-adb.sh"
+    lfa_adb_autostart 2>/dev/null || true
 fi
 
 usage() {
@@ -10394,6 +10487,33 @@ install_linux() {
 export DEBIAN_FRONTEND=noninteractive
 EOF
 
+    # A proxy can be exported for a forward-proxy setup (CI, or a user behind
+    # one) yet still be unreachable from inside the guest. A dead proxy then
+    # masks a perfectly working direct network and every apt call fails with
+    # "Connection failed [IP: 127.0.0.1 8899]". Probe it once; if it is dead,
+    # unset it so the guest uses the normal route.
+    _proxy_url="${http_proxy:-${HTTP_PROXY:-${https_proxy:-${HTTPS_PROXY:-}}}}"
+    if [ -n "$_proxy_url" ]; then
+        _proxy_host="${_proxy_url#*://}"
+        _proxy_host="${_proxy_host%%/*}"
+        _proxy_host="${_proxy_host%%@*}"
+        _proxy_port="${_proxy_host##*:}"
+        _proxy_host="${_proxy_host%:*}"
+        if [ -n "$_proxy_host" ] && [ "$_proxy_port" != "$_proxy_host" ]; then
+            {
+                printf 'if { exec 3<>"/dev/tcp/%s/%s"; } 2>/dev/null; then\n' \
+                    "$_proxy_host" "$_proxy_port"
+                printf '    exec 3>&-\n'
+                printf 'else\n'
+                printf '    echo " -> Proxy %s:%s is unreachable; using the direct network."\n' \
+                    "$_proxy_host" "$_proxy_port"
+                printf '    unset http_proxy https_proxy all_proxy\n'
+                printf '    unset HTTP_PROXY HTTPS_PROXY ALL_PROXY\n'
+                printf 'fi\n'
+            } >> "$SETUP_SCRIPT"
+        fi
+    fi
+
     # Legacy Debian installs bullseye, whose -security suite is EOL and
     # pruned from deb.debian.org (pool 404s despite a live Release file).
     # Point it at archive.debian.org before the first update.
@@ -10459,6 +10579,16 @@ _LFA_UPD_OK=0
 for _lfa_i in 1 2 3; do
     if $UPDATE_CMD; then _LFA_UPD_OK=1; break; fi
     echo "[!] Repository update failed (attempt \$_lfa_i/3)."
+    # A proxy can accept the TCP connection and still fail to fetch (an
+    # upstream timeout shows up as 408). Drop it after the first failure
+    # and try the direct route before giving up.
+    if [ "\$_lfa_i" = "1" ] && \
+       [ -n "\${http_proxy:-}\${HTTP_PROXY:-}\${https_proxy:-}\${HTTPS_PROXY:-}" ]; then
+        echo " -> Retrying without the proxy (it accepted but could not fetch)."
+        unset http_proxy https_proxy all_proxy
+        unset HTTP_PROXY HTTPS_PROXY ALL_PROXY
+        rm -f /etc/apt/apt.conf.d/99-lfa-proxy
+    fi
     [ "\$_lfa_i" -lt 3 ] && sleep 5
 done
 [ "\$_LFA_UPD_OK" = "1" ] || echo "[!] Continuing; package caches may still be usable."

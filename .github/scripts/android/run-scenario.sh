@@ -43,10 +43,22 @@ case "${_dns_out:-}" in
         echo "::warning::Emulator DNS is still failing; the Termux bootstrap will retry" ;;
 esac
 
+# Android 7/8 need the app uid with its `inet` group to open sockets; see
+# enable-appexec.sh. Android 10 removed the kernel check. Must run before the
+# `adb reverse` below, because `adb root` restarts adbd and drops mappings.
+if [ "$API" -lt 29 ] && [ "${SCENARIO_TARGET:-google_apis}" != "google_apis_playstore" ]; then
+    if _appexec="$(bash "$HERE/enable-appexec.sh" "$API" "$ARCH")"; then
+        export LFA_APPEXEC="$_appexec"
+        log "Root adbd enabled so Termux keeps the inet group on API $API"
+    fi
+fi
+
 # Host-side proxy: some images never resolve names inside apps, while the
-# host resolver works. Termux reaches it at 10.0.2.2.
+# host resolver works. Reach it through `adb reverse` on the device loopback:
+# 10.0.2.2 depends on the emulator's user-mode network, which is exactly what
+# is broken on these images.
 PROXY_PORT=8899
-export LFA_CI_HTTP_PROXY="http://10.0.2.2:$PROXY_PORT"
+export LFA_CI_HTTP_PROXY="http://127.0.0.1:$PROXY_PORT"
 python3 "$HERE/http-proxy.py" --port "$PROXY_PORT" \
     > "${RUNNER_TEMP:-/tmp}/lfa-proxy.log" 2>&1 &
 PROXY_PID=$!
@@ -55,6 +67,13 @@ for _proxy_try in $(seq 1 20); do
     (exec 3<>"/dev/tcp/127.0.0.1/$PROXY_PORT") 2>/dev/null && break
     sleep 1
 done
+adb reverse --remove "tcp:$PROXY_PORT" >/dev/null 2>&1 || true
+if adb reverse "tcp:$PROXY_PORT" "tcp:$PROXY_PORT" >/dev/null 2>&1; then
+    log "Proxy reachable through adb reverse on 127.0.0.1:$PROXY_PORT"
+else
+    echo "::warning::adb reverse failed; falling back to the emulator host alias"
+    export LFA_CI_HTTP_PROXY="http://10.0.2.2:$PROXY_PORT"
+fi
 
 export TERMUX_API_LEVEL="$API" TERMUX_ARCH="$ARCH"
 log "Preparing emulator: API $API, $ARCH, $DISTRO/$DESKTOP/$BACKEND, kind=$KIND"
@@ -96,7 +115,10 @@ if [ "$BACKEND" = "vnc" ] || [ "$BACKEND" = "both" ]; then
     if [ "$E2E_RC" = "0" ] || [ "${LFA_CI_PROBE_ON_FAILURE:-0}" = "1" ]; then
         log "Starting VNC for the framebuffer probe"
         set +e
-        "${SSH[@]}" "cd ~/lfa && LFA_VNC_PASSWORD='$VNC_PASSWORD' bash install_linux.sh --cli start -i '$INSTANCE' --vnc"
+        # --restart: the scenario just stopped its own desktop, but on slow
+        # guests a session wrapper can still be visible in /proc for a moment
+        # and a plain start would refuse ("already running on display :1").
+        "${SSH[@]}" "cd ~/lfa && LFA_VNC_PASSWORD='$VNC_PASSWORD' bash install_linux.sh --cli start -i '$INSTANCE' --vnc --restart"
         adb forward --remove tcp:5901 >/dev/null 2>&1 || true
         adb forward tcp:5901 tcp:5901
         # Authenticate with the key actually stored in the guest. Guessing the

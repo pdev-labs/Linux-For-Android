@@ -77,12 +77,16 @@ jobs:
 
       - name: Free disk space
         run: |
-          # The hosted image ships large SDK/NDK and dotnet trees that this
-          # job does not use. The emulator refuses to create its userdata
-          # partition when the data image cannot fit.
-          sudo rm -rf /usr/local/lib/android/sdk/ndk \
-            /usr/share/dotnet \
-            /opt/hostedtoolcache/CodeQL
+          # The hosted image ships large SDK/NDK and dotnet trees. The
+          # emulator refuses to create its userdata partition when the data
+          # image cannot fit, so free what this job does not use. Keep the
+          # NDK on Android 7/8 runs: enable-appexec.sh compiles the helper
+          # that restores the `inet` group, and without it the bootstrap
+          # loses network under run-as.
+          if [ "${{ inputs.api }}" -ge 29 ]; then
+            sudo rm -rf /usr/local/lib/android/sdk/ndk
+          fi
+          sudo rm -rf /usr/share/dotnet /opt/hostedtoolcache/CodeQL
           docker image prune -af || true
           sudo apt-get clean
           df -h /

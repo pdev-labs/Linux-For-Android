@@ -77,6 +77,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | Which update command should I use? | [§11.1](#111-manager-update-distro-update-or-menu-12) |
 | Everything is broken, how do I recover? | [§12](#12-recovery-ladder) |
 | I need to report this | [§13](#13-reporting-a-bug) |
+| `lfa adb`: no device, offline, authenticate, or guest sees nothing | [§14](#14-adb-and-wireless-debugging) |
 
 ## 1. Collect evidence first
 
@@ -1527,6 +1528,21 @@ Then retry. If `start-linux` resets the file, fix DNS on Android (turn off
 Private DNS or the VPN) rather than fighting the container. If even the IP
 fails, the problem is the phone's connection, not the distro.
 
+If you are behind a proxy, export it in Termux before installing or starting
+(`export https_proxy=http://proxy:8080 http_proxy=$https_proxy`). The current
+proot-distro starts guests with a curated environment, so LFA forwards these
+variables with `--env`; apt, pip and npm then use the same proxy as Termux.
+During install the guest probes that proxy once. If it is unreachable, the
+setup script unsets it and uses the direct network instead, so a stale proxy
+does not hide a working connection. If the first repository update fails
+anyway (a proxy that connects but returns `408 Request Timeout`), the update
+is retried without the proxy. Run `lfa status` after changing the proxy and
+restart the desktop.
+
+If you install over SSH, LFA skips `pkg upgrade` because upgrading openssh
+can restart sshd and cut the session mid-install. Set
+`LFA_FORCE_TERMUX_UPGRADE=1` if you want the upgrade anyway.
+
 ### 9.2 `apt` TLS or clock errors
 
 Symptom: `Release file ... is not valid yet`, certificate errors, or
@@ -1735,6 +1751,71 @@ Include:
 Security problems go through [SECURITY.md](../SECURITY.md), never a public
 issue. Known limitations and their status are in [issues.md](../issues.md);
 please check there before filing a duplicate.
+
+## 14. adb and Wireless debugging
+
+`lfa adb` keeps the real adb server in Termux and pairs it with the phone's
+own Wireless debugging on Android 11+, or with a USB target through
+`termux-usb` when wired mode is on. `lfa adb guest on` makes a distro adb a
+client of that server. The full command set is in [ADB.md](ADB.md); these are
+the failures.
+
+**`adb: no devices/emulators found`.** Run `lfa adb status`. A saved port with
+no device means Wireless debugging was toggled or the phone rebooted. Open it
+and run `lfa adb reconnect`. If the port changed, pair again with a fresh
+code.
+
+**`device offline`.** The saved port points at a stale session, or the key no
+longer matches. Turn Wireless debugging off and on, run `lfa adb pair` with
+the new pairing and connect ports, then check `adb devices`.
+
+**`failed to authenticate to 127.0.0.1:PORT`.** The phone does not trust this
+phone's adb key, usually after clearing Termux data or restoring a backup.
+Pair again and accept the key if Android asks.
+
+**`Connection refused` on the saved port.** Wireless debugging is off or the
+port rotated. `lfa adb doctor` checks the saved TCP port, the device state,
+and the guest hooks. `lfa adb doctor --fix` restarts the selected engine and
+reconnects; it does not turn Wireless debugging back on for you.
+
+**The guest says `no devices` but Termux works.** Open a new desktop terminal
+so `/etc/profile.d/zzz-lfa-adb.sh` loads, or run
+`export ADB_SERVER_SOCKET=tcp:127.0.0.1:5037` (use the `lfa adb port` value
+if you changed it). Check `lfa adb guest status`.
+If the guest client is 1.0.40 or older, `guest on` refuses it: a mismatched
+client kills the newer server. Use a newer distro package or set
+`LFA_ADB_ALLOW_OLD_CLIENT=1` only if you accept the restart.
+
+**`adb server version doesn't match this client`.** Same cause. Do not run a
+second server in the guest. Update the guest package, or let the Termux side
+own port and use the distro adb only as a client. When LFA moved the server
+with `lfa adb port`, make sure the guest hook uses the same port.
+
+**Pairing works but connecting does not.** The pairing port and the connect
+port are different numbers. Some OEMs block same-phone loopback; pass the
+phone's LAN IP to `lfa adb pair --host` and connect to that address.
+
+**Wired: `lfa adb otg on` says termux-adb is not installed.** Run
+`lfa adb otg setup` for the pinned installer, then
+`lfa adb otg setup --install` and type `yes`. Install Termux and Termux:API
+from F-Droid; Play builds are outdated.
+
+**Wired: the target never appears.** `lfa adb otg status` lists
+`termux-usb -l` and `adb devices`. An empty USB list means a charge-only
+cable, a target without USB support, or a dismissed Android USB permission
+dialog. A non-empty list with no adb device means the RSA prompt on the
+target was not accepted. Android 7/8 Termux builds often cannot open the USB
+node even with the fd (`socket (13: Permission denied)`); use wireless there.
+
+**Port 5037 is held by something else.** `lfa adb status` says the listener is
+not adb; LFA never kills it. Run `lfa adb port 5038` and open a new Termux
+shell so `ANDROID_ADB_SERVER_PORT` applies. The guest hook is rewritten for
+the new port automatically.
+
+**`adb shell` says `uid=2000`.** That is correct. adb shell is the Android
+shell user, not root, even when the proot guest shows root inside Linux.
+Gradle, the Studio debugger, Layout Inspector, and the profiler are not adb
+features and remain unavailable.
 
 ## Appendix A: command cheat sheet
 

@@ -28,9 +28,57 @@ tag names, define the order. See the table at the bottom.
   manager menu, and quit, so leaving no longer needs Ctrl-C. `lfa menu`
   opens the manager directly, and the one-time notice describes the menu
   that actually appears.
+- `lfa adb` pairs the phone with its own Wireless debugging and keeps the
+  real adb server in Termux, so plain `adb` works without a PC. `lfa adb
+  guest on` installs a distro adb (opt-in, no package by default) and points
+  it at that server with `ADB_SERVER_SOCKET`. `status`, `connect`,
+  `reconnect`, `disconnect`, `doctor --fix`, `autostart`, and a manager menu
+  entry cover recovery. Android 11+ pairs on-device; older releases use the
+  USB `adb tcpip 5555` route.
+- Wired USB control through `termux-usb`. `lfa adb otg on` switches the one
+  adb server to the USB-capable `termux-adb` engine and persists automatic
+  discovery, so a plugged target appears after the Android USB-permission and
+  target RSA prompts and needs no adb command. `lfa adb otg setup` is
+  check-only unless `--install` is given, and even then it requires a typed
+  `yes` in a terminal and a pinned installer URL. `lfa adb devices` tags
+  `[usb]` and `[wireless]`; `lfa adb port` moves the server off a busy 5037
+  and rewrites the guest hook and `ANDROID_ADB_SERVER_PORT`; a non-adb
+  listener is reported and never killed, and a failed engine switch rolls
+  back to the stock server.
 
 ### Fixed
 
+- The Android CI harness reaches its host forward proxy through
+  `adb reverse tcp:8899 tcp:8899` and `http://127.0.0.1:8899` instead of the
+  emulator's `10.0.2.2` alias. Hosted images that cannot route the user-mode
+  network now fail with a clear proxy error instead of a 30-minute DNS wait.
+  The apt profile also runs download methods as the app user, which is the
+  only Android identity with socket access.
+- The Android CI harness bootstraps Termux on Android 7/8 images. Those
+  kernels only allow an AF_INET socket to a process in the `inet` group,
+  and `run-as` drops supplementary groups, so every package install died
+  with `socket (13: Permission denied)` on API 24/26. A small helper built
+  with the runner's NDK re-enters the app uid from a root adbd with the
+  group set restored.
+- Proxy variables exported in Termux now reach the guest. Current
+  proot-distro builds start sessions with a curated environment, so LFA
+  passes `http_proxy`, `https_proxy`, `all_proxy` (and the uppercase forms)
+  with `--env`. Guests behind a proxy can update packages again instead of
+  silently ending up with empty apt indexes.
+- The guest install probes the forwarded proxy once and drops it if it is
+  unreachable. A dead forward proxy (for example an `adb reverse` that did
+  not take effect on an emulator image) used to mask a working direct
+  network and fail every apt call with `Connection failed [IP: ...]` and
+  then `Unable to locate package`. A proxy that accepts the connection but
+  cannot fetch (`408 Request Timeout`) is dropped after the first failed
+  repository update and the update is retried direct.
+- The Android CI disk cleanup keeps the NDK on API < 29 jobs. Those jobs
+  compile the `lfa-appexec` helper that restores the `inet` group; deleting
+  the NDK first made API 24/26 lose network under `run-as`.
+- Installing over SSH no longer runs `pkg upgrade`. Upgrading openssh can
+  restart sshd and drop the session halfway through the install, leaving a
+  half-configured distro. `LFA_FORCE_TERMUX_UPGRADE=1` restores the old
+  behavior.
 - Bridge preparation no longer writes the login profile hook on an
   architecture with no preload shim, and removes a stale hook. A missing
   `.so` used to make every login print a dynamic-loader warning.

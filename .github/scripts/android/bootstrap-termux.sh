@@ -37,6 +37,10 @@ if [ -n "${http_proxy:-}" ]; then
     cat > "$PREFIX/etc/apt/apt.conf.d/99lfa-ci-proxy" <<EOF
 Acquire::http::Proxy "$http_proxy";
 Acquire::https::Proxy "${https_proxy:-$http_proxy}";
+// Android grants socket access to the app user (inet group), not to apt's
+// sandbox user. Without this, apt fails with "socket (13: Permission denied)"
+// when it uses a proxy inside the emulator.
+APT::Sandbox::User "root";
 EOF
 fi
 

@@ -15,6 +15,7 @@ Start here to understand the project rather than install it.
 | [ALPHA.md](ALPHA.md) | Installing and setting up the 2.0.0-alpha snapshot, and returning to stable |
 | [INCOMPATIBLE.md](INCOMPATIBLE.md) | Software that cannot run, and why shims cannot fix kernel limits |
 | [USB.md](USB.md) | Real USB devices in the guest: /dev/bus/usb, /dev/ttyUSB0, esptool, and their limits |
+| [ADB.md](ADB.md) | Phone as its own adb host: Wireless debugging, the guest adb client, limits, and recovery |
 | [issues.md](../issues.md) | Every known defect and limitation, with severity and status |
 | [ghissue.md](../ghissue.md) | Repository-level improvements: metadata, CI, releases |
 | [tracker.md](../tracker.md) | Live progress for the audit above |

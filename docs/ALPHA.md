@@ -132,6 +132,34 @@ Vulkan/OpenCL fall back to lavapipe/pocl. Static binaries and Go programs that
 bypass libc keep the host `/proc` view; PID namespaces, FUSE mounts, and raw
 DRM ioctls still need kernel support Android does not expose.
 
+### adb without a PC
+
+```bash
+lfa adb setup
+lfa adb status
+lfa adb guest on -i ubuntu
+lfa adb otg on
+```
+
+Android 11+ pairs Termux with the phone's own Wireless debugging; the real
+adb server stays in Termux and plain `adb` works there. On Android 5 to 10,
+connect a PC once with USB debugging and run `adb tcpip 5555`, then
+`lfa adb connect 127.0.0.1 5555`.
+
+Wired USB is opt-in: `lfa adb otg on` switches the one server to the
+`termux-adb` engine, which enumerates through Termux:API's `termux-usb`. A
+plugged target then appears after Android's USB-permission dialog and the
+target's RSA prompt; no adb command is needed. `lfa adb otg setup` is
+check-only unless `--install` is given, and even then it requires a typed
+`yes` in a terminal. Wireless keeps working while wired is on.
+
+`lfa adb guest on` is the only command that installs adb inside a distro. It
+points the guest client at the Termux server with
+`ADB_SERVER_SOCKET=tcp:127.0.0.1:5037` (or the `lfa adb port` value). The
+guest adb runs as the Android shell user (uid 2000), not root, and does not
+bring Gradle, the Studio debugger, Layout Inspector, or the profiler.
+`adb shell` in Termux is unaffected by `lfa adb guest off`.
+
 ## Verify
 
 ```bash
@@ -140,11 +168,14 @@ lfa gpu status -i NAME
 lfa codec status --probe
 lfa web status
 lfa bridge status NAME
+lfa adb status
 ```
 
 The version should say `Linux for Android Manager 2.0.0-alpha`. GPU status
 should report `GPU rendering active` while the desktop runs. The codec probe
-should print matching hardware and software MD5 values.
+should print matching hardware and software MD5 values. `lfa adb status`
+should show the adb version and `device: none` until you pair, then the saved
+wireless serial.
 
 ## Return to stable
 

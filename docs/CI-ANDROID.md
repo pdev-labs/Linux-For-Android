@@ -49,6 +49,48 @@ race-prone. `run-as` is used only for the bootstrap, then SSH carries the
 long-running installs. The Termux **debug** APK is required because `run-as`
 only works for a debuggable package.
 
+Some emulator images cannot resolve names from inside apps. The harness
+starts a forward proxy on the runner and exposes it on the device loopback
+with `adb reverse tcp:8899 tcp:8899`, then points Termux and apt at
+`http://127.0.0.1:8899`. This does not depend on the emulator's user-mode
+network or its resolver, and it avoids the `10.0.2.2` timeouts seen on hosted
+runners. The apt proxy profile also sets `APT::Sandbox::User "root"` so the
+download methods run as the app user, which is the only user Android gives
+socket access to.
+
+Android 7/8 images need one more step before any of that works. Their
+kernels refuse `socket(AF_INET)` to a process that is not in the `inet`
+group, and `adb shell run-as` clears supplementary groups, so the bootstrap
+failed with `socket (13: Permission denied)` and then `Unable to locate
+package`. Android 10 dropped the kernel check, which is why only API 24/26
+were affected. For API < 29 the harness builds a small `lfa-appexec` helper
+with the runner's NDK (the disk cleanup keeps the NDK on those jobs), switches
+adbd to root on the userdebug image, and
+runs Termux as its own uid with `inet` (3003) and `everybody` (9997)
+restored. This is a CI workaround only: a Termux launched from the Android
+launcher already carries those groups.
+
+The guest needs the same proxy: the current proot-distro
+does not inherit Termux's environment, so LFA forwards `http_proxy`,
+`https_proxy`, `all_proxy` and their uppercase forms to every login with
+`--env`. Without that, `apt-get update` exits 0 with empty indexes and the
+install fails later with `Unable to locate package`.
+
+The reverse proxy is not reachable from every image: a guest can get the
+variables and still see `Connection failed [IP: 127.0.0.1 8899]` while the
+direct network works. The generated setup script therefore probes the proxy
+from inside the guest once and unsets it when the connection fails. A proxy
+that accepts the TCP connection but cannot fetch (an upstream `408 Request
+Timeout`) is dropped after the first repository-update failure and the update
+is retried direct. Either way a bad proxy falls back to the direct route
+instead of failing every apt call.
+
+The scenario runs the installer over SSH. `pkg upgrade` can upgrade openssh
+and restart the daemon, dropping that session halfway through the install, so
+the installer skips the Termux upgrade when `SSH_CONNECTION` is set. The
+bootstrap has already refreshed the packages, and `LFA_FORCE_TERMUX_UPGRADE=1`
+overrides the skip for a deliberate upgrade.
+
 The bootstrap is normally extracted by the Termux app on first launch. Some
 emulator images leave it half-installed (the app process is killed, a native
 library fails to load, or a dialog is never dismissed). The pinned APK also
@@ -178,6 +220,13 @@ do not cover:
 - OEM phantom-process killers and battery policies
 - real GPU, audio, thermal and performance behaviour
 - real camera, Bluetooth, USB and sensor hardware
+- same-phone adb Wireless debugging pairing (`lfa adb`); the emulator is
+  reached by the runner's adb, not by an adb server inside the emulated phone,
+  so the pairing dialog, rotated ports, and OEM loopback behaviour need a real
+  device
+- wired OTG (`lfa adb otg`). A hosted emulator has no USB host controller and
+  no Termux:API app, so `termux-usb` enumeration, the USB-permission dialog,
+  the target RSA prompt, replug and hub behaviour need two real phones
 
 Those remain device checks. A self-hosted runner with a phone attached would
 close most of the gap, but it is not required for the emulator matrix.

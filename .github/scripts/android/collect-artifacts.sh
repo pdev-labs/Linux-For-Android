@@ -33,10 +33,11 @@ rm -f "$OUT/.collect-termux.sh"
 
 cat > "$OUT/.collect-logs.sh" <<'EOF'
 cd "$HOME" || exit 0
+# Keep the per-run LFA logs too: when install fails, the apt/curl error that
+# explains it is in $PREFIX/tmp/lfa-e2e, not in the short job-log tail.
 tar -czf "$HOME/lfa-ci-logs.tar.gz" \
-    .config/linux-for-android \
-    start-linux-session.log \
-    .termux/boot \
+    -C "$HOME" .config/linux-for-android start-linux-session.log .termux/boot \
+    -C "$PREFIX/tmp" lfa-e2e \
     2>/dev/null || true
 ls -1 "$HOME/lfa-ci-logs.tar.gz" 2>/dev/null
 EOF
