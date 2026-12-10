@@ -650,12 +650,40 @@ ensure_dependencies() {
 # login dies with "unknown option '--sysvipc'". Opt out when needed.
 # Detection is file-based (no execution), safe on modern builds too:
 # v5+ pkg builds keep working untouched.
+# v5 builds start the guest with a curated environment (os.environ is not
+# inherited), so a proxy exported in Termux would never reach apt/curl in
+# the guest. Pass it explicitly with --env, which v5 login/run support.
+pd_env_flag_supported() {
+    [ -f "$PREFIX/bin/proot-distro" ] || return 1
+    head -n 1 "$PREFIX/bin/proot-distro" 2>/dev/null | grep -qi 'python'
+}
+
+pd_proxy_flags() {
+    local _v _val _out=""
+    for _v in http_proxy https_proxy all_proxy no_proxy \
+              HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY; do
+        _val="${!_v:-}"
+        [ -n "$_val" ] || continue
+        # Keep the flag a single word; proxy URLs do not contain blanks.
+        case "$_val" in
+            *[[:space:]\'\"]*) continue ;;
+        esac
+        _out="$_out --env $_v=$_val"
+    done
+    printf '%s' "$_out"
+}
+
 pd_login_flags() {  # [instance]; prints proot-distro login flags
     local _inst="${1:-${INSTANCE_NAME:-${CLI_INSTANCE:-}}}" _rootfs
     if command -v proot >/dev/null 2>&1 && ! lfa_match "$(proot --help 2>&1)" 'sysvipc'; then
         if [ -f "$PREFIX/bin/proot-distro" ] && grep -q "no-sysvipc" "$PREFIX/bin/proot-distro" 2>/dev/null; then
             echo "--no-sysvipc"
         fi
+    fi
+    if pd_env_flag_supported; then
+        local _proxy_flags
+        _proxy_flags="$(pd_proxy_flags)"
+        [ -n "$_proxy_flags" ] && printf '%s\n' "$_proxy_flags"
     fi
     # The /proc bridge needs an existing guest. Skip it while installing a
     # fresh rootfs; there is nothing to prepare yet.

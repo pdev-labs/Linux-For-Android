@@ -44,6 +44,11 @@ tag names, define the order. See the table at the bottom.
   network now fail with a clear proxy error instead of a 30-minute DNS wait.
   The apt profile also runs download methods as the app user, which is the
   only Android identity with socket access.
+- Proxy variables exported in Termux now reach the guest. Current
+  proot-distro builds start sessions with a curated environment, so LFA
+  passes `http_proxy`, `https_proxy`, `all_proxy` (and the uppercase forms)
+  with `--env`. Guests behind a proxy can update packages again instead of
+  silently ending up with empty apt indexes.
 - Bridge preparation no longer writes the login profile hook on an
   architecture with no preload shim, and removes a stale hook. A missing
   `.so` used to make every login print a dynamic-loader warning.

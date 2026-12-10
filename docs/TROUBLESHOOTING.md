@@ -1528,6 +1528,12 @@ Then retry. If `start-linux` resets the file, fix DNS on Android (turn off
 Private DNS or the VPN) rather than fighting the container. If even the IP
 fails, the problem is the phone's connection, not the distro.
 
+If you are behind a proxy, export it in Termux before installing or starting
+(`export https_proxy=http://proxy:8080 http_proxy=$https_proxy`). The current
+proot-distro starts guests with a curated environment, so LFA forwards these
+variables with `--env`; apt, pip and npm then use the same proxy as Termux.
+Run `lfa status` after changing the proxy and restart the desktop.
+
 ### 9.2 `apt` TLS or clock errors
 
 Symptom: `Release file ... is not valid yet`, certificate errors, or

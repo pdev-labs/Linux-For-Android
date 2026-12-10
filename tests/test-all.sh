@@ -1028,6 +1028,29 @@ pd_is_v4 && echo MODERN || echo LEGACY
 [ "$MODERN" = "MODERN" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: R pd_is_v4 did not detect v5 ($MODERN)"; }
 unset PD_V5
 
+# v5 starts the guest with a curated environment, so a proxy exported in
+# Termux must be forwarded with --env or apt inside the guest silently sees
+# empty indexes. v4 shell builds inherit the environment already.
+echo "===== R2: proxy env reaches a v5 guest, not a v4 one ====="
+mkdir -p "$T/proxy5/bin" "$T/proxy4/bin"
+printf '#!/usr/bin/env python3\n' > "$T/proxy5/bin/proot-distro"
+printf '#!/bin/sh\n' > "$T/proxy4/bin/proot-distro"
+chmod +x "$T/proxy5/bin/proot-distro" "$T/proxy4/bin/proot-distro"
+_pd_flags_for() {
+    PREFIX="$1" http_proxy='http://127.0.0.1:8899' https_proxy='http://127.0.0.1:8899' \
+    PATH="$T/fakebin${REAL_PREFIX:+:$REAL_PREFIX/bin}:/usr/bin:/bin" bash -c '
+        source <(sed -n "/^lfa_match()/,/^}/p" "$1")
+        source <(sed -n "/^pd_env_flag_supported()/,/^}/p" "$1")
+        source <(sed -n "/^pd_proxy_flags()/,/^}/p" "$1")
+        source <(sed -n "/^pd_login_flags()/,/^}/p" "$1")
+        pd_login_flags' _ "$REPO/install_linux.sh"
+}
+P5="$(_pd_flags_for "$T/proxy5")"
+P4="$(_pd_flags_for "$T/proxy4")"
+case "$P5" in *'--env http_proxy=http://127.0.0.1:8899'*) pass=$((pass+1));; *) fail=$((fail+1)); echo "FAIL: R2 v5 proxy flag missing [$P5]";; esac
+case "$P5" in *'--env https_proxy=http://127.0.0.1:8899'*) pass=$((pass+1));; *) fail=$((fail+1)); echo "FAIL: R2 v5 https flag missing [$P5]";; esac
+case "$P4" in *'--env'*) fail=$((fail+1)); echo "FAIL: R2 v4 should inherit, not get --env [$P4]";; *) pass=$((pass+1));; esac
+
 echo "===== S: software menu, pip/npm, browsers, Antigravity ====="
 fresh_env
 printf '%s\n' 2 1 4 '1 2 3 6 7 8 9 10 11 12 13 14' softinst suser '' '' UTC softinst 1 n 4 n n '' '' 13 \

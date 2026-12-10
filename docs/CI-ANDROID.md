@@ -56,7 +56,11 @@ with `adb reverse tcp:8899 tcp:8899`, then points Termux and apt at
 network or its resolver, and it avoids the `10.0.2.2` timeouts seen on hosted
 runners. The apt proxy profile also sets `APT::Sandbox::User "root"` so the
 download methods run as the app user, which is the only user Android gives
-socket access to.
+socket access to. The guest needs the same proxy: the current proot-distro
+does not inherit Termux's environment, so LFA forwards `http_proxy`,
+`https_proxy`, `all_proxy` and their uppercase forms to every login with
+`--env`. Without that, `apt-get update` exits 0 with empty indexes and the
+install fails later with `Unable to locate package`.
 
 The bootstrap is normally extracted by the Termux app on first launch. Some
 emulator images leave it half-installed (the app process is killed, a native
