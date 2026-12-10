@@ -79,8 +79,11 @@ install fails later with `Unable to locate package`.
 The reverse proxy is not reachable from every image: a guest can get the
 variables and still see `Connection failed [IP: 127.0.0.1 8899]` while the
 direct network works. The generated setup script therefore probes the proxy
-from inside the guest once and unsets it when the connection fails. A dead
-proxy then falls back to the direct route instead of failing every apt call.
+from inside the guest once and unsets it when the connection fails. A proxy
+that accepts the TCP connection but cannot fetch (an upstream `408 Request
+Timeout`) is dropped after the first repository-update failure and the update
+is retried direct. Either way a bad proxy falls back to the direct route
+instead of failing every apt call.
 
 The scenario runs the installer over SSH. `pkg upgrade` can upgrade openssh
 and restart the daemon, dropping that session halfway through the install, so

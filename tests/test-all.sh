@@ -3491,6 +3491,69 @@ wait "$_foreign" 2>/dev/null || true
 rm -f "$ADB20_STATE/server.pid"
 unset ADB20_STATE
 
+echo "===== Y21: Android forward proxy keeps request headers ====="
+# The proxy rewrites the absolute request line to origin form. It must keep
+# every header and the blank line; dropping them makes Apache answer 408.
+if python3 - "$REPO" <<'PYPROXY'
+import http.client, http.server, os, socket, subprocess, sys, threading, time
+
+repo = sys.argv[1]
+proxy = os.path.join(repo, ".github/scripts/android/http-proxy.py")
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    timeout = 6
+
+    def do_GET(self):
+        ok = (self.headers.get("X-Test") == "yes"
+              and self.headers.get("Host"))
+        body = b"ok" if ok else b"missing-headers"
+        self.send_response(200 if ok else 400)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+sport = srv.server_address[1]
+
+probe = socket.socket()
+probe.bind(("127.0.0.1", 0))
+pport = probe.getsockname()[1]
+probe.close()
+proc = subprocess.Popen(
+    [sys.executable, proxy, "--bind", "127.0.0.1", "--port", str(pport)],
+    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+)
+try:
+    for _ in range(60):
+        try:
+            c = socket.create_connection(("127.0.0.1", pport), timeout=0.2)
+            c.close()
+            break
+        except OSError:
+            time.sleep(0.1)
+    conn = http.client.HTTPConnection("127.0.0.1", pport, timeout=10)
+    conn.request("GET", "http://127.0.0.1:%d/x" % sport,
+                 headers={"X-Test": "yes"})
+    resp = conn.getresponse()
+    body = resp.read()
+    conn.close()
+    if resp.status != 200 or body != b"ok":
+        print("proxy status=%s body=%r" % (resp.status, body), file=sys.stderr)
+        sys.exit(1)
+finally:
+    proc.terminate()
+    try:
+        proc.wait(timeout=3)
+    except Exception:
+        proc.kill()
+    srv.shutdown()
+PYPROXY
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y21 proxy drops request headers or blank line"; fi
+
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
 grep -qF 'docs/TROUBLESHOOTING.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z README does not link the troubleshooting guide"; }

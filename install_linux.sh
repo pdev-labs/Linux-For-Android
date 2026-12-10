@@ -10579,6 +10579,16 @@ _LFA_UPD_OK=0
 for _lfa_i in 1 2 3; do
     if $UPDATE_CMD; then _LFA_UPD_OK=1; break; fi
     echo "[!] Repository update failed (attempt \$_lfa_i/3)."
+    # A proxy can accept the TCP connection and still fail to fetch (an
+    # upstream timeout shows up as 408). Drop it after the first failure
+    # and try the direct route before giving up.
+    if [ "\$_lfa_i" = "1" ] && \
+       [ -n "\${http_proxy:-}\${HTTP_PROXY:-}\${https_proxy:-}\${HTTPS_PROXY:-}" ]; then
+        echo " -> Retrying without the proxy (it accepted but could not fetch)."
+        unset http_proxy https_proxy all_proxy
+        unset HTTP_PROXY HTTPS_PROXY ALL_PROXY
+        rm -f /etc/apt/apt.conf.d/99-lfa-proxy
+    fi
     [ "\$_lfa_i" -lt 3 ] && sleep 5
 done
 [ "\$_LFA_UPD_OK" = "1" ] || echo "[!] Continuing; package caches may still be usable."

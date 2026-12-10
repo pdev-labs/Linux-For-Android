@@ -69,7 +69,9 @@ tag names, define the order. See the table at the bottom.
   unreachable. A dead forward proxy (for example an `adb reverse` that did
   not take effect on an emulator image) used to mask a working direct
   network and fail every apt call with `Connection failed [IP: ...]` and
-  then `Unable to locate package`.
+  then `Unable to locate package`. A proxy that accepts the connection but
+  cannot fetch (`408 Request Timeout`) is dropped after the first failed
+  repository update and the update is retried direct.
 - The Android CI disk cleanup keeps the NDK on API < 29 jobs. Those jobs
   compile the `lfa-appexec` helper that restores the `inet` group; deleting
   the NDK first made API 24/26 lose network under `run-as`.

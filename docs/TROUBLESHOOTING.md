@@ -1534,8 +1534,10 @@ proot-distro starts guests with a curated environment, so LFA forwards these
 variables with `--env`; apt, pip and npm then use the same proxy as Termux.
 During install the guest probes that proxy once. If it is unreachable, the
 setup script unsets it and uses the direct network instead, so a stale proxy
-does not hide a working connection. Run `lfa status` after changing the proxy
-and restart the desktop.
+does not hide a working connection. If the first repository update fails
+anyway (a proxy that connects but returns `408 Request Timeout`), the update
+is retried without the proxy. Run `lfa status` after changing the proxy and
+restart the desktop.
 
 If you install over SSH, LFA skips `pkg upgrade` because upgrading openssh
 can restart sshd and cut the session mid-install. Set
