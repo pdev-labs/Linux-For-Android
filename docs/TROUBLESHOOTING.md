@@ -1537,6 +1537,10 @@ setup script unsets it and uses the direct network instead, so a stale proxy
 does not hide a working connection. Run `lfa status` after changing the proxy
 and restart the desktop.
 
+If you install over SSH, LFA skips `pkg upgrade` because upgrading openssh
+can restart sshd and cut the session mid-install. Set
+`LFA_FORCE_TERMUX_UPGRADE=1` if you want the upgrade anyway.
+
 ### 9.2 `apt` TLS or clock errors
 
 Symptom: `Release file ... is not valid yet`, certificate errors, or

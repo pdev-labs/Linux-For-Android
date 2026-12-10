@@ -73,6 +73,10 @@ tag names, define the order. See the table at the bottom.
 - The Android CI disk cleanup keeps the NDK on API < 29 jobs. Those jobs
   compile the `lfa-appexec` helper that restores the `inet` group; deleting
   the NDK first made API 24/26 lose network under `run-as`.
+- Installing over SSH no longer runs `pkg upgrade`. Upgrading openssh can
+  restart sshd and drop the session halfway through the install, leaving a
+  half-configured distro. `LFA_FORCE_TERMUX_UPGRADE=1` restores the old
+  behavior.
 - Bridge preparation no longer writes the login profile hook on an
   architecture with no preload shim, and removes a stale hook. A missing
   `.so` used to make every login print a dynamic-loader warning.

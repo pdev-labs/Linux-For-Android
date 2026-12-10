@@ -82,6 +82,12 @@ direct network works. The generated setup script therefore probes the proxy
 from inside the guest once and unsets it when the connection fails. A dead
 proxy then falls back to the direct route instead of failing every apt call.
 
+The scenario runs the installer over SSH. `pkg upgrade` can upgrade openssh
+and restart the daemon, dropping that session halfway through the install, so
+the installer skips the Termux upgrade when `SSH_CONNECTION` is set. The
+bootstrap has already refreshed the packages, and `LFA_FORCE_TERMUX_UPGRADE=1`
+overrides the skip for a deliberate upgrade.
+
 The bootstrap is normally extracted by the Termux app on first launch. Some
 emulator images leave it half-installed (the app process is killed, a native
 library fails to load, or a dialog is never dismissed). The pinned APK also

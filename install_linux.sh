@@ -600,8 +600,15 @@ ensure_dependencies() {
     echo "[*] Updating Termux packages (best effort)..."
     pkg update -y 2>/dev/null || true
     # NOTE: 'pkg upgrade' on EOL Android 5 repos can break things;
-    # run it but never abort on failure.
-    pkg upgrade -y 2>/dev/null || true
+    # run it but never abort on failure. Over SSH it can also upgrade
+    # openssh and restart the daemon, which kills this very session and
+    # leaves the install half-finished. Skip it there; the caller can
+    # upgrade later, or force it with LFA_FORCE_TERMUX_UPGRADE=1.
+    if [ -n "${SSH_CONNECTION:-}" ] && [ "${LFA_FORCE_TERMUX_UPGRADE:-0}" != "1" ]; then
+        echo "[i] Skipping 'pkg upgrade' while running over SSH (it can restart sshd)."
+    else
+        pkg upgrade -y 2>/dev/null || true
+    fi
 
     echo "[*] Installing core dependencies (proot, wget, curl, pulseaudio)..."
     # NOTE: v4.2.0 proot-distro downloads rootfs with 'curl' (not wget)
