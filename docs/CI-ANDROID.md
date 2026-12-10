@@ -56,7 +56,20 @@ with `adb reverse tcp:8899 tcp:8899`, then points Termux and apt at
 network or its resolver, and it avoids the `10.0.2.2` timeouts seen on hosted
 runners. The apt proxy profile also sets `APT::Sandbox::User "root"` so the
 download methods run as the app user, which is the only user Android gives
-socket access to. The guest needs the same proxy: the current proot-distro
+socket access to.
+
+Android 7/8 images need one more step before any of that works. Their
+kernels refuse `socket(AF_INET)` to a process that is not in the `inet`
+group, and `adb shell run-as` clears supplementary groups, so the bootstrap
+failed with `socket (13: Permission denied)` and then `Unable to locate
+package`. Android 10 dropped the kernel check, which is why only API 24/26
+were affected. For API < 29 the harness builds a small `lfa-appexec` helper
+with the runner's NDK, switches adbd to root on the userdebug image, and
+runs Termux as its own uid with `inet` (3003) and `everybody` (9997)
+restored. This is a CI workaround only: a Termux launched from the Android
+launcher already carries those groups.
+
+The guest needs the same proxy: the current proot-distro
 does not inherit Termux's environment, so LFA forwards `http_proxy`,
 `https_proxy`, `all_proxy` and their uppercase forms to every login with
 `--env`. Without that, `apt-get update` exits 0 with empty indexes and the

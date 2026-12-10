@@ -44,6 +44,12 @@ tag names, define the order. See the table at the bottom.
   network now fail with a clear proxy error instead of a 30-minute DNS wait.
   The apt profile also runs download methods as the app user, which is the
   only Android identity with socket access.
+- The Android CI harness bootstraps Termux on Android 7/8 images. Those
+  kernels only allow an AF_INET socket to a process in the `inet` group,
+  and `run-as` drops supplementary groups, so every package install died
+  with `socket (13: Permission denied)` on API 24/26. A small helper built
+  with the runner's NDK re-enters the app uid from a root adbd with the
+  group set restored.
 - Proxy variables exported in Termux now reach the guest. Current
   proot-distro builds start sessions with a curated environment, so LFA
   passes `http_proxy`, `https_proxy`, `all_proxy` (and the uppercase forms)

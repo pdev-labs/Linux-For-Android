@@ -43,6 +43,16 @@ case "${_dns_out:-}" in
         echo "::warning::Emulator DNS is still failing; the Termux bootstrap will retry" ;;
 esac
 
+# Android 7/8 need the app uid with its `inet` group to open sockets; see
+# enable-appexec.sh. Android 10 removed the kernel check. Must run before the
+# `adb reverse` below, because `adb root` restarts adbd and drops mappings.
+if [ "$API" -lt 29 ] && [ "${SCENARIO_TARGET:-google_apis}" != "google_apis_playstore" ]; then
+    if _appexec="$(bash "$HERE/enable-appexec.sh" "$API" "$ARCH")"; then
+        export LFA_APPEXEC="$_appexec"
+        log "Root adbd enabled so Termux keeps the inet group on API $API"
+    fi
+fi
+
 # Host-side proxy: some images never resolve names inside apps, while the
 # host resolver works. Reach it through `adb reverse` on the device loopback:
 # 10.0.2.2 depends on the emulator's user-mode network, which is exactly what
