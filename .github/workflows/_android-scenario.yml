@@ -36,10 +36,18 @@ permissions:
 jobs:
   scenario:
     name: ${{ inputs.name }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+
+      - name: Build bridge preloads for the emulator
+        run: |
+          if [ -x lib/build-bridge-shim.sh ]; then
+            bash lib/build-bridge-shim.sh x86_64 || echo "::warning::x86_64 preload build failed"
+            bash lib/build-bridge-shim.sh i386 || echo "::warning::i386 preload build failed"
+            ls -l lib/prebuilt/
+          fi
 
       - name: Enable KVM
         run: |
@@ -49,6 +57,23 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           sudo usermod -aG kvm "$USER"
           ls -l /dev/kvm
+
+      - name: Pick a DNS server the emulator can reach
+        run: |
+          # 8.8.8.8 is blocked on some hosted runners. Prefer the runner's
+          # own upstream resolver; keep 8.8.8.8 as the fallback.
+          DNS="$(resolvectl status 2>/dev/null \
+            | awk '/DNS Servers:/ {for (i=2; i<=NF; i++) if ($i ~ /^[0-9]+\./) {print $i; exit}}')"
+          if [ -z "$DNS" ]; then
+            for f in /run/systemd/resolve/resolv.conf /etc/resolv.conf; do
+              [ -r "$f" ] || continue
+              DNS="$(awk '$1=="nameserver" {print $2; exit}' "$f" 2>/dev/null)"
+              case "$DNS" in ""|127.*|::1) DNS="" ;; *) break ;; esac
+            done
+          fi
+          [ -n "$DNS" ] || DNS=8.8.8.8
+          echo "Emulator DNS: $DNS,8.8.8.8"
+          echo "EMU_DNS=$DNS,8.8.8.8" >> "$GITHUB_ENV"
 
       - name: Free disk space
         run: |
@@ -66,7 +91,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/termux-apks
-          key: termux-apks-${{ inputs.arch }}-v0.118.3-v0.118.0-x11-1.03.01
+          key: termux-apks-${{ inputs.arch }}-v0.118.3-v0.118.0-x11-1.03.01-default
 
       - name: Run scenario
         uses: reactivecircus/android-emulator-runner@v2
@@ -93,6 +118,7 @@ jobs:
             -no-window -no-snapshot -noaudio -no-boot-anim
             -gpu swiftshader_indirect -camera-back none -camera-front none
             -netdelay none -netspeed full
+            -dns-server ${{ env.EMU_DNS }}
           script: |
             chmod +x .github/scripts/android/*.sh .github/scripts/android/*.py
             bash .github/scripts/android/run-scenario.sh

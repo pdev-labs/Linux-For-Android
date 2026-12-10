@@ -59,6 +59,8 @@ class Scenario:
 
 def arch_for(api: int) -> str:
     # API 23 is the reliable legacy image; use x86. Modern images are x86_64.
+    # API 24 must stay 64-bit: proot 5.1 aborts on i686 guests with an
+    # "IS_IN_SYSENTER" assertion during distro setup.
     return "x86" if api <= 23 else "x86_64"
 
 

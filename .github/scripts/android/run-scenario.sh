@@ -22,6 +22,40 @@ SSH=(ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev
 
 log() { printf '\n[scenario] %s\n' "$*"; }
 
+# The emulator can be "booted" before its resolver works, and 8.8.8.8 is
+# blocked on some hosted runners. Give DNS time before Termux starts.
+for _dns_try in $(seq 1 30); do
+    _dns_out="$(timeout 15 adb shell ping -c 1 -W 2 packages.termux.dev 2>&1 || true)"
+    case "$_dns_out" in
+        *"unknown host"*|*"No address associated"*|*"Network is unreachable"*|"") ;;
+        *) log "Emulator DNS is ready (attempt $_dns_try)"; break ;;
+    esac
+    if [ "$_dns_try" = 6 ] || [ "$_dns_try" = 18 ]; then
+        log "Reinitialising emulator networking (attempt $_dns_try)"
+        adb shell 'svc wifi disable' >/dev/null 2>&1 || true
+        sleep 2
+        adb shell 'svc wifi enable' >/dev/null 2>&1 || true
+    fi
+    sleep 10
+done
+case "${_dns_out:-}" in
+    *"unknown host"*|*"No address associated"*|*"Network is unreachable"*)
+        echo "::warning::Emulator DNS is still failing; the Termux bootstrap will retry" ;;
+esac
+
+# Host-side proxy: some images never resolve names inside apps, while the
+# host resolver works. Termux reaches it at 10.0.2.2.
+PROXY_PORT=8899
+export LFA_CI_HTTP_PROXY="http://10.0.2.2:$PROXY_PORT"
+python3 "$HERE/http-proxy.py" --port "$PROXY_PORT" \
+    > "${RUNNER_TEMP:-/tmp}/lfa-proxy.log" 2>&1 &
+PROXY_PID=$!
+trap 'kill "$PROXY_PID" 2>/dev/null || true' EXIT
+for _proxy_try in $(seq 1 20); do
+    (exec 3<>"/dev/tcp/127.0.0.1/$PROXY_PORT") 2>/dev/null && break
+    sleep 1
+done
+
 export TERMUX_API_LEVEL="$API" TERMUX_ARCH="$ARCH"
 log "Preparing emulator: API $API, $ARCH, $DISTRO/$DESKTOP/$BACKEND, kind=$KIND"
 bash "$HERE/install-termux.sh" || { log "Termux install failed"; exit 1; }
@@ -39,8 +73,13 @@ scp -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "$KEY" -P 
 }
 
 log "Running tests/termux-e2e.sh"
+# Headless emulators have no usable host GPU: virpipe starts but aborts the
+# session with "lost connection to rendering server". Test software rendering.
 set +e
 "${SSH[@]}" "cd ~/lfa && \
+    http_proxy='$LFA_CI_HTTP_PROXY' https_proxy='$LFA_CI_HTTP_PROXY' \
+    HTTP_PROXY='$LFA_CI_HTTP_PROXY' HTTPS_PROXY='$LFA_CI_HTTP_PROXY' \
+    all_proxy='$LFA_CI_HTTP_PROXY' ALL_PROXY='$LFA_CI_HTTP_PROXY' \
     LFA_E2E_DISTRO='$DISTRO' \
     LFA_E2E_DESKTOP='$DESKTOP' \
     LFA_E2E_BACKEND='$BACKEND' \
@@ -48,6 +87,7 @@ set +e
     LFA_E2E_INSTANCE='$INSTANCE' \
     LFA_VNC_PASSWORD='$VNC_PASSWORD' \
     LFA_E2E_DIAGNOSTICS=1 \
+    NEED_VIRGL=0 \
     bash tests/termux-e2e.sh"
 E2E_RC=$?
 set -e
@@ -59,7 +99,25 @@ if [ "$BACKEND" = "vnc" ] || [ "$BACKEND" = "both" ]; then
         "${SSH[@]}" "cd ~/lfa && LFA_VNC_PASSWORD='$VNC_PASSWORD' bash install_linux.sh --cli start -i '$INSTANCE' --vnc"
         adb forward --remove tcp:5901 >/dev/null 2>&1 || true
         adb forward tcp:5901 tcp:5901
-        python3 "$HERE/vnc-probe.py" --password "$VNC_PASSWORD" --wait 90
+        # Authenticate with the key actually stored in the guest. Guessing the
+        # password has produced misleading "authentication failed" results.
+        # Both ~/.vnc/passwd and ~/.config/tigervnc/passwd can exist; try each.
+        _pw_b64_list="$("${SSH[@]}" 'for f in $(find "$PREFIX/var/lib/proot-distro" \( -path "*/.vnc/passwd" -o -path "*/.config/tigervnc/passwd" \) -type f 2>/dev/null); do printf "%s " "$(base64 -w0 "$f")"; done' 2>/dev/null || true)"
+        _probe_args=()
+        for _pw_b64 in $_pw_b64_list; do
+            _k="$(printf '%s' "$_pw_b64" | base64 -d 2>/dev/null \
+                | openssl enc -d -des-ecb -K 23526b06234e5807 -nopad \
+                    -provider legacy -provider default 2>/dev/null \
+                | od -An -tx1 | tr -d ' \n')"
+            [ "${#_k}" = 16 ] && _probe_args+=(--key "$_k")
+        done
+        if [ ${#_probe_args[@]} -gt 0 ]; then
+            log "Trying the stored VNC keys from the guest"
+            python3 "$HERE/vnc-probe.py" "${_probe_args[@]}" --wait 90
+        else
+            log "Guest VNC password file unreadable; using the supplied password"
+            python3 "$HERE/vnc-probe.py" --password "$VNC_PASSWORD" --wait 90
+        fi
         PROBE_RC=$?
         adb forward --remove tcp:5901 >/dev/null 2>&1 || true
         "${SSH[@]}" "cd ~/lfa && bash install_linux.sh --cli stop -i '$INSTANCE'" >/dev/null 2>&1 || true

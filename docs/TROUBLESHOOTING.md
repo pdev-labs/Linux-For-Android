@@ -32,7 +32,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | `Cannot establish any listening sockets` | [§3.1](#31-cannot-establish-any-listening-sockets) |
 | `No distributions installed` | [§3.2](#32-no-distributions-installed) |
 | `Multiple distributions found` / `Choose one with -i NAME` | [§3.10](#310-lfa-needs-an-instance-name) |
-| `start-linux now opens the advanced menu` | [§3.11](#311-the-start-linux-change-notice) |
+| `start-linux opens the start menu` | [§3.11](#311-the-start-linux-change-notice) |
 | `Termux:X11 is still used by another installed distro` | [§3.9](#39-how-do-i-switch-between-termuxx11-and-vnc) |
 | `Termux:X11 requires Android 8 or newer` | [§3.9](#39-how-do-i-switch-between-termuxx11-and-vnc) |
 | Black screen, `Unable to contact settings server` | [§3.3](#33-black-screen-or-unable-to-contact-settings-server) |
@@ -683,11 +683,12 @@ lfa list
 ### 3.11 The `start-linux` change notice
 
 Symptom: every interactive `start-linux` run prints a short notice about
-`linux`, `lfa`, and the advanced menu.
+`linux`, `lfa`, and the start menu.
 
-Why: `start-linux` kept its old behaviour, but the new daily commands are
-`linux` (desktop) and `lfa` (everything else). The notice is shown once per
-interactive classic run so existing users can find them.
+Why: `start-linux` keeps its menu (desktop, terminals, stop, manager, quit),
+but the new daily commands are `linux` (desktop) and `lfa` (everything else).
+The notice is shown once per interactive classic run so existing users can
+find them.
 
 Fix: hide it permanently with `lfa notice off`. `lfa notice on` brings it back,
 and `lfa notice status` reports the current value. For one run use

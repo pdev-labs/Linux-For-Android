@@ -68,7 +68,7 @@ def connect(host: str, port: int, timeout: float = 10.0) -> socket.socket:
     return socket.create_connection((host, port), timeout=timeout)
 
 
-def handshake(sock: socket.socket, password: str) -> tuple[int, int, str]:
+def handshake(sock: socket.socket, password: str, key_hex: str | None = None) -> tuple[int, int, str]:
     version = read_exact(sock, 12)
     if not version.startswith(b"RFB "):
         raise RuntimeError(f"not an RFB server: {version!r}")
@@ -84,7 +84,8 @@ def handshake(sock: socket.socket, password: str) -> tuple[int, int, str]:
     if 2 in types:
         sock.sendall(b"\x02")
         challenge = read_exact(sock, 16)
-        sock.sendall(des_encrypt(vnc_des_key(password), challenge))
+        key = bytes.fromhex(key_hex) if key_hex else vnc_des_key(password)
+        sock.sendall(des_encrypt(key, challenge))
         result = int.from_bytes(read_exact(sock, 4), "big")
         if result != 0:
             raise RuntimeError("VNC authentication failed")
@@ -158,6 +159,8 @@ def main() -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5901)
     parser.add_argument("--password", default="lfaci")
+    parser.add_argument("--key", action="append", default=[],
+                        help="VNC DES key as hex (repeatable); tried before --password")
     parser.add_argument("--wait", type=int, default=60,
                         help="seconds to wait for the server to accept")
     args = parser.parse_args()
@@ -168,6 +171,7 @@ def main() -> int:
     while time.time() < deadline:
         try:
             sock = connect(args.host, args.port)
+            sock.close()
             break
         except OSError as exc:
             last_error = exc
@@ -176,14 +180,28 @@ def main() -> int:
         print(f"FAIL: could not connect to {args.host}:{args.port}: {last_error}", file=sys.stderr)
         return 1
 
-    try:
-        width, height, name = handshake(sock, args.password)
-        pixels = one_update(sock, width, height)
-    except Exception as exc:  # noqa: BLE001 - this is a test probe
-        print(f"FAIL: RFB handshake/update failed: {exc}", file=sys.stderr)
+    candidates: list[str | None] = [k for k in args.key if k]
+    candidates.append(None)  # --password as the final fallback
+    width = height = 0
+    name = ""
+    pixels = b""
+    failure: Exception | None = None
+    for index, key in enumerate(candidates):
+        sock = connect(args.host, args.port)
+        try:
+            width, height, name = handshake(sock, args.password, key)
+            pixels = one_update(sock, width, height)
+        except Exception as exc:  # noqa: BLE001 - this is a test probe
+            failure = exc
+            continue
+        finally:
+            sock.close()
+        if index:
+            print(f"Authenticated with key {index + 1}/{len(candidates)}")
+        break
+    else:
+        print(f"FAIL: RFB handshake/update failed: {failure}", file=sys.stderr)
         return 1
-    finally:
-        sock.close()
 
     unique, mean = analyse(pixels)
     print(f"RFB desktop: {width}x{height}, name={name!r}, unique colours={unique}, mean={mean:.1f}")

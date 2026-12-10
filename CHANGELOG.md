@@ -11,6 +11,44 @@ The current line restarted at `v1.5.0` in October 2026 and continues upward.
 `v1.6.1` is newer than `v4.6.0` despite the smaller number. Git tag dates, not
 tag names, define the order. See the table at the bottom.
 
+## [Unreleased]
+
+### Added
+
+- Guest `/proc` and `/dev` bridge. `lfa bridge` keeps proot-distro's
+  per-container `/dev/shm` (mode 1777), binds synthetic `/proc`
+  memory/CPU/swap/boot-id/hostname files,
+  and preloads a freestanding shim that fixes `/proc/thread-self/*`,
+  `/proc/self/root`, mount tables, and cgroup paths.
+  `lfa bridge status`, `doctor`, `flags`, `ps`, `on`, and `off` expose the
+  state. The bridge is a compatibility view, not a kernel feature; FUSE,
+  render nodes, PID namespaces, and raw DRM ioctls keep their honest
+  fallbacks.
+- The `start-linux` start menu now includes stop-the-desktop, the full
+  manager menu, and quit, so leaving no longer needs Ctrl-C. `lfa menu`
+  opens the manager directly, and the one-time notice describes the menu
+  that actually appears.
+
+### Fixed
+
+- Bridge preparation no longer writes the login profile hook on an
+  architecture with no preload shim, and removes a stale hook. A missing
+  `.so` used to make every login print a dynamic-loader warning.
+- The Android CI harness follows Termux:X11's renamed nightly APK
+  (`termux-x11-default-release.apk`), so API 26+ scenarios install it
+  again instead of failing on a 404.
+- The Android CI harness extracts the Termux bootstrap on the runner and
+  copies it in through `run-as`. Older emulator images (API 24 x86,
+  API 26) fail the app's first-launch extraction and have no `unzip`
+  applet in toybox, which used to leave those scenarios dead.
+- The Android CI harness pushes its bootstrap script and runs it by path.
+  Piping it to `bash -s` through `adb exec-out` gave bash a tty, so it
+  opened an interactive prompt and every scenario stalled at 90 minutes.
+- The Android CI harness requests software rendering (`NEED_VIRGL=0`),
+  and CLI installs honor that value. Emulator GPUs cannot run VirGL's
+  virpipe, so Xvnc aborted with `lost connection to rendering server`
+  instead of starting the desktop.
+
 ## [2.0.0-alpha] - 2026-12-07
 
 This is the first alpha of the 2.0 line. It is not the old `v2.0.0` tag from

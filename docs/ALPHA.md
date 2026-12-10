@@ -107,6 +107,31 @@ lfa storage status -i NAME
 guest with proot-distro's `--isolated` mode and adds back only the enabled
 binds.
 
+### Guest `/proc` and `/dev` bridge
+
+```bash
+lfa bridge status
+lfa bridge doctor
+lfa bridge flags ubuntu
+lfa bridge ps ubuntu
+```
+
+The bridge keeps proot-distro's per-container `/dev/shm` (mode 1777) and
+binds synthetic `/proc` memory, CPU, swap, boot-id, and hostname files. A small
+freestanding preload fixes `/proc/thread-self/{exe,cwd,root}` and
+`/proc/self/root`, and serves guest-sized `mounts`, `mountinfo`, and `cgroup`
+files. Login shells get the environment from
+`/etc/profile.d/zzz-lfa-bridge.sh`; `start-linux` and `terminal-linux` inject
+it into the guest command because proot-distro v5 drops `LD_PRELOAD` from
+`-e`.
+
+This is a compatibility view, not a kernel feature. FUSE and a DRM render
+node are not faked. AppImages are extracted, squashfs images use
+`unsquashfs`/`rdsquashfs`, GL uses VirGL, VA-API uses MediaCodec, and
+Vulkan/OpenCL fall back to lavapipe/pocl. Static binaries and Go programs that
+bypass libc keep the host `/proc` view; PID namespaces, FUSE mounts, and raw
+DRM ioctls still need kernel support Android does not expose.
+
 ## Verify
 
 ```bash
@@ -114,6 +139,7 @@ lfa --version
 lfa gpu status -i NAME
 lfa codec status --probe
 lfa web status
+lfa bridge status NAME
 ```
 
 The version should say `Linux for Android Manager 2.0.0-alpha`. GPU status

@@ -113,7 +113,11 @@ adb shell settings put global animator_duration_scale 0 >/dev/null 2>&1 || true
 adb shell am start -W -n com.termux/.app.TermuxActivity 2>&1 | sed 's/^/[termux] /' || true
 
 bootstrap_ready() {
-    adb shell run-as com.termux test -x /data/data/com.termux/files/usr/bin/bash >/dev/null 2>&1
+    # Just check that the file exists. Executing bash through run-as made
+    # bash fail with a non-zero status on some images (its cwd is in a path
+    # the runas domain cannot search), which is not a bootstrap problem.
+    adb shell run-as com.termux ls /data/data/com.termux/files/usr/bin/bash \
+        >/dev/null 2>&1
 }
 
 # The app normally extracts the bundled bootstrap on first launch. Some
@@ -123,35 +127,48 @@ bootstrap_ready() {
 # instead of leaving the whole scenario dead.
 manual_bootstrap() {
     local _zip="$CACHE/bootstrap-$ARCH.zip"
+    local _tree="$CACHE/bootstrap-$ARCH"
     local _script="$CACHE/lfa-bootstrap.sh"
+    command -v unzip >/dev/null 2>&1 || {
+        echo "host unzip is required for the bootstrap fallback" >&2
+        return 1
+    }
     if [ ! -s "$_zip" ]; then
         unzip -p "$APK" "lib/$ARCH/libtermux-bootstrap.so" > "$_zip" 2>/dev/null || return 1
     fi
     [ -s "$_zip" ] || return 1
+    # Extract on the runner. The system images that fail the app's own
+    # extraction are the same old ones whose toybox has no unzip: API 24
+    # (x86) and API 26 lacked it, so the on-device fallback could never
+    # produce bin/bash. Push a plain tree instead.
+    if [ ! -f "$_tree/bin/bash" ]; then
+        rm -rf "$_tree"
+        mkdir -p "$_tree"
+        # The bundled .so is an ELF header followed by the zip; unzip warns
+        # about the extra bytes and exits non-zero even when extraction is
+        # complete, so check the result rather than the status.
+        unzip -q "$_zip" -d "$_tree" 2>/dev/null || true
+    fi
+    [ -f "$_tree/bin/bash" ] || {
+        echo "could not extract the bundled bootstrap on this runner" >&2
+        return 1
+    }
     adb shell am force-stop com.termux >/dev/null 2>&1 || true
-    adb push "$_zip" /data/local/tmp/lfa-bootstrap.zip >/dev/null || return 1
+    adb shell rm -rf /data/local/tmp/lfa-bootstrap-tree >/dev/null 2>&1 || true
+    adb shell mkdir -p /data/local/tmp/lfa-bootstrap-tree >/dev/null || return 1
+    # The trailing /. copies the contents, not a nested bootstrap-$ARCH dir.
+    adb push "$_tree"/. /data/local/tmp/lfa-bootstrap-tree/ >/dev/null || return 1
     cat > "$_script" <<'SH'
 #!/system/bin/sh
 set -e
 FILES=/data/data/com.termux/files
 STAGE=$FILES/usr-staging
-ZIP=/data/local/tmp/lfa-bootstrap.zip
+SRC=/data/local/tmp/lfa-bootstrap-tree
 rm -rf "$STAGE" "$FILES/usr"
 mkdir -p "$STAGE" "$FILES/home"
+cp -R "$SRC"/. "$STAGE"/
+[ -f "$STAGE/bin/bash" ] || { echo "bootstrap copy did not produce bin/bash" >&2; exit 1; }
 cd "$STAGE"
-# The bundled .so is an ELF header followed by the zip; unzip warns about
-# the extra bytes and exits non-zero even when extraction is complete.
-if [ -x /system/bin/unzip ]; then
-    /system/bin/unzip -q "$ZIP" || true
-elif [ -x /system/xbin/unzip ]; then
-    /system/xbin/unzip -q "$ZIP" || true
-elif [ -x /system/bin/toybox ]; then
-    /system/bin/toybox unzip -q "$ZIP" || true
-else
-    echo "no unzip binary on this image" >&2
-    exit 1
-fi
-[ -f bin/bash ] || { echo "bootstrap extraction did not produce bin/bash" >&2; exit 1; }
 if [ -f SYMLINKS.txt ]; then
     while IFS= read -r line; do
         [ -n "$line" ] || continue
@@ -170,6 +187,11 @@ chmod 700 bin/* 2>/dev/null || true
 [ -f etc/termux/bootstrap/termux-bootstrap-second-stage.sh ] && \
     chmod 700 etc/termux/bootstrap/termux-bootstrap-second-stage.sh
 mv "$STAGE" "$FILES/usr"
+# The app's installer runs this with the Termux prefix on PATH; our adb
+# shell does not. Without it dpkg is "command not found" and set -e kills
+# the second stage before it finishes.
+PATH="$FILES/usr/bin" LD_LIBRARY_PATH="$FILES/usr/lib" \
+TERMUX_PACKAGE_MANAGER=apt \
 PREFIX=$FILES/usr HOME=$FILES/home TMPDIR=$FILES/usr/tmp TERMUX_PREFIX=$FILES/usr \
     "$FILES/usr/bin/bash" "$FILES/usr/etc/termux/bootstrap/termux-bootstrap-second-stage.sh" || true
 SH
@@ -179,7 +201,7 @@ SH
 }
 
 echo "Waiting for the Termux bootstrap..."
-for _i in $(seq 1 120); do
+for _i in $(seq 1 60); do
     if bootstrap_ready; then
         echo "Termux bootstrap is ready."
         adb shell am force-stop com.termux >/dev/null 2>&1 || true
@@ -188,7 +210,7 @@ for _i in $(seq 1 120); do
     sleep 2
 done
 
-echo "Termux bootstrap did not appear within 240 seconds; installing the bundled copy." >&2
+echo "Termux bootstrap did not appear within 120 seconds; installing the bundled copy." >&2
 if manual_bootstrap; then
     echo "Termux bootstrap installed from the APK."
     adb shell am force-stop com.termux >/dev/null 2>&1 || true

@@ -50,6 +50,12 @@ if [ -f "$LFA_DIR/lib/lfa-gpu-compute.sh" ]; then
     . "$LFA_DIR/lib/lfa-gpu-compute.sh"
 fi
 
+# Guest /proc and /dev compatibility bridges (`lfa bridge`). Definitions only.
+if [ -f "$LFA_DIR/lib/lfa-bridge.sh" ]; then
+    # shellcheck source=lib/lfa-bridge.sh
+    . "$LFA_DIR/lib/lfa-bridge.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -638,10 +644,19 @@ ensure_dependencies() {
 # login dies with "unknown option '--sysvipc'". Opt out when needed.
 # Detection is file-based (no execution), safe on modern builds too:
 # v5+ pkg builds keep working untouched.
-pd_login_flags() {
+pd_login_flags() {  # [instance]; prints proot-distro login flags
+    local _inst="${1:-${INSTANCE_NAME:-${CLI_INSTANCE:-}}}" _rootfs
     if command -v proot >/dev/null 2>&1 && ! lfa_match "$(proot --help 2>&1)" 'sysvipc'; then
         if [ -f "$PREFIX/bin/proot-distro" ] && grep -q "no-sysvipc" "$PREFIX/bin/proot-distro" 2>/dev/null; then
             echo "--no-sysvipc"
+        fi
+    fi
+    # The /proc bridge needs an existing guest. Skip it while installing a
+    # fresh rootfs; there is nothing to prepare yet.
+    if [ -n "$_inst" ] && declare -F lfa_bridge_flags >/dev/null 2>&1; then
+        _rootfs="$(pd_rootfs "$_inst" 2>/dev/null || true)"
+        if [ -n "$_rootfs" ] && [ -d "$_rootfs/etc" ]; then
+            lfa_bridge_flags "$_inst" "$_rootfs" 2>/dev/null || true
         fi
     fi
 }
@@ -1534,6 +1549,7 @@ Usage: lfa <command> [options]
   list (ls, l)             list installed distributions
   status                   show backend and autostart state
   start (desktop)          start the desktop
+  menu (manager)           open the full interactive manager menu
   shell (sh)               open a terminal
   stop                     stop the desktop
   switch (sw)              change backend and optionally remove old packages
@@ -1551,6 +1567,7 @@ Usage: lfa <command> [options]
   web                      share the desktop with a browser on the LAN
   codec                    hardware video decode with Android MediaCodec
   gpu                      GPU acceleration for the desktop (VirGL)
+  bridge                   guest /proc and /dev compatibility bridges
   appimage (app, ai)       extract and run an AppImage
   run                      run an AppImage once without installing it
   diagnostics (diag)       write a support bundle
@@ -6291,7 +6308,9 @@ lfa_cli_install() {
     TIMEZONE="$_tz"; HOSTNAME="$_host"; PSTYLE="minimal"; COLOR_MODE="light"
     RESOLUTION="${LFA_RESOLUTION:-1280x720}"
     APP_CHOICES="$_software_choices"
-    NEED_VIRGL=1; [ "$IS_LEGACY" = "1" ] && NEED_VIRGL=0
+    # Respect an explicit NEED_VIRGL=0 (headless CI, emulators without a
+    # working host GPU). Legacy devices still force it off.
+    NEED_VIRGL="${NEED_VIRGL:-1}"; [ "$IS_LEGACY" = "1" ] && NEED_VIRGL=0
     [ "$_de" = "none" ] && NEED_VIRGL=0
     DO_AUTOSTART=0; AUTOSTART_SERVER="none"
     if [ -n "$_auto" ] && [ "$_auto" != "none" ]; then
@@ -6408,6 +6427,14 @@ lfa_cli() {
                 esac
             done
             exec "$PREFIX/bin/start-linux" "${_a[@]}" ;;
+        menu|manager)
+            if [ ! -t 0 ]; then
+                echo "lfa menu needs an interactive terminal." >&2
+                return 2
+            fi
+            LFA_CLI_MODE=0
+            show_menu
+            ;;
         shell)
             local _mode="user" _inst=""
             while [ $# -gt 0 ]; do
@@ -6458,6 +6485,7 @@ lfa_cli() {
         web) lfa_cli_web "$@" ;;
         codec) lfa_cli_codec "$@" ;;
         gpu) lfa_cli_gpu "$@" ;;
+        bridge) lfa_bridge_cmd "$@" ;;
         run) lfa_appimage_run "$@" ;;
         update)
             while [ $# -gt 0 ]; do case "$1" in -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;; *) echo "Unknown option: $1" >&2; return 2 ;; esac; done
@@ -8752,6 +8780,10 @@ EOF
         cp -f "$LFA_DIR/lib/lfa-codec.sh" "$PREFIX/bin/lfa-codec.sh" 2>/dev/null || true
         chmod +x "$PREFIX/bin/lfa-codec.sh" 2>/dev/null || true
     fi
+    if [ -f "$LFA_DIR/lib/lfa-bridge.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-bridge.sh" "$PREFIX/bin/lfa-bridge.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-bridge.sh" 2>/dev/null || true
+    fi
     echo "[*] Generating Universal Quick-Launch Scripts..."
     cat << 'EOF' > $PREFIX/bin/start-linux
 #!/bin/bash
@@ -8825,12 +8857,12 @@ if [ "$DESKTOP_ONLY" != "1" ] && [ "$NO_NOTICE" != "1" ] && \
    [ "${LFA_NO_NOTICE:-0}" != "1" ] && [ "${START_NOTICE:-1}" != "0" ] && \
    [ -t 0 ] && [ -t 1 ]; then
     printf '%s\n' "" >&2
-    printf '  [i] start-linux now opens the advanced menu.\n' >&2
+    printf '  [i] start-linux opens the start menu.\n' >&2
     printf '\n' >&2
     printf '      For daily use:\n' >&2
     printf '        linux              start the desktop\n' >&2
     printf '        lfa shell          open a terminal\n' >&2
-    printf '        lfa switch vnc     change backend\n' >&2
+    printf '        lfa menu           open the full manager menu\n' >&2
     printf '        lfa help           list all commands\n' >&2
     printf '\n' >&2
     printf '      Disable this notice: lfa notice off\n' >&2
@@ -8925,8 +8957,62 @@ if [ -n "${LFA_USB_PRELOAD:-}" ] && [ -n "${LFA_USB_MAP:-}" ]; then
     USB_WRAP="export LD_PRELOAD=$LFA_USB_PRELOAD; export LFA_USB_MAP=$LFA_USB_MAP; "
 fi
 
+# /proc bridge: static binds plus an env wrapper after the `--` separator.
+# proot-distro v5 drops LD_PRELOAD from -e, so the wrapper is set on the
+# guest command itself.
+BRIDGE_BIND=()
+BRIDGE_ENV=()
+if [ -f "$PREFIX/bin/lfa-bridge.sh" ]; then
+    . "$PREFIX/bin/lfa-bridge.sh"
+    while IFS= read -r _bf; do [ -n "$_bf" ] && BRIDGE_BIND+=("$_bf"); done \
+        < <(lfa_bridge_flags "$INSTANCE_NAME" "$(lfa_rootfs "$INSTANCE_NAME")")
+    _brf="$(lfa_rootfs "$INSTANCE_NAME")"
+    if [ -f "$_brf$LFA_BRIDGE_PRELOAD_GUEST" ]; then
+        BRIDGE_ENV=(env "LD_PRELOAD=$LFA_BRIDGE_PRELOAD_GUEST" \
+            "LFA_BRIDGE_ENABLE=1" \
+            "LFA_BRIDGE_DIR=/tmp/lfa-bridge/$INSTANCE_NAME" \
+            "LFA_BRIDGE_ROOTFS=$_brf" \
+            "LFA_BRIDGE_INSTANCE=$INSTANCE_NAME")
+    fi
+    unset _brf
+fi
+
 pd_login() {
-    proot-distro login "${USB_BIND[@]}" "$@"
+    local -a _args=("$@") _out=() _seen=0 _added=0 _a
+    for _a in "${_args[@]}"; do
+        if [ "$_seen" = "1" ]; then
+            if [ "$_added" = "0" ] && [ ${#BRIDGE_ENV[@]} -gt 0 ]; then
+                _out+=("${BRIDGE_ENV[@]}")
+                _added=1
+            fi
+            _out+=("$_a")
+        else
+            _out+=("$_a")
+            [ "$_a" = "--" ] && _seen=1
+        fi
+    done
+    proot-distro login "${BRIDGE_BIND[@]}" "${USB_BIND[@]}" "${_out[@]}"
+}
+
+# Start-menu actions that are not a login: stop the running desktop, or hand
+# over to the full manager menu (install, update, backup, repair).
+stop_menu_session() {
+    if [ -x "$PREFIX/bin/stop-linux" ]; then
+        "$PREFIX/bin/stop-linux" -i "$DISTRO"
+    else
+        echo "stop-linux is missing; re-run install_linux.sh." >&2
+    fi
+    exit 0
+}
+open_manager_menu() {
+    if [ -x "$PREFIX/bin/lfa" ]; then
+        exec "$PREFIX/bin/lfa" menu
+    elif [ -f "$PREFIX/lib/linux-for-android/install_linux.sh" ]; then
+        exec bash "$PREFIX/lib/linux-for-android/install_linux.sh" --menu
+    else
+        echo "Manager runtime is missing; re-run install_linux.sh." >&2
+        exit 1
+    fi
 }
 
 # GUI installs can boot the full desktop or drop straight to a shell.
@@ -8989,6 +9075,9 @@ elif [ "$SERVER" = "both" ]; then
     echo "2) Full desktop with VNC"
     echo "3) Root terminal only (no display/audio servers)"
     echo "4) User terminal only (no display/audio servers)"
+    echo "5) Stop the running desktop"
+    echo "6) Manager menu (install, update, backup)"
+    echo "7) Quit"
     if [ -n "$LAST_SERVER" ]; then
         if [ "$LAST_SERVER" = "x11" ]; then
             _last_choice="1"
@@ -8997,16 +9086,19 @@ elif [ "$SERVER" = "both" ]; then
             _last_choice="2"
             _last_label="VNC"
         fi
-        read -p "Select [1-4] (default: $_last_label): " MODE_CHOICE
+        read -p "Select [1-7] (default: $_last_label): " MODE_CHOICE
         [ -z "$MODE_CHOICE" ] && MODE_CHOICE="$_last_choice"
     else
-        read -p "Select [1-4]: " MODE_CHOICE
+        read -p "Select [1-7]: " MODE_CHOICE
     fi
     case "$MODE_CHOICE" in
         1) SERVER="x11" ;;
         2) SERVER="vnc" ;;
         3) MODE="root" ;;
         4) MODE="user" ;;
+        5) stop_menu_session ;;
+        6) open_manager_menu ;;
+        7|q|Q|quit|exit) exit 0 ;;
         *)
             echo "Invalid selection."
             exit 1
@@ -9018,17 +9110,40 @@ elif [ "$SERVER" == "x11" ] || [ "$SERVER" == "vnc" ]; then
     echo "1) Start full desktop (default)"
     echo "2) Root terminal only (no display/audio servers)"
     echo "3) User terminal only (no display/audio servers)"
-    read -p "Select [1-3]: " MODE_CHOICE
-    if [ "$MODE_CHOICE" == "2" ]; then MODE="root"
-    elif [ "$MODE_CHOICE" == "3" ]; then MODE="user"
-    fi
+    echo "4) Stop the running desktop"
+    echo "5) Manager menu (install, update, backup)"
+    echo "6) Quit"
+    read -p "Select [1-6]: " MODE_CHOICE
+    case "$MODE_CHOICE" in
+        ""|1) ;;
+        2) MODE="root" ;;
+        3) MODE="user" ;;
+        4) stop_menu_session ;;
+        5) open_manager_menu ;;
+        6|q|Q|quit|exit) exit 0 ;;
+        *)
+            echo "Invalid selection."
+            exit 1
+            ;;
+    esac
 else
     echo ""
     echo "No desktop installed (CLI only)."
     echo "1) Root terminal (default, admin)"
     echo "2) User terminal ('$X11_USER' account)"
-    read -p "Select [1-2]: " MODE_CHOICE
-    if [ "$MODE_CHOICE" == "2" ]; then MODE="user"; else MODE="root"; fi
+    echo "3) Manager menu (install, update, backup)"
+    echo "4) Quit"
+    read -p "Select [1-4]: " MODE_CHOICE
+    case "$MODE_CHOICE" in
+        ""|1) MODE="root" ;;
+        2) MODE="user" ;;
+        3) open_manager_menu ;;
+        4|q|Q|quit|exit) exit 0 ;;
+        *)
+            echo "Invalid selection."
+            exit 1
+            ;;
+    esac
 fi
 
 fi
@@ -9215,6 +9330,9 @@ else
     lfa_conf() { echo "$(lfa_rootfs "$1")/etc/termux-linux-manager.conf"; }
     lfa_clear_stale_x1() { local _p=999999; [ -f "$PREFIX/tmp/.X1-lock" ] && _p=$(tr -dc '0-9' < "$PREFIX/tmp/.X1-lock" 2>/dev/null); [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && return 0; rm -f "$PREFIX/tmp/.X11-unix/X1" "$PREFIX/tmp/.X1-lock" 2>/dev/null; }
 fi
+if [ -f "$PREFIX/bin/lfa-bridge.sh" ]; then
+    . "$PREFIX/bin/lfa-bridge.sh"
+fi
 EXPLICIT_INSTANCE=0
 PRESELECT_INSTANCE=""
 STOP_ALL=0
@@ -9386,6 +9504,9 @@ if [ -f "$PREFIX/bin/lfa-codec.sh" ]; then
     . "$PREFIX/bin/lfa-codec.sh"
     lfa_codec_stop >/dev/null 2>&1 || true
 fi
+if declare -F lfa_bridge_cleanup >/dev/null 2>&1; then
+    lfa_bridge_cleanup "$DISTRO" 2>/dev/null || true
+fi
 sleep 2
 lfa_clear_stale_x1
 EOF
@@ -9486,6 +9607,23 @@ fi
 DISTRO="$INSTANCE_NAME"
 TERM_USER="${USER_NAME:-${LINUX_USER:-user}}"
 
+BRIDGE_BIND=()
+BRIDGE_ENV=()
+if [ -f "$PREFIX/bin/lfa-bridge.sh" ]; then
+    . "$PREFIX/bin/lfa-bridge.sh"
+    while IFS= read -r _bf; do [ -n "$_bf" ] && BRIDGE_BIND+=("$_bf"); done \
+        < <(lfa_bridge_flags "$INSTANCE_NAME" "$(lfa_rootfs "$INSTANCE_NAME")")
+    _brf="$(lfa_rootfs "$INSTANCE_NAME")"
+    if [ -f "$_brf$LFA_BRIDGE_PRELOAD_GUEST" ]; then
+        BRIDGE_ENV=(env "LD_PRELOAD=$LFA_BRIDGE_PRELOAD_GUEST" \
+            "LFA_BRIDGE_ENABLE=1" \
+            "LFA_BRIDGE_DIR=/tmp/lfa-bridge/$INSTANCE_NAME" \
+            "LFA_BRIDGE_ROOTFS=$_brf" \
+            "LFA_BRIDGE_INSTANCE=$INSTANCE_NAME")
+    fi
+    unset _brf
+fi
+
 NO_SYSVIPC=""
 if ! proot --help 2>&1 | grep -q "sysvipc"; then
     if [ -f "$PREFIX/bin/proot-distro" ] && grep -q "no-sysvipc" "$PREFIX/bin/proot-distro" 2>/dev/null; then
@@ -9510,15 +9648,15 @@ if declare -F lfa_storage_args >/dev/null 2>&1; then
 fi
 if [ "$TERM_CHOICE" == "2" ]; then
     if [ -n "$USB_WRAP" ]; then
-        proot-distro login $NO_SYSVIPC "${USB_BIND[@]}" $DISTRO --user "$TERM_USER" --shared-tmp -- bash -c "${USB_WRAP}exec /bin/bash -l"
+        proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" $DISTRO --user "$TERM_USER" --shared-tmp -- "${BRIDGE_ENV[@]}" bash -c "${USB_WRAP}exec /bin/bash -l"
     else
-        proot-distro login $NO_SYSVIPC "${USB_BIND[@]}" $DISTRO --user "$TERM_USER" --shared-tmp -- /bin/bash -l
+        proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" $DISTRO --user "$TERM_USER" --shared-tmp -- "${BRIDGE_ENV[@]}" /bin/bash -l
     fi
 else
     if [ -n "$USB_WRAP" ]; then
-        proot-distro login $NO_SYSVIPC "${USB_BIND[@]}" $DISTRO --shared-tmp -- bash -c "${USB_WRAP}exec /bin/bash -l"
+        proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" $DISTRO --shared-tmp -- "${BRIDGE_ENV[@]}" bash -c "${USB_WRAP}exec /bin/bash -l"
     else
-        proot-distro login $NO_SYSVIPC "${USB_BIND[@]}" $DISTRO --shared-tmp -- /bin/bash -l
+        proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" $DISTRO --shared-tmp -- "${BRIDGE_ENV[@]}" /bin/bash -l
     fi
 fi
 EOF
@@ -10973,6 +11111,12 @@ case "${1:-}" in
         export LFA_CLI_MODE
         detect_environment
         lfa_cli "$@"
+        exit $? ;;
+    --menu)
+        shift
+        LFA_CLI_MODE=0
+        detect_environment
+        show_menu
         exit $? ;;
 esac
 
