@@ -1,6 +1,34 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=881 FAIL=0`.
+> Current development suite: `PASS=1246 FAIL=0`.
+
+## adb control, 2026-12-10
+
+Host verification of `lfa adb` with fake `adb` and `proot-distro`, so the
+complete command path runs without a phone. The Wireless debugging dialog, a
+real pairing code, a rotated port, and OEM loopback behaviour still need a
+real device; do not claim them before that run.
+
+| Check | Result |
+|---|---|
+| Host suite (`./tests/test-all.sh`) | `PASS=1246 FAIL=0` |
+| Pairing | six-digit code accepted; invalid port and code rejected with exit 2 |
+| Saved state | host, connect port, serial, and flags in `~/.config/lfa/adb.conf`, mode 0600 in a 0700 directory; code never written |
+| Connect/reconnect | saved port works twice; reconnect after the device file disappears; mDNS fallback |
+| Status | adb version, device, SDK, shell uid 2000, and guest state |
+| Shell helpers | `lfa adb shell id` and `repl` select the saved serial |
+| Guest enable | distro adb reused, `/etc/profile.d/zzz-lfa-adb.sh` plus a single guarded `~/.bashrc` block, key copied with mode 0600 |
+| Guest disable | hooks and key removed, package kept; `--purge` asks first, refuses non-interactive without `LFA_ASSUME_YES=1`, then removes the package |
+| Client gate | guest adb 1.0.40 refused before hooks; Termux server is 1.0.41 |
+| Package mapping | Debian/Ubuntu/Kali use `adb`; Fedora/openSUSE/Arch/Void/Alpine use `android-tools`; `ID_LIKE=debian` maps to `debian` |
+| Storage bridge | `lfa storage data status` uses the saved wireless serial instead of assuming `127.0.0.1:5555` |
+| Real Wireless debugging | **not yet run**; Android 11+ pairing and guest adb need a phone |
+
+Package data checked at the same time: Termux `android-tools` 37.0.1 and the
+Debian bullseye/bookworm/trixie and Ubuntu 22.04/24.04 packages all report adb
+1.0.41, so their `ADB_SERVER_VERSION` is 41. A 1.0.40 client compares against
+41, kills the Termux server, and then fails to start a replacement on a remote
+socket. That is why `guest on` refuses it.
 
 ## USB bridge, 2026-11-18
 

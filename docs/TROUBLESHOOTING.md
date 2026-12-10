@@ -77,6 +77,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | Which update command should I use? | [§11.1](#111-manager-update-distro-update-or-menu-12) |
 | Everything is broken, how do I recover? | [§12](#12-recovery-ladder) |
 | I need to report this | [§13](#13-reporting-a-bug) |
+| `lfa adb`: no device, offline, authenticate, or guest sees nothing | [§14](#14-adb-and-wireless-debugging) |
 
 ## 1. Collect evidence first
 
@@ -1735,6 +1736,51 @@ Include:
 Security problems go through [SECURITY.md](../SECURITY.md), never a public
 issue. Known limitations and their status are in [issues.md](../issues.md);
 please check there before filing a duplicate.
+
+## 14. adb and Wireless debugging
+
+`lfa adb` keeps the real adb server in Termux and pairs it with the phone's
+own Wireless debugging on Android 11+. `lfa adb guest on` makes a distro adb
+a client of that server. The full command set is in
+[ADB.md](ADB.md); these are the failures.
+
+**`adb: no devices/emulators found`.** Run `lfa adb status`. A saved port with
+no device means Wireless debugging was toggled or the phone rebooted. Open it
+and run `lfa adb reconnect`. If the port changed, pair again with a fresh
+code.
+
+**`device offline`.** The saved port points at a stale session, or the key no
+longer matches. Turn Wireless debugging off and on, run `lfa adb pair` with
+the new pairing and connect ports, then check `adb devices`.
+
+**`failed to authenticate to 127.0.0.1:PORT`.** The phone does not trust this
+phone's adb key, usually after clearing Termux data or restoring a backup.
+Pair again and accept the key if Android asks.
+
+**`Connection refused` on the saved port.** Wireless debugging is off or the
+port rotated. `lfa adb doctor` checks the saved TCP port, the device state,
+and the guest hooks. `lfa adb doctor --fix` restarts the server and reconnects;
+it does not turn Wireless debugging back on for you.
+
+**The guest says `no devices` but Termux works.** Open a new desktop terminal
+so `/etc/profile.d/zzz-lfa-adb.sh` loads, or run
+`export ADB_SERVER_SOCKET=tcp:127.0.0.1:5037`. Check `lfa adb guest status`.
+If the guest client is 1.0.40 or older, `guest on` refuses it: a mismatched
+client kills the newer server. Use a newer distro package or set
+`LFA_ADB_ALLOW_OLD_CLIENT=1` only if you accept the restart.
+
+**`adb server version doesn't match this client`.** Same cause. Do not run a
+second server in the guest. Update the guest package, or let the Termux side
+own port 5037 and use the distro adb only as a client.
+
+**Pairing works but connecting does not.** The pairing port and the connect
+port are different numbers. Some OEMs block same-phone loopback; pass the
+phone's LAN IP to `lfa adb pair --host` and connect to that address.
+
+**`adb shell` says `uid=2000`.** That is correct. adb shell is the Android
+shell user, not root, even when the proot guest shows root inside Linux.
+Gradle, the Studio debugger, Layout Inspector, and the profiler are not adb
+features and remain unavailable.
 
 ## Appendix A: command cheat sheet
 

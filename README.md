@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1179` checks with 0 failures. The same suite runs on the
+> The test suite runs `1246` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -412,6 +412,10 @@ as experimental only.
   `tty` provides `/dev/ttyUSB0` for serial tools, `flash` runs esptool in the
   guest, `watch` reports hotplug, and `exec DEV -- CMD` passes the raw
   descriptor in `TERMUX_USB_FD`.
+- `lfa adb` pairs the phone with its own Wireless debugging, then leaves the
+  real adb command working in Termux. `lfa adb guest on` installs a distro
+  adb and points it at the Termux server, so the desktop terminal can install
+  APKs and read logcat without a PC.
 
 ### Portability and convenience
 
@@ -528,6 +532,7 @@ is accepted.
 | `lfa remove` (`rm`) | delete a distribution (`-y` skips the question) |
 | `lfa compat` (`cx`) | list, explain, enable, or disable compatibility shims |
 | `lfa android` | check, install, test, and enable the Termux:API bridge |
+| `lfa adb` | pair Wireless debugging, reconnect, and use real adb in Termux or the guest |
 | `lfa usb` | list, scan, attach, tty, flash, and exec real USB devices through Termux:API |
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
@@ -558,6 +563,9 @@ lfa autostart vnc -i ubuntu
 lfa install --distro debian --desktop xfce4 --software python,git,htop -i dev
 lfa compat list
 lfa android test
+lfa adb setup
+lfa adb status
+lfa adb guest on -i ubuntu
 lfa usb status
 lfa usb scan
 lfa usb enable -i ubuntu
@@ -673,6 +681,36 @@ stays available for the raw descriptor in `TERMUX_USB_FD`.
 proot cannot create device nodes, so the node comes from the preload. Kernel
 drivers, USB audio and printer queues therefore still do not attach. The full model, requirements, security notes, and troubleshooting
 are in [docs/USB.md](docs/USB.md).
+
+### Android adb control
+
+`lfa adb` makes the phone its own adb host: the real adb server runs in
+Termux and talks to the phone's Wireless debugging, so `adb` works without a
+PC. The Linux desktop can use the same server through its own distro adb.
+
+```bash
+lfa adb setup                   # install adb, pair, save the connect port
+lfa adb status                  # server, device, SDK, shell uid, guest state
+lfa adb reconnect               # after a reboot or a rotated port
+lfa adb doctor --fix            # restart the server and reconnect
+lfa adb guest on -i ubuntu      # real adb inside the desktop, opt-in
+lfa adb guest off -i ubuntu --purge
+```
+
+Pair from **Developer options > Wireless debugging > Pair device with
+pairing code**. The pairing port and the connect port are different numbers.
+After pairing, plain `adb devices`, `adb install`, `adb logcat`, `adb push`,
+and `adb forward` work in Termux. The guest gets
+`ADB_SERVER_SOCKET=tcp:127.0.0.1:5037` from `/etc/profile.d/zzz-lfa-adb.sh`,
+so its adb is a client of the Termux server, not a second server.
+
+Wireless debugging needs Android 11+. On Android 5 to 10, connect a PC once
+with USB debugging and run `adb tcpip 5555`, then `lfa adb connect 127.0.0.1
+5555`. `adb shell` is the Android shell user (uid 2000), not root; Gradle,
+Android Studio's debugger, Layout Inspector, and the profiler are not part of
+adb and do not move into the phone. Some OEMs block same-phone pairing on
+loopback; use the LAN IP. The full model, the Android Studio mapping, and the
+failure table are in [docs/ADB.md](docs/ADB.md).
 
 ### AppImages
 
@@ -1695,6 +1733,7 @@ Jump to a symptom:
 | `snapd` fails to configure | [#13](#13-snapd-fails-to-configure-unable-to-set-cap_setfcap-effective-capability) |
 | GNOME does not start | [#16](#16-gnome-experimental-does-not-start-or-the-desktop-is-broken) |
 | Need to switch between X11 and VNC | [3.9 in the detailed guide](docs/TROUBLESHOOTING.md#39-how-do-i-switch-between-termuxx11-and-vnc) |
+| `adb` has no device, or the guest adb cannot see it | [adb troubleshooting](docs/ADB.md#troubleshooting) |
 
 Everything else, including known bugs, limitations, and the deferred list, is
 in [issues.md](issues.md).
@@ -1987,7 +2026,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1179 FAIL=0
+./tests/test-all.sh   # expect: PASS=1246 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

@@ -44,9 +44,11 @@ case "${_dns_out:-}" in
 esac
 
 # Host-side proxy: some images never resolve names inside apps, while the
-# host resolver works. Termux reaches it at 10.0.2.2.
+# host resolver works. Reach it through `adb reverse` on the device loopback:
+# 10.0.2.2 depends on the emulator's user-mode network, which is exactly what
+# is broken on these images.
 PROXY_PORT=8899
-export LFA_CI_HTTP_PROXY="http://10.0.2.2:$PROXY_PORT"
+export LFA_CI_HTTP_PROXY="http://127.0.0.1:$PROXY_PORT"
 python3 "$HERE/http-proxy.py" --port "$PROXY_PORT" \
     > "${RUNNER_TEMP:-/tmp}/lfa-proxy.log" 2>&1 &
 PROXY_PID=$!
@@ -55,6 +57,13 @@ for _proxy_try in $(seq 1 20); do
     (exec 3<>"/dev/tcp/127.0.0.1/$PROXY_PORT") 2>/dev/null && break
     sleep 1
 done
+adb reverse --remove "tcp:$PROXY_PORT" >/dev/null 2>&1 || true
+if adb reverse "tcp:$PROXY_PORT" "tcp:$PROXY_PORT" >/dev/null 2>&1; then
+    log "Proxy reachable through adb reverse on 127.0.0.1:$PROXY_PORT"
+else
+    echo "::warning::adb reverse failed; falling back to the emulator host alias"
+    export LFA_CI_HTTP_PROXY="http://10.0.2.2:$PROXY_PORT"
+fi
 
 export TERMUX_API_LEVEL="$API" TERMUX_ARCH="$ARCH"
 log "Preparing emulator: API $API, $ARCH, $DISTRO/$DESKTOP/$BACKEND, kind=$KIND"

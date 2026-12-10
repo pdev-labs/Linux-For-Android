@@ -11,6 +11,7 @@
 #     launchers syntax, manager conf, setup.conf (0600), boot script
 #   * sudo shim: syntax + real password ritual over a pty
 #   * manager menu smoke test: options 2-11 run clean with stubs
+#   * lfa adb: pairing, saved port, reconnect, guest hook, version gate
 #
 # How it works: fake HOME/PREFIX/PATH with stub commands (pkg, proot-distro,
 # sshd, pulseaudio, termux-setup-storage, getprop, free, proot, git). No
@@ -1139,10 +1140,16 @@ for _b in lfa linux switch-linux autostart-linux lfa-lib.sh; do
     [ -x "$T/prefix/bin/$_b" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y1 missing $PREFIX/bin/$_b"; }
 done
 [ -f "$T/prefix/lib/linux-for-android/install_linux.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y1 runtime copy missing"; }
+[ -f "$T/prefix/bin/lfa-adb.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y1 adb module copy missing"; }
+check "Y1 adb autostart" 'lfa_adb_autostart' "$T/prefix/bin/start-linux"
 "$LFA" version > "$T/y1-version.log" 2>&1
 check "Y1 version" "Linux for Android Manager $LFA_EXPECTED_VERSION" "$T/y1-version.log"
 "$LFA" help > "$T/y1-help.log" 2>&1
 check "Y1 help switch" 'switch' "$T/y1-help.log"
+check "Y1 help adb" 'Wireless debugging' "$T/y1-help.log"
+"$LFA" adb help > "$T/y1-adb-help.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y1 adb help exit $rc"; }
+check "Y1 adb help pair" 'pair [options]' "$T/y1-adb-help.log"
+check "Y1 adb help guest" 'guest on|off|status' "$T/y1-adb-help.log"
 "$LFA" switch --help > "$T/y1-switch-help.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y1 switch help exit $rc"; }
 check "Y1 help notice" 'notice' "$T/y1-help.log"
 check "Y1 help fix" 'apply latest fixes' "$T/y1-help.log"
@@ -3097,6 +3104,157 @@ EOF
 else
     pass=$((pass+1))
 fi
+
+echo "===== Y19: lfa adb (wireless debugging control) ====="
+fresh_env
+export ADB_TEST_STATE="$T/adbstate"
+export LFA_ADB_CONF="$T/home/.config/lfa/adb.conf"
+rm -f "$T/adbstate.device" "$T/adbstate.paired" "$T/adbstate.calls"
+cat > "$T/fakebin/adb" <<'FAKEADB2'
+#!/bin/bash
+_state="${ADB_TEST_STATE:-/tmp/adbstate}"
+printf '%s\n' "$*" >> "$_state.calls"
+_serial=""
+if [ "$1" = "-s" ]; then _serial="$2"; shift 2; fi
+_cmd="${1:-}"; shift || true
+case "$_cmd" in
+    version) echo "Android Debug Bridge version 1.0.41" ;;
+    pair) echo "Successfully paired to $1"; printf '%s\n' "$1" > "$_state.paired" ;;
+    connect) printf '%s\n' "$1" > "$_state.device"; echo "connected to $1" ;;
+    disconnect) rm -f "$_state.device"; echo "disconnected $1" ;;
+    devices)
+        echo "List of devices attached"
+        _d="$(cat "$_state.device" 2>/dev/null || true)"
+        [ -n "$_d" ] && printf '%s\tdevice\n' "$_d" ;;
+    get-state)
+        _d="$(cat "$_state.device" 2>/dev/null || true)"
+        if [ -z "$_serial" ] || [ "$_serial" = "$_d" ]; then echo device; else exit 1; fi ;;
+    mdns)
+        if [ "${ADB_NO_MDNS:-0}" != "1" ]; then
+            echo "List of discovered mdns services"
+            echo "adb-x _adb-tls-connect._tcp. 127.0.0.1:41111"
+        fi ;;
+    shell)
+        case "${1:-}" in
+            getprop) echo 34 ;;
+            id) echo "uid=2000(shell) gid=2000(shell)" ;;
+            *) echo ok ;;
+        esac ;;
+    start-server|kill-server) ;;
+esac
+exit 0
+FAKEADB2
+chmod +x "$T/fakebin/adb"
+LFA_ADB_CLI() { timeout 30 bash "$REPO/install_linux.sh" --cli adb "$@"; }
+
+for _pair in "debian:adb" "ubuntu:adb" "kali:adb" "fedora:android-tools" "opensuse:android-tools" "archlinux:android-tools" "void:android-tools" "alpine:android-tools"; do
+    _d="${_pair%%:*}"; _want="${_pair##*:}"
+    _got="$(bash -c '. "$1"; lfa_adb_guest_pkg "$2" /nonexistent' _ "$REPO/lib/lfa-adb.sh" "$_d" 2>/dev/null)"
+    [ "$_got" = "$_want" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 package for $_d [$_got]"; }
+done
+mkdir -p "$T/y19os/etc"; printf 'ID=linuxmint\nID_LIKE="debian"\n' > "$T/y19os/etc/os-release"
+_fam19="$(bash -c '. "$1"; lfa_adb_guest_family "$2"' _ "$REPO/lib/lfa-adb.sh" "$T/y19os" 2>/dev/null)"
+[ "$_fam19" = "debian" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 os-release family [$_fam19]"; }
+
+LFA_ADB_CLI help > "$T/y19-help.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 help exit $rc"; }
+check "Y19 help legacy Android" 'adb tcpip 5555' "$T/y19-help.log"
+check "Y19 help shell" 'shell [COMMAND]' "$T/y19-help.log"
+
+LFA_ADB_CLI pair --port 99999 --code 123456 --connect-port 41000 > "$T/y19-badport.log" 2>&1; rc=$?; [ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 bad port exit $rc"; }
+check "Y19 bad port message" 'Invalid pairing port' "$T/y19-badport.log"
+LFA_ADB_CLI pair --port 37000 --code abcdef --connect-port 41000 > "$T/y19-badcode.log" 2>&1; rc=$?; [ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 bad code exit $rc"; }
+check "Y19 bad code message" 'six digits' "$T/y19-badcode.log"
+
+LFA_ADB_CLI pair --host 127.0.0.1 --port 37000 --code 123456 --connect-port 41000 > "$T/y19-pair.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 pair exit $rc"; }
+check "Y19 pair connected" 'Connected: 127.0.0.1:41000' "$T/y19-pair.log"
+check "Y19 pair saves port" 'ADB_PORT="41000"' "$LFA_ADB_CONF"
+check "Y19 pair saves serial" 'ADB_SERIAL="127.0.0.1:41000"' "$LFA_ADB_CONF"
+check "Y19 pair enabled" 'ADB_ENABLED="1"' "$LFA_ADB_CONF"
+check_absent "Y19 code never saved" '123456' "$LFA_ADB_CONF"
+[ "$(stat -c %a "$LFA_ADB_CONF" 2>/dev/null)" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 adb conf perms"; }
+[ "$(stat -c %a "$(dirname "$LFA_ADB_CONF")" 2>/dev/null)" = "700" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 adb conf dir perms"; }
+
+ADB_NO_MDNS=1 LFA_ADB_CLI pair --host 127.0.0.1 --port 37001 --code 654321 > "$T/y19-nomdns.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 no-mdns pair exit $rc"; }
+check "Y19 no-mdns hint" 'no connect port' "$T/y19-nomdns.log"
+
+LFA_ADB_CLI connect > "$T/y19-connect1.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 connect saved exit $rc"; }
+LFA_ADB_CLI connect > "$T/y19-connect2.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 connect idempotent exit $rc"; }
+
+LFA_ADB_CLI shell id > "$T/y19-shell.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 shell exit $rc"; }
+check "Y19 shell uid" 'uid=2000(shell)' "$T/y19-shell.log"
+
+LFA_ADB_CLI status > "$T/y19-status.log" 2>&1
+check "Y19 status device" 'device:     127.0.0.1:41000 (device)' "$T/y19-status.log"
+check "Y19 status sdk" 'SDK 34' "$T/y19-status.log"
+check "Y19 status uid" 'uid=2000(shell)' "$T/y19-status.log"
+check "Y19 status guest off" 'guest adb:  off' "$T/y19-status.log"
+
+rm -f "$T/adbstate.device"
+LFA_ADB_CLI reconnect > "$T/y19-reconnect.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 reconnect exit $rc"; }
+check "Y19 reconnect saved port" 'Reconnected to 127.0.0.1:41000' "$T/y19-reconnect.log"
+
+# Storage inherits the saved wireless serial instead of assuming :5555.
+bash "$REPO/install_linux.sh" --cli storage data status > "$T/y19-storage.log" 2>&1 || true
+check "Y19 storage uses saved serial" 'device:    127.0.0.1:41000' "$T/y19-storage.log"
+
+# Guest side: a real distro adb, pointed at the Termux server.
+GROOT19="$T/prefix/var/lib/proot-distro/installed-rootfs/debian"
+mkdir -p "$GROOT19/etc" "$GROOT19/usr/bin" "$GROOT19/home/user"
+printf 'ID=debian\nID_LIKE=debian\n' > "$GROOT19/etc/os-release"
+printf '#!/bin/sh\n' > "$GROOT19/usr/bin/adb"; chmod +x "$GROOT19/usr/bin/adb"
+cat > "$GROOT19/etc/termux-linux-manager.conf" <<'CONF19'
+DISTRO="debian"
+USER_NAME="user"
+CONF19
+mkdir -p "$T/home/.android"
+printf 'PRIVATE19\n' > "$T/home/.android/adbkey"
+printf 'PUBLIC19\n' > "$T/home/.android/adbkey.pub"
+LFA_ADB_CLI guest on -i debian > "$T/y19-gueston.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 guest on exit $rc"; }
+check "Y19 guest on" 'Guest adb is on for debian' "$T/y19-gueston.log"
+[ -f "$GROOT19/etc/lfa-adb-guest.conf" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 guest marker"; }
+check "Y19 guest profile hook" 'ADB_SERVER_SOCKET=tcp:127.0.0.1:5037' "$GROOT19/etc/profile.d/zzz-lfa-adb.sh"
+check "Y19 guest bashrc hook" 'ADB_SERVER_SOCKET=tcp:127.0.0.1:5037' "$GROOT19/home/user/.bashrc"
+[ "$(cat "$GROOT19/home/user/.android/adbkey" 2>/dev/null)" = "PRIVATE19" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 guest adb key copy"; }
+[ "$(stat -c %a "$GROOT19/home/user/.android/adbkey" 2>/dev/null)" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 guest adb key mode"; }
+LFA_ADB_CLI guest on -i debian > /dev/null 2>&1
+[ "$(grep -c '^# >>> lfa-adb >>>$' "$GROOT19/home/user/.bashrc")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 guest hook duplicated"; }
+
+LFA_ADB_CLI guest status > "$T/y19-gueststatus.log" 2>&1
+check "Y19 guest status" 'debian         on  (adb installed)' "$T/y19-gueststatus.log"
+
+LFA_ADB_CLI guest off -i debian --purge > "$T/y19-guestpurge.log" 2>&1; rc=$?; [ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 purge needs confirmation exit $rc"; }
+[ -f "$GROOT19/etc/lfa-adb-guest.conf" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 purge warning removed hooks first"; }
+
+LFA_ADB_CLI guest off -i debian > "$T/y19-guestoff.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 guest off exit $rc"; }
+[ ! -e "$GROOT19/etc/lfa-adb-guest.conf" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 guest marker survived off"; }
+[ ! -e "$GROOT19/etc/profile.d/zzz-lfa-adb.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 guest profile survived off"; }
+[ ! -e "$GROOT19/home/user/.android/adbkey" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 guest adb key survived off"; }
+check_absent "Y19 guest bashrc cleaned" 'lfa-adb' "$GROOT19/home/user/.bashrc"
+[ -x "$GROOT19/usr/bin/adb" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 guest off removed package without --purge"; }
+
+LFA_ASSUME_YES=1 LFA_ADB_CLI guest on -i debian > /dev/null 2>&1
+LFA_ASSUME_YES=1 LFA_ADB_CLI guest off -i debian --purge > "$T/y19-guestpurge2.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 assume-yes purge exit $rc"; }
+check "Y19 purge apt remove" 'apt-get remove -y adb' "$T/home/pd-calls.log"
+
+# A 1.0.40 client would kill the newer Termux server; the gate must stop it.
+cp "$T/fakebin/proot-distro" "$T/y19-pd.orig"
+cat > "$T/fakebin/proot-distro" <<'POLD'
+#!/bin/sh
+case "$*" in
+    *"adb version"*) echo "Android Debug Bridge version 1.0.40" ;;
+    *) echo "STUB-PD: $*" >&2 ;;
+esac
+exit 0
+POLD
+chmod +x "$T/fakebin/proot-distro"
+LFA_ADB_CLI guest on -i debian > "$T/y19-oldclient.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 old client exit $rc"; }
+check "Y19 old client warning" 'older client kills the newer server' "$T/y19-oldclient.log"
+[ ! -e "$GROOT19/etc/lfa-adb-guest.conf" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 old client wrote hooks"; }
+mv -f "$T/y19-pd.orig" "$T/fakebin/proot-distro"
+
+LFA_ADB_CLI disconnect > "$T/y19-disconnect.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y19 disconnect exit $rc"; }
+check "Y19 disconnect saved" 'ADB_ENABLED="0"' "$LFA_ADB_CONF"
+rm -f "$T/fakebin/adb"
 
 echo ""
 echo "===== Z: documentation links ====="

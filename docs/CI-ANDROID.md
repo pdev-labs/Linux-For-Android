@@ -49,6 +49,15 @@ race-prone. `run-as` is used only for the bootstrap, then SSH carries the
 long-running installs. The Termux **debug** APK is required because `run-as`
 only works for a debuggable package.
 
+Some emulator images cannot resolve names from inside apps. The harness
+starts a forward proxy on the runner and exposes it on the device loopback
+with `adb reverse tcp:8899 tcp:8899`, then points Termux and apt at
+`http://127.0.0.1:8899`. This does not depend on the emulator's user-mode
+network or its resolver, and it avoids the `10.0.2.2` timeouts seen on hosted
+runners. The apt proxy profile also sets `APT::Sandbox::User "root"` so the
+download methods run as the app user, which is the only user Android gives
+socket access to.
+
 The bootstrap is normally extracted by the Termux app on first launch. Some
 emulator images leave it half-installed (the app process is killed, a native
 library fails to load, or a dialog is never dismissed). The pinned APK also
@@ -178,6 +187,10 @@ do not cover:
 - OEM phantom-process killers and battery policies
 - real GPU, audio, thermal and performance behaviour
 - real camera, Bluetooth, USB and sensor hardware
+- same-phone adb Wireless debugging pairing (`lfa adb`); the emulator is
+  reached by the runner's adb, not by an adb server inside the emulated phone,
+  so the pairing dialog, rotated ports, and OEM loopback behaviour need a real
+  device
 
 Those remain device checks. A self-hosted runner with a phone attached would
 close most of the gap, but it is not required for the emulator matrix.

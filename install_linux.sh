@@ -56,6 +56,12 @@ if [ -f "$LFA_DIR/lib/lfa-bridge.sh" ]; then
     . "$LFA_DIR/lib/lfa-bridge.sh"
 fi
 
+# Android adb control (`lfa adb`). Definitions only; nothing runs here.
+if [ -f "$LFA_DIR/lib/lfa-adb.sh" ]; then
+    # shellcheck source=lib/lfa-adb.sh
+    . "$LFA_DIR/lib/lfa-adb.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1562,6 +1568,7 @@ Usage: lfa <command> [options]
   remove (rm)              delete a distro
   compat (cx)              inspect or enable compatibility shims
   android                  inspect or enable the Termux:API bridge
+  adb                      pair Wireless debugging; real adb in the guest
   usb                      real USB devices: list, scan, attach, tty, flash
   storage                  Android shared storage: status, repair, run helpers
   web                      share the desktop with a browser on the LAN
@@ -5925,6 +5932,35 @@ DATAHELP
 }
 
 lfa_storage_adb_serial() {
+    # The shared helper knows the saved wireless port as well as the legacy
+    # 127.0.0.1:5555 and any already-connected device.
+    if command -v lfa_adb_serial >/dev/null 2>&1; then
+        local _s
+        if _s="$(lfa_adb_serial)"; then
+            printf '%s\n' "$_s"
+            return 0
+        fi
+        # Preserve the old storage behaviour: try the saved wireless port,
+        # then the USB-forwarded port, once each.
+        if command -v lfa_adb_connect >/dev/null 2>&1; then
+            if command -v lfa_adb_conf_load >/dev/null 2>&1; then
+                lfa_adb_conf_load
+                if [ -n "$ADB_PORT" ]; then
+                    lfa_adb_connect "$ADB_HOST" "$ADB_PORT" 1 >/dev/null 2>&1 || true
+                    if _s="$(lfa_adb_serial)"; then
+                        printf '%s\n' "$_s"
+                        return 0
+                    fi
+                fi
+            fi
+            lfa_adb_connect 127.0.0.1 5555 1 >/dev/null 2>&1 || true
+            if _s="$(lfa_adb_serial)"; then
+                printf '%s\n' "$_s"
+                return 0
+            fi
+        fi
+        return 1
+    fi
     local _d
     command -v adb >/dev/null 2>&1 || return 1
     if adb -s 127.0.0.1:5555 get-state >/dev/null 2>&1; then
@@ -6479,6 +6515,7 @@ lfa_cli() {
         install) lfa_cli_install "$@" ;;
         compat) lfa_cli_compat "$@" ;;
         android) lfa_android_cmd "$@" ;;
+        adb) lfa_adb_cmd "$@" ;;
         usb) lfa_cli_usb "$@" ;;
         appimage|app) lfa_cli_appimage "$@" ;;
         storage) lfa_cli_storage "$@" ;;
@@ -6635,6 +6672,7 @@ show_menu() {
         "12|Apply Latest Fixes|migrate an older install in place"
         "14|Change Display Backend|switch X11/VNC/Both and remove packages"
         "0|Repair a Distro (Doctor)|fix broken apt/dpkg, missing users"
+        "15|Android adb control|pair Wireless debugging; real adb in the guest"
         "13|Exit|close the manager"
     )
     if ! ui_select "Linux for Termux Manager" "1" "${_menu[@]}"; then
@@ -6657,6 +6695,7 @@ show_menu() {
         11) optimize_browser ;;
         12) upgrade_existing ;;
         14) menu_change_backend ;;
+        15) lfa_adb_menu ;;
         13) exit 0 ;;
     esac
 }
@@ -8784,6 +8823,10 @@ EOF
         cp -f "$LFA_DIR/lib/lfa-bridge.sh" "$PREFIX/bin/lfa-bridge.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-bridge.sh" 2>/dev/null || true
     fi
+    if [ -f "$LFA_DIR/lib/lfa-adb.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-adb.sh" "$PREFIX/bin/lfa-adb.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-adb.sh" 2>/dev/null || true
+    fi
     echo "[*] Generating Universal Quick-Launch Scripts..."
     cat << 'EOF' > $PREFIX/bin/start-linux
 #!/bin/bash
@@ -8801,6 +8844,13 @@ fi
 if [ -f "$PREFIX/bin/lfa-codec.sh" ]; then
     . "$PREFIX/bin/lfa-codec.sh"
     lfa_codec_autostart 2>/dev/null || true
+fi
+
+# Keep the adb server and wireless connection alive with the desktop when
+# the user enabled it. Silent: a missing adb must not block the desktop.
+if [ -f "$PREFIX/bin/lfa-adb.sh" ]; then
+    . "$PREFIX/bin/lfa-adb.sh"
+    lfa_adb_autostart 2>/dev/null || true
 fi
 
 usage() {

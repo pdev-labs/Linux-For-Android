@@ -28,9 +28,22 @@ tag names, define the order. See the table at the bottom.
   manager menu, and quit, so leaving no longer needs Ctrl-C. `lfa menu`
   opens the manager directly, and the one-time notice describes the menu
   that actually appears.
+- `lfa adb` pairs the phone with its own Wireless debugging and keeps the
+  real adb server in Termux, so plain `adb` works without a PC. `lfa adb
+  guest on` installs a distro adb (opt-in, no package by default) and points
+  it at that server with `ADB_SERVER_SOCKET`. `status`, `connect`,
+  `reconnect`, `disconnect`, `doctor --fix`, `autostart`, and a manager menu
+  entry cover recovery. Android 11+ pairs on-device; older releases use the
+  USB `adb tcpip 5555` route.
 
 ### Fixed
 
+- The Android CI harness reaches its host forward proxy through
+  `adb reverse tcp:8899 tcp:8899` and `http://127.0.0.1:8899` instead of the
+  emulator's `10.0.2.2` alias. Hosted images that cannot route the user-mode
+  network now fail with a clear proxy error instead of a 30-minute DNS wait.
+  The apt profile also runs download methods as the app user, which is the
+  only Android identity with socket access.
 - Bridge preparation no longer writes the login profile hook on an
   architecture with no preload shim, and removes a stale hook. A missing
   `.so` used to make every login print a dynamic-loader warning.

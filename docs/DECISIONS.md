@@ -408,3 +408,37 @@ result, so a pass says the chain works, not that an application will. The
 separate server adds another process and socket to clean up, and the test must
 stop it even when the guest program fails. Keeping it off by default means users
 who want it must ask for it and read the experimental status.
+
+## D23: adb runs on the phone, and the guest is a client
+
+Decision: `lfa adb` keeps the real adb server in Termux. It pairs that server
+with the phone's own Wireless debugging on Android 11+, or uses the existing
+`127.0.0.1:5555` after a one-time `adb tcpip` from a PC on older releases.
+The guest gets a distro adb only when the user runs `lfa adb guest on`; that
+client uses `ADB_SERVER_SOCKET=tcp:127.0.0.1:5037` and shares the Termux key.
+
+Why: the phone is already both host and target, so a PC-side proxy would add
+a machine requirement the feature exists to remove. One server also means one
+pairing state and one device list. Starting a second server in the guest would
+compete for port 5037 and produce two independent key stores, which is why the
+guest wrapper is a client and not a copy of the server.
+
+The guest package is opt-in because installing it changes the distro and
+because the client must match the server's protocol version. adb clients
+compare `ADB_SERVER_VERSION` exactly and kill a mismatched server. Version
+1.0.41 (Android 10 and newer, including Debian bullseye+, Ubuntu 22.04+, and
+the Termux package) matches. A 1.0.40 or older guest client is refused unless
+`LFA_ADB_ALLOW_OLD_CLIENT=1` is set, because the alternative is a silent
+`adb server version doesn't match` followed by a dead Termux server.
+
+Limits are stated rather than bridged: the shell is uid 2000, not Android
+root, and Gradle, the Studio debugger, Layout Inspector, and the profiler are
+host tools that adb does not provide. Wireless debugging turns off after
+reboot, rotates its port, and some OEMs block same-phone loopback pairing;
+the LAN IP is the fallback.
+
+Cost: `lfa adb guest on` copies the Termux adb private key into the guest
+user's home and writes a login hook. `guest off` removes the hook and key;
+`--purge` also removes the package. The key is already readable by the Termux
+app user, so the copy does not widen the Android sandbox, but it does widen
+what a process inside that distro can do as the shell user.
