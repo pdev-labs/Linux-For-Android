@@ -9,9 +9,16 @@
 # Sourced by install_linux.sh and copied to $PREFIX/bin/lfa-adb.sh for the
 # generated start-linux. It must stay safe to source: no work at load time.
 
-LFA_ADB_SERVER_SOCKET="tcp:127.0.0.1:5037"
+LFA_ADB_DEFAULT_PORT=5037
 LFA_ADB_GUEST_HOOK="/etc/profile.d/zzz-lfa-adb.sh"
 LFA_ADB_GUEST_MARKER="/etc/lfa-adb-guest.conf"
+LFA_ADB_OTG_INSTALL_URL="https://raw.githubusercontent.com/nohajc/termux-adb/v0.2.3/install.sh"
+
+# The socket string follows the configured server port. Keep this a function:
+# a non-default port must also reach the guest hook and every client.
+lfa_adb_socket() {
+    printf 'tcp:127.0.0.1:%s\n' "${ADB_SERVER_PORT:-$LFA_ADB_DEFAULT_PORT}"
+}
 
 lfa_adb_rootfs() {  # resolve a guest rootfs in the CLI and in launchers
     if declare -F pd_rootfs >/dev/null 2>&1; then
@@ -33,6 +40,9 @@ lfa_adb_conf_load() {
     ADB_PORT=""
     ADB_SERIAL=""
     ADB_AUTOSTART=1
+    ADB_SERVER_PORT="$LFA_ADB_DEFAULT_PORT"
+    ADB_ENGINE="stock"
+    ADB_OTG_AUTO=0
     local _f
     _f="$(lfa_adb_conf_path)"
     if [ -r "$_f" ]; then
@@ -51,6 +61,16 @@ lfa_adb_conf_load() {
     esac
     case "${ADB_ENABLED:-0}" in 1) ;; *) ADB_ENABLED=0 ;; esac
     case "${ADB_AUTOSTART:-1}" in 0) ;; *) ADB_AUTOSTART=1 ;; esac
+    case "${ADB_SERVER_PORT:-$LFA_ADB_DEFAULT_PORT}" in
+        *[!0-9]*|"") ADB_SERVER_PORT="$LFA_ADB_DEFAULT_PORT" ;;
+    esac
+    [ "$ADB_SERVER_PORT" -ge 1 ] 2>/dev/null && [ "$ADB_SERVER_PORT" -le 65535 ] 2>/dev/null \
+        || ADB_SERVER_PORT="$LFA_ADB_DEFAULT_PORT"
+    case "${ADB_ENGINE:-stock}" in
+        termux-adb) ADB_ENGINE="termux-adb" ;;
+        *) ADB_ENGINE="stock" ;;
+    esac
+    case "${ADB_OTG_AUTO:-0}" in 1) ADB_OTG_AUTO=1 ;; *) ADB_OTG_AUTO=0 ;; esac
 }
 
 lfa_adb_conf_save() {
@@ -68,6 +88,9 @@ ADB_HOST="${ADB_HOST:-127.0.0.1}"
 ADB_PORT="${ADB_PORT:-}"
 ADB_SERIAL="${ADB_SERIAL:-}"
 ADB_AUTOSTART="${ADB_AUTOSTART:-1}"
+ADB_SERVER_PORT="${ADB_SERVER_PORT:-$LFA_ADB_DEFAULT_PORT}"
+ADB_ENGINE="${ADB_ENGINE:-stock}"
+ADB_OTG_AUTO="${ADB_OTG_AUTO:-0}"
 EOF
     ) || return 1
     mv -f "$_f.tmp" "$_f" || return 1
@@ -119,9 +142,162 @@ lfa_adb_code_ok() {
     esac
 }
 
+# ------------------------------------------------------------
+# Engines and the server port.
+#
+# One server owns the port. `stock` is the android-tools adb; `termux-adb` is
+# the optional USB-capable build that enumerates through termux-usb. Clients
+# are always this same binary, so wireless keeps working either way.
+# ------------------------------------------------------------
+lfa_adb_engine_bin() {  # [engine]; print the client binary to use
+    local _e="${1:-${ADB_ENGINE:-stock}}"
+    if [ "$_e" = "termux-adb" ] && command -v termux-adb >/dev/null 2>&1; then
+        printf 'termux-adb\n'
+    else
+        printf 'adb\n'
+    fi
+}
+
+lfa_adb_otg_engine_ok() { command -v termux-adb >/dev/null 2>&1; }
+lfa_adb_termux_usb_ok() { command -v termux-usb >/dev/null 2>&1; }
+
+lfa_adb_exec() {  # $1 = binary, $2 = port, rest = adb args
+    local _bin="$1" _port="$2"
+    shift 2
+    # A stray ADB_SERVER_SOCKET must not override the configured port.
+    env -u ADB_SERVER_SOCKET ANDROID_ADB_SERVER_PORT="$_port" "$_bin" "$@"
+}
+
+lfa_adb_run() {  # run the selected adb client against the configured port
+    local _bin _port
+    _bin="$(lfa_adb_engine_bin)"
+    _port="${ADB_SERVER_PORT:-$LFA_ADB_DEFAULT_PORT}"
+    command -v "$_bin" >/dev/null 2>&1 || return 127
+    lfa_adb_exec "$_bin" "$_port" "$@"
+}
+
+# Speak the adb server handshake (host:version) without starting a server.
+# Prints: closed | foreign | adb:<hex-version>
+lfa_adb_probe() {  # [port]
+    local _p="${1:-${ADB_SERVER_PORT:-$LFA_ADB_DEFAULT_PORT}}" _hdr _len _val
+    exec 3<>"/dev/tcp/127.0.0.1/$_p" 2>/dev/null || { echo closed; return 0; }
+    printf '000chost:version' >&3 2>/dev/null || { exec 3>&-; echo foreign; return 0; }
+    _hdr=""
+    IFS= read -r -t 2 -N 4 _hdr <&3 || true
+    case "$_hdr" in
+        OKAY|FAIL) ;;
+        *) exec 3>&- 2>/dev/null || true; echo foreign; return 0 ;;
+    esac
+    _len=""
+    IFS= read -r -t 2 -N 4 _len <&3 || true
+    _val=""
+    case "$_len" in
+        [0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F])
+            IFS= read -r -t 2 -N "$((16#$_len))" _val <&3 || true ;;
+    esac
+    exec 3>&- 2>/dev/null || true
+    case "$_val" in
+        ''|*[!0-9a-fA-F]*) echo foreign ;;
+        *) printf 'adb:%s\n' "$_val" ;;
+    esac
+}
+
+lfa_adb_server_version() {  # decimal ADB_SERVER_VERSION, if an adb server runs
+    local _p
+    _p="$(lfa_adb_probe "${1:-${ADB_SERVER_PORT:-$LFA_ADB_DEFAULT_PORT}}")"
+    case "$_p" in
+        adb:*) _p="${_p#adb:}"; printf '%d\n' "$((16#$_p))" ;;
+        *) return 1 ;;
+    esac
+}
+
+lfa_adb_kill_server() {  # [port]
+    local _p="${1:-${ADB_SERVER_PORT:-$LFA_ADB_DEFAULT_PORT}}" _bin
+    _bin="$(lfa_adb_engine_bin)"
+    command -v "$_bin" >/dev/null 2>&1 || return 0
+    lfa_adb_exec "$_bin" "$_p" kill-server >/dev/null 2>&1 || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        [ "$(lfa_adb_probe "$_p")" = "closed" ] && return 0
+        sleep 0.5
+    done
+    return 1
+}
+
+lfa_adb_start_server() {  # [engine]
+    local _e="${1:-${ADB_ENGINE:-stock}}" _bin _p _probe
+    _bin="$(lfa_adb_engine_bin "$_e")"
+    _p="${ADB_SERVER_PORT:-$LFA_ADB_DEFAULT_PORT}"
+    command -v "$_bin" >/dev/null 2>&1 || return 1
+    lfa_adb_exec "$_bin" "$_p" start-server >/dev/null 2>&1 || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        _probe="$(lfa_adb_probe "$_p")"
+        case "$_probe" in adb:*) return 0 ;; esac
+        sleep 0.5
+    done
+    return 1
+}
+
+# Switch the engine that owns the configured port. Refuses to kill anything
+# that is not an adb server; a foreign listener is reported, never touched.
+lfa_adb_switch_engine() {  # $1 = stock|termux-adb
+    local _want="${1:-stock}" _probe _bin
+    _bin="$(lfa_adb_engine_bin "$_want")"
+    command -v "$_bin" >/dev/null 2>&1 || {
+        echo "[!] ${_want} is not installed; the server was left alone." >&2
+        return 1
+    }
+    _probe="$(lfa_adb_probe)"
+    case "$_probe" in
+        foreign)
+            echo "[!] Port ${ADB_SERVER_PORT:-$LFA_ADB_DEFAULT_PORT} is held by a process that is not an adb server." >&2
+            echo "    Nothing was killed. Move adb to another port: lfa adb port 5038" >&2
+            return 3 ;;
+        adb:*)
+            echo "[*] Stopping the running adb server..."
+            lfa_adb_kill_server || {
+                echo "[!] The old server did not release the port." >&2
+                return 1
+            } ;;
+    esac
+    echo "[*] Starting the $_want adb server on port ${ADB_SERVER_PORT:-$LFA_ADB_DEFAULT_PORT}..."
+    if lfa_adb_start_server "$_want"; then
+        return 0
+    fi
+    echo "[!] The $_want server did not answer on the port." >&2
+    if [ "$_want" != "stock" ]; then
+        echo "    Falling back to the stock server." >&2
+        lfa_adb_kill_server >/dev/null 2>&1 || true
+        lfa_adb_start_server stock >/dev/null 2>&1 || true
+    fi
+    return 1
+}
+
+# A guarded export so a plain `adb` typed in Termux uses a non-default port.
+lfa_adb_shell_hook() {
+    local _rc="${HOME:-/nonexistent}/.bashrc" _port="${ADB_SERVER_PORT:-$LFA_ADB_DEFAULT_PORT}"
+    [ -f "$_rc" ] || : > "$_rc" 2>/dev/null || return 0
+    sed -i '/^# >>> lfa-adb-port >>>$/,/^# <<< lfa-adb-port <<<$/d' "$_rc" 2>/dev/null || true
+    if [ "$_port" != "$LFA_ADB_DEFAULT_PORT" ]; then
+        {
+            printf '# >>> lfa-adb-port >>>\n'
+            printf '# Generated by Linux for Android: adb server is not on 5037.\n'
+            printf 'export ANDROID_ADB_SERVER_PORT=%s\n' "$_port"
+            printf '# <<< lfa-adb-port <<<\n'
+        } >> "$_rc" 2>/dev/null || true
+    fi
+}
+
+lfa_adb_usb_list() {
+    lfa_adb_termux_usb_ok || return 1
+    termux-usb -l 2>/dev/null \
+        | tr -d '\r' | tr -d '[]"' | tr ',' '\n' \
+        | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' \
+        | grep '^/dev/bus/usb/' || true
+}
+
 lfa_adb_state() {  # $1 = serial
     [ -n "${1:-}" ] || return 1
-    adb -s "$1" get-state 2>/dev/null
+    lfa_adb_run -s "$1" get-state 2>/dev/null
 }
 
 lfa_adb_connect() {  # $1 = host, $2 = port, [$3 = quiet]
@@ -132,7 +308,7 @@ lfa_adb_connect() {  # $1 = host, $2 = port, [$3 = quiet]
     }
     lfa_adb_require || return 1
     [ "$_quiet" = "1" ] || echo "[*] Connecting to $_host:$_port ..."
-    adb connect "$_host:$_port" 2>&1 | sed 's/^/    /' || true
+    lfa_adb_run connect "$_host:$_port" 2>&1 | sed 's/^/    /' || true
     for _i in 1 2 3 4 5 6 7 8 9 10; do
         if [ "$(lfa_adb_state "$_host:$_port")" = "device" ]; then
             [ "$_quiet" = "1" ] || echo "[*] Connected: $_host:$_port"
@@ -151,7 +327,7 @@ lfa_adb_connect() {  # $1 = host, $2 = port, [$3 = quiet]
 
 lfa_adb_mdns_port() {  # print the connect port from adb mdns, if any
     lfa_adb_have || return 1
-    adb mdns services 2>/dev/null \
+    lfa_adb_run mdns services 2>/dev/null \
         | awk '/_adb-tls-connect/ {print $NF}' \
         | sed 's/.*://' | sed 's/[^0-9].*//' | head -n1 | grep -E '^[0-9]+$'
 }
@@ -169,7 +345,7 @@ lfa_adb_serial() {
             return 0
         fi
     done
-    _d="$(adb devices 2>/dev/null | awk 'NR>1 && $2=="device" && $1 !~ /^emulator-/ {print $1; exit}')"
+    _d="$(lfa_adb_run devices 2>/dev/null | awk 'NR>1 && $2=="device" && $1 !~ /^emulator-/ {print $1; exit}')"
     [ -n "$_d" ] || return 1
     printf '%s\n' "$_d"
 }
@@ -217,7 +393,7 @@ PAIRHELP
     lfa_adb_code_ok "$_code" || { echo "[!] The pairing code is six digits." >&2; return 2; }
 
     echo "[*] Pairing with $_host:$_port ..."
-    if ! adb pair "$_host:$_port" "$_code"; then
+    if ! lfa_adb_run pair "$_host:$_port" "$_code"; then
         echo "[!] Pairing failed. Check the port and code, and keep the dialog open." >&2
         echo "    On the same phone, try: lfa adb pair --host <LAN IP> --port ..." >&2
         echo "    Some OEMs bind the pairing service to Wi-Fi only." >&2
@@ -258,7 +434,7 @@ lfa_adb_status() {
     local _s _state
     echo "Android adb control"
     if lfa_adb_have; then
-        echo "  adb:        $(adb version 2>/dev/null | head -n1)"
+        echo "  adb:        $(lfa_adb_run version 2>/dev/null | head -n1)"
     else
         echo "  adb:        missing (pkg install android-tools)"
     fi
@@ -267,12 +443,16 @@ lfa_adb_status() {
     echo "  host:       $ADB_HOST"
     echo "  port:       ${ADB_PORT:-not saved}"
     echo "  autostart:  $ADB_AUTOSTART"
+    echo "  engine:     $ADB_ENGINE (binary: $(lfa_adb_engine_bin))"
+    echo "  server tag: tcp:127.0.0.1:$ADB_SERVER_PORT"
+    echo "  wired auto: $ADB_OTG_AUTO (lfa adb otg on|off)"
     if ! lfa_adb_have; then
         echo "  server:     not checked"
         return 0
     fi
-    if adb devices >/dev/null 2>&1; then
-        echo "  server:     running"
+    _state="$(lfa_adb_server_version 2>/dev/null || true)"
+    if [ -n "$_state" ]; then
+        echo "  server:     running (1.0.$_state)"
     else
         echo "  server:     not running"
     fi
@@ -280,12 +460,17 @@ lfa_adb_status() {
         _state="$(lfa_adb_state "$_s" || true)"
         echo "  device:     $_s (${_state:-unknown})"
         if [ "$_state" = "device" ]; then
-            echo "  android:    SDK $(adb -s "$_s" shell getprop ro.build.version.sdk 2>/dev/null | tr -d '\r')"
-            echo "  shell uid:  $(adb -s "$_s" shell id 2>/dev/null | tr -d '\r' | head -n1)"
+            echo "  android:    SDK $(lfa_adb_run -s "$_s" shell getprop ro.build.version.sdk 2>/dev/null | tr -d '\r')"
+            echo "  shell uid:  $(lfa_adb_run -s "$_s" shell id 2>/dev/null | tr -d '\r' | head -n1)"
         fi
     else
         echo "  device:     none"
         echo "              Pair with: lfa adb pair"
+    fi
+    if lfa_adb_otg_engine_ok; then
+        echo "  usb:        termux-adb $(lfa_adb_run version 2>/dev/null | sed -n 's/.*version //p' | head -n1) present"
+    else
+        echo "  usb:        termux-adb missing (lfa adb otg setup)"
     fi
     local _inst _root _n=0
     while IFS= read -r _inst; do
@@ -309,7 +494,29 @@ lfa_adb_doctor() {
         echo "      Run: pkg install android-tools"
         return 1
     fi
-    echo "  [ok] $(adb version 2>/dev/null | head -n1)"
+    echo "  [ok] $(lfa_adb_run version 2>/dev/null | head -n1)"
+    echo "  [!] engine: $ADB_ENGINE, server tag tcp:127.0.0.1:$ADB_SERVER_PORT"
+    local _probe
+    _probe="$(lfa_adb_probe)"
+    case "$_probe" in
+        adb:*) echo "  [ok] adb server answers on port $ADB_SERVER_PORT (1.0.$((16#${_probe#adb:})))" ;;
+        closed) echo "  [x] no adb server on port $ADB_SERVER_PORT"; _ok=1 ;;
+        foreign)
+            echo "  [x] port $ADB_SERVER_PORT is held by a non-adb process"
+            echo "      Nothing is killed. Move adb:  lfa adb port 5038"
+            _ok=1 ;;
+    esac
+    if [ "$ADB_OTG_AUTO" = "1" ]; then
+        if lfa_adb_otg_engine_ok && lfa_adb_termux_usb_ok; then
+            echo "  [ok] wired auto-search is on (termux-usb + termux-adb)"
+        else
+            echo "  [x] wired auto-search is on but termux-usb/termux-adb is missing"
+            echo "      Run: lfa adb otg setup"
+            _ok=1
+        fi
+    else
+        echo "  [i] wired auto-search is off (lfa adb otg on)"
+    fi
     _host="$ADB_HOST"; _port="$ADB_PORT"
     if [ -n "$_port" ]; then
         if (exec 3<>"/dev/tcp/$_host/$_port") 2>/dev/null; then
@@ -324,12 +531,16 @@ lfa_adb_doctor() {
     fi
     if _s="$(lfa_adb_serial)"; then
         echo "  [ok] device $_s ($(lfa_adb_state "$_s"))"
-        echo "       $(adb -s "$_s" shell id 2>/dev/null | tr -d '\r' | head -n1)"
+        echo "       $(lfa_adb_run -s "$_s" shell id 2>/dev/null | tr -d '\r' | head -n1)"
     else
         echo "  [x] No device is connected"
         _ok=1
         if [ -n "$_port" ]; then
             echo "      Try: lfa adb connect $_host $_port"
+        fi
+        if [ "$ADB_ENGINE" != "termux-adb" ] && lfa_adb_usb_list 2>/dev/null | grep -q .; then
+            echo "      A USB device is attached but the stock server cannot see it."
+            echo "      Enable wired mode:  lfa adb otg on"
         fi
     fi
     local _inst _root _n=0
@@ -353,11 +564,13 @@ lfa_adb_doctor() {
     done < <(pd_instances 2>/dev/null)
     [ "$_n" = "0" ] && echo "  [i] guest adb is off (run: lfa adb guest on)"
     if [ "$_fix" = "1" ]; then
-        echo "[*] Fixing: restarting the adb server"
-        adb kill-server >/dev/null 2>&1 || true
-        adb start-server >/dev/null 2>&1 || true
-        if [ -n "$_port" ]; then
-            lfa_adb_connect "$_host" "$_port" 1 || true
+        echo "[*] Fixing: restarting the $ADB_ENGINE server"
+        if lfa_adb_switch_engine "$ADB_ENGINE"; then
+            if [ -n "$_port" ]; then
+                lfa_adb_connect "$_host" "$_port" 1 || true
+            fi
+        else
+            _ok=1
         fi
     fi
     return "$_ok"
@@ -367,7 +580,7 @@ lfa_adb_reconnect() {
     local _mdns
     lfa_adb_conf_load
     lfa_adb_require || return 1
-    adb start-server >/dev/null 2>&1 || true
+    lfa_adb_run start-server >/dev/null 2>&1 || true
     if [ -n "$ADB_PORT" ] && lfa_adb_connect "$ADB_HOST" "$ADB_PORT" 1; then
         echo "[*] Reconnected to $ADB_HOST:$ADB_PORT"
         return 0
@@ -390,7 +603,7 @@ lfa_adb_disconnect() {
     lfa_adb_conf_load
     lfa_adb_require || return 1
     if [ -n "$ADB_SERIAL" ]; then
-        adb disconnect "$ADB_SERIAL" 2>&1 | sed 's/^/    /' || true
+        lfa_adb_run disconnect "$ADB_SERIAL" 2>&1 | sed 's/^/    /' || true
     fi
     ADB_ENABLED=0
     lfa_adb_conf_save || true
@@ -439,13 +652,14 @@ lfa_adb_guest_family() {  # $1 = rootfs; print a package family name
 }
 
 lfa_adb_guest_write_hooks() {  # $1 = rootfs, $2 = user
-    local _root="$1" _user="$2" _home _rc _block
+    local _root="$1" _user="$2" _home _rc _socket
     [ -n "$_root" ] && [ -d "$_root" ] || return 1
+    _socket="$(lfa_adb_socket)"
     mkdir -p "$_root/etc/profile.d" 2>/dev/null || true
     if [ -d "$_root/etc/profile.d" ]; then
         cat > "$_root$LFA_ADB_GUEST_HOOK" <<EOF
 # Generated by Linux for Android: real adb, Termux owns the server.
-export ADB_SERVER_SOCKET=$LFA_ADB_SERVER_SOCKET
+export ADB_SERVER_SOCKET=$_socket
 EOF
         chmod 644 "$_root$LFA_ADB_GUEST_HOOK" 2>/dev/null || true
     fi
@@ -459,11 +673,11 @@ EOF
     {
         printf '# >>> lfa-adb >>>\n'
         printf '# Generated by Linux for Android: use the Termux adb server.\n'
-        printf 'export ADB_SERVER_SOCKET=%s\n' "$LFA_ADB_SERVER_SOCKET"
+        printf 'export ADB_SERVER_SOCKET=%s\n' "$_socket"
         printf '# <<< lfa-adb <<<\n'
     } >> "$_rc"
     chmod 644 "$_rc" 2>/dev/null || true
-    printf 'ENABLED=1\nSERVER=%s\n' "$LFA_ADB_SERVER_SOCKET" \
+    printf 'ENABLED=1\nSERVER=%s\n' "$_socket" \
         > "$_root$LFA_ADB_GUEST_MARKER"
     chmod 644 "$_root$LFA_ADB_GUEST_MARKER" 2>/dev/null || true
     # Share the paired key so a guest-started server can authenticate too.
@@ -569,7 +783,7 @@ lfa_adb_guest_on() {
     require_proot_distro || return 1
     select_installed_instance || return 1
     [ -n "$INSTANCE_NAME" ] || return 1
-    local _root _pkg _user _fam _ver
+    local _root _pkg _user _fam _ver _sver
     _root="$(lfa_adb_rootfs "$INSTANCE_NAME")"
     [ -d "$_root" ] || { echo "[!] Missing rootfs for $INSTANCE_NAME." >&2; return 1; }
     _user="${USER_NAME:-${LINUX_USER:-user}}"
@@ -600,9 +814,11 @@ lfa_adb_guest_on() {
     # verify before handing the guest the socket. An unreadable version (a
     # custom root that cannot run it here) is left to the user.
     _ver="$(lfa_adb_guest_client_version || true)"
-    if [ -n "$_ver" ] && [ "$_ver" -lt 41 ] 2>/dev/null; then
+    _sver="$(lfa_adb_server_version || true)"
+    _sver="${_sver:-41}"
+    if [ -n "$_ver" ] && [ "$_ver" -lt "$_sver" ] 2>/dev/null; then
         if [ "${LFA_ADB_ALLOW_OLD_CLIENT:-0}" != "1" ]; then
-            echo "[!] The guest adb reports 1.0.$_ver; Termux's server is 1.0.41." >&2
+            echo "[!] The guest adb reports 1.0.$_ver; Termux's server is 1.0.$_sver." >&2
             echo "    An older client kills the newer server instead of using it." >&2
             echo "    Update adb in $INSTANCE_NAME, or set LFA_ADB_ALLOW_OLD_CLIENT=1" >&2
             echo "    to connect it anyway." >&2
@@ -615,7 +831,7 @@ lfa_adb_guest_on() {
     echo "    Commands run as the Android shell user (uid 2000), not root." >&2
     # Generate the Termux key now if this is the first adb run, so the copy
     # below is the real key rather than nothing.
-    adb start-server >/dev/null 2>&1 || true
+    lfa_adb_run start-server >/dev/null 2>&1 || true
     lfa_adb_guest_write_hooks "$_root" "$_user" || return 1
     lfa_adb_conf_load
     ADB_ENABLED=1
@@ -623,7 +839,7 @@ lfa_adb_guest_on() {
     lfa_adb_conf_save || true
     echo "[*] Guest adb is on for $INSTANCE_NAME ($_pkg)."
     echo "    Open a new desktop terminal, or run inside it:"
-    echo "      export ADB_SERVER_SOCKET=$LFA_ADB_SERVER_SOCKET"
+    echo "      export ADB_SERVER_SOCKET=$(lfa_adb_socket)"
     echo "      adb devices"
     echo "    The Termux side must stay paired: lfa adb status"
     lfa_adb_autostart || true
@@ -689,26 +905,312 @@ lfa_adb_guest_status() {
 }
 
 lfa_adb_autostart() {
+    local _want _started=0
     lfa_adb_conf_load
     [ "$ADB_ENABLED" = "1" ] || return 0
     [ "$ADB_AUTOSTART" = "1" ] || return 0
     lfa_adb_have || return 0
-    adb start-server >/dev/null 2>&1 || true
+    _want="$ADB_ENGINE"
+    if [ "$ADB_OTG_AUTO" = "1" ] && lfa_adb_termux_usb_ok && lfa_adb_otg_engine_ok; then
+        _want="termux-adb"
+    fi
+    [ "$_want" = "termux-adb" ] && ! lfa_adb_otg_engine_ok && _want="stock"
+    case "$(lfa_adb_probe)" in
+        foreign) return 0 ;;  # never fight a foreign listener at boot
+        closed) lfa_adb_start_server "$_want" >/dev/null 2>&1 && _started=1 ;;
+    esac
+    # Keep the saved engine honest if auto-search chose a different one.
+    if [ "$_started" = "1" ] && [ "$_want" != "$ADB_ENGINE" ]; then
+        ADB_ENGINE="$_want"
+        lfa_adb_conf_save || true
+    fi
     if [ -n "$ADB_PORT" ]; then
         lfa_adb_connect "$ADB_HOST" "$ADB_PORT" 1 >/dev/null 2>&1 || true
     fi
     return 0
 }
 
+# ------------------------------------------------------------
+# Wired USB (OTG) through termux-usb.
+# ------------------------------------------------------------
+lfa_adb_usb_host_feature() {
+    if ! command -v pm >/dev/null 2>&1; then
+        echo unknown
+        return 0
+    fi
+    case "$(timeout 5 pm list features 2>/dev/null || true)" in
+        *android.hardware.usb.host*) echo yes ;;
+        '') echo unknown ;;
+        *) echo "not advertised" ;;
+    esac
+}
+
+lfa_adb_otg_status() {
+    local _d _probe
+    lfa_adb_conf_load
+    _probe="$(lfa_adb_probe)"
+    echo "Wired adb (USB OTG)"
+    echo "  auto-search: $ADB_OTG_AUTO"
+    echo "  engine:      $ADB_ENGINE (binary: $(lfa_adb_engine_bin))"
+    case "$_probe" in
+        adb:*) echo "  server:      port $ADB_SERVER_PORT, 1.0.$((16#${_probe#adb:}))" ;;
+        closed) echo "  server:      nothing on port $ADB_SERVER_PORT" ;;
+        foreign) echo "  server:      port $ADB_SERVER_PORT is held by a non-adb process" ;;
+    esac
+    echo "  usb host:    $(lfa_adb_usb_host_feature)"
+    if lfa_adb_termux_usb_ok; then
+        echo "  termux-usb:  $(command -v termux-usb)"
+    else
+        echo "  termux-usb:  missing (pkg install termux-api + Termux:API app)"
+    fi
+    if lfa_adb_otg_engine_ok; then
+        echo "  termux-adb:  $(lfa_adb_run version 2>/dev/null | sed -n 's/.*version //p' | head -n1)"
+    else
+        echo "  termux-adb:  missing (lfa adb otg setup)"
+    fi
+    echo "  usb devices:"
+    _d="$(lfa_adb_usb_list 2>/dev/null || true)"
+    if [ -n "$_d" ]; then
+        printf '%s\n' "$_d" | sed 's/^/    /'
+    else
+        echo "    none attached (or Termux:API has no permission yet)"
+    fi
+    echo "  adb devices:"
+    lfa_adb_run devices 2>/dev/null | sed 's/^/    /' || echo "    adb server not running"
+    if [ "$ADB_OTG_AUTO" = "0" ]; then
+        echo "  Enable with: lfa adb otg on"
+    elif [ "$ADB_ENGINE" != "termux-adb" ]; then
+        echo "  [!] auto-search is on but the stock server is active; run: lfa adb otg doctor --fix"
+    fi
+    return 0
+}
+
+lfa_adb_otg_setup() {
+    local _install=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --install) _install=1; shift ;;
+            -h|--help)
+                cat <<'OTGHELP'
+Usage: lfa adb otg setup [--install]
+
+Wired OTG needs Termux:API (termux-usb) and the USB-capable adb build
+`termux-adb` (MIT, from github.com/nohajc/termux-adb). Use Termux and
+Termux:API from F-Droid; Play builds are outdated.
+
+Without --install this only checks and prints the commands. With --install
+it downloads the pinned installer, shows the URL, and asks for a literal
+"yes" before running anything.
+OTGHELP
+                return 0 ;;
+            *) echo "Unknown option: $1" >&2; return 2 ;;
+        esac
+    done
+    lfa_adb_conf_load
+    echo "Wired adb setup"
+    echo "  usb host:    $(lfa_adb_usb_host_feature)"
+    if lfa_adb_termux_usb_ok; then
+        echo "  [ok] termux-usb: $(command -v termux-usb)"
+    else
+        echo "  [x] termux-usb is missing"
+        echo "      pkg install termux-api"
+        echo "      Also install the Termux:API app from F-Droid."
+    fi
+    if lfa_adb_otg_engine_ok; then
+        echo "  [ok] termux-adb: $(lfa_adb_run version 2>/dev/null | head -n1)"
+        echo ""
+        echo "Enable wired auto-search with: lfa adb otg on"
+        return 0
+    fi
+    echo "  [x] termux-adb is not installed"
+    echo ""
+    echo "  Official pinned installer (review it first):"
+    echo "    $LFA_ADB_OTG_INSTALL_URL"
+    echo "  Commands:"
+    echo "    curl -fsSL $LFA_ADB_OTG_INSTALL_URL -o /tmp/termux-adb-install.sh"
+    echo "    bash /tmp/termux-adb-install.sh"
+    echo "    pkg install -y termux-adb"
+    echo ""
+    if [ "$_install" != "1" ]; then
+        echo "  Nothing was installed. Add --install to do this after a typed yes."
+        return 0
+    fi
+    if [ ! -t 0 ]; then
+        echo "[!] --install needs an interactive terminal for the typed yes." >&2
+        return 2
+    fi
+    echo "  This runs third-party code and adds its apt repository."
+    printf '  Type "yes" to install termux-adb: '
+    local _ans=""
+    IFS= read -r _ans || true
+    if [ "$_ans" != "yes" ]; then
+        echo "[*] Not installing."
+        return 2
+    fi
+    local _tmp="$PREFIX/tmp/lfa-termux-adb-install.$$.sh" _rc=0
+    echo "[*] Downloading $LFA_ADB_OTG_INSTALL_URL"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL "$LFA_ADB_OTG_INSTALL_URL" -o "$_tmp" || _rc=1
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q "$LFA_ADB_OTG_INSTALL_URL" -O "$_tmp" || _rc=1
+    else
+        echo "[!] curl or wget is required." >&2
+        _rc=1
+    fi
+    if [ "$_rc" = "0" ] && { [ ! -s "$_tmp" ] || ! grep -q 'termux-adb' "$_tmp" 2>/dev/null; }; then
+        echo "[!] The downloaded installer does not look like termux-adb." >&2
+        _rc=1
+    fi
+    if [ "$_rc" = "0" ]; then
+        bash "$_tmp" || _rc=$?
+    fi
+    rm -f "$_tmp" 2>/dev/null || true
+    if [ "$_rc" != "0" ]; then
+        echo "[!] termux-adb install failed." >&2
+        return 1
+    fi
+    if command -v pkg >/dev/null 2>&1; then
+        pkg install -y termux-adb || true
+    fi
+    if lfa_adb_otg_engine_ok; then
+        echo "[*] Installed: $(lfa_adb_run version 2>/dev/null | head -n1)"
+        echo "    Next: lfa adb otg on"
+        return 0
+    fi
+    echo "[!] The installer finished but termux-adb is not on PATH." >&2
+    return 1
+}
+
+lfa_adb_otg_on() {
+    lfa_adb_conf_load
+    if ! lfa_adb_otg_engine_ok; then
+        echo "[!] termux-adb is not installed." >&2
+        echo "    Run: lfa adb otg setup --install" >&2
+        return 1
+    fi
+    if ! lfa_adb_termux_usb_ok; then
+        echo "[!] termux-usb is missing; wired USB cannot be enumerated." >&2
+        echo "    pkg install termux-api, then install the Termux:API app." >&2
+        return 1
+    fi
+    case "$(lfa_adb_usb_host_feature)" in
+        no|"not advertised")
+            echo "[!] This device does not advertise USB host support; trying anyway." >&2 ;;
+    esac
+    local _old_engine="$ADB_ENGINE"
+    ADB_ENGINE="termux-adb"
+    if ! lfa_adb_switch_engine termux-adb; then
+        ADB_ENGINE="$_old_engine"
+        echo "[!] Wired mode was not enabled; engine left as $ADB_ENGINE." >&2
+        return 1
+    fi
+    ADB_OTG_AUTO=1
+    ADB_ENABLED=1
+    lfa_adb_conf_save || true
+    if [ -n "$ADB_PORT" ]; then
+        lfa_adb_connect "$ADB_HOST" "$ADB_PORT" 1 >/dev/null 2>&1 || true
+    fi
+    echo "[*] Wired auto-search is on. Plug the target in now."
+    echo "    Accept the USB permission dialog here and the RSA prompt on the target."
+    echo "    Devices appear on their own; no adb command is needed."
+    echo "    The guest desktop sees them too after: lfa adb guest on"
+}
+
+lfa_adb_otg_off() {
+    lfa_adb_conf_load
+    local _old="$ADB_ENGINE"
+    ADB_ENGINE="stock"
+    if [ "$_old" = "termux-adb" ]; then
+        lfa_adb_switch_engine stock || {
+            echo "[!] Could not switch back to the stock server." >&2
+            ADB_ENGINE="$_old"
+            return 1
+        }
+    fi
+    ADB_OTG_AUTO=0
+    lfa_adb_conf_save || true
+    if [ -n "$ADB_PORT" ]; then
+        lfa_adb_connect "$ADB_HOST" "$ADB_PORT" 1 >/dev/null 2>&1 || true
+    fi
+    echo "[*] Wired auto-search is off; the stock adb server is active."
+}
+
+lfa_adb_port_cmd() {  # [PORT]
+    local _new="${1:-}" _old _inst _root _user
+    lfa_adb_conf_load
+    if [ -z "$_new" ]; then
+        echo "adb server port: $ADB_SERVER_PORT"
+        echo "  listener: $(lfa_adb_probe)"
+        echo "  change:   lfa adb port 5038"
+        return 0
+    fi
+    lfa_adb_port_ok "$_new" || { echo "[!] Invalid port: $_new" >&2; return 2; }
+    if [ "$_new" = "$ADB_SERVER_PORT" ]; then
+        echo "[*] adb server is already on port $ADB_SERVER_PORT."
+        return 0
+    fi
+    # Refuse a busy target before stopping the working server.
+    case "$(lfa_adb_probe "$_new")" in
+        foreign)
+            echo "[!] Port $_new is held by a process that is not an adb server." >&2
+            echo "    Nothing was changed. Pick another port." >&2
+            return 3 ;;
+        adb:*)
+            echo "[!] Port $_new already has an adb server." >&2
+            echo "    Nothing was changed. Pick another port." >&2
+            return 3 ;;
+    esac
+    _old="$ADB_SERVER_PORT"
+    echo "[*] Moving the adb server from $_old to $_new..."
+    lfa_adb_kill_server "$_old" >/dev/null 2>&1 || true
+    ADB_SERVER_PORT="$_new"
+    lfa_adb_conf_save || return 1
+    lfa_adb_shell_hook
+    # Existing guest hooks must follow the new port.
+    while IFS= read -r _inst; do
+        [ -n "$_inst" ] || continue
+        _root="$(lfa_adb_rootfs "$_inst")"
+        [ -f "$_root$LFA_ADB_GUEST_MARKER" ] || continue
+        _user="$(sed -n 's/^USER_NAME="\(.*\)"/\1/p' "$(pd_conf "$_inst" 2>/dev/null)" 2>/dev/null | head -n1)"
+        lfa_adb_guest_write_hooks "$_root" "$_user" || true
+    done < <(pd_instances 2>/dev/null)
+    if ! lfa_adb_switch_engine "$ADB_ENGINE"; then
+        echo "[!] Port $ADB_SERVER_PORT is saved, but the server did not start." >&2
+        echo "    Run: lfa adb doctor --fix" >&2
+        return 1
+    fi
+    if [ -n "$ADB_PORT" ]; then
+        lfa_adb_connect "$ADB_HOST" "$ADB_PORT" 1 >/dev/null 2>&1 || true
+    fi
+    echo "[*] adb now uses port $ADB_SERVER_PORT."
+    echo "    Plain 'adb' in a new Termux shell follows this port."
+}
+
+lfa_adb_devices() {  # real adb devices, tagged [usb] or [wireless]
+    lfa_adb_conf_load
+    lfa_adb_require || return 1
+    local _out
+    _out="$(lfa_adb_run devices "$@" 2>&1)" || { printf '%s\n' "$_out"; return 1; }
+    printf '%s\n' "$_out" | awk '
+        /^List of devices attached/ || NF == 0 { print; next }
+        $2 ~ /^(device|offline|unauthorized|authorizing|recovery|sideload|bootloader|connecting)$/ {
+            print $0 "  " ($1 ~ /:/ ? "[wireless]" : "[usb]")
+            next
+        }
+        { print }
+    '
+}
+
 lfa_adb_menu() {
     while true; do
         if ! ui_select "Android adb control" "1" \
             "1|Pair / connect|Wireless debugging, no PC needed" \
-            "2|Status|adb, device, guest hook" \
+            "2|Status|adb, device, guest hook, wired" \
             "3|Reconnect|stored port, then mDNS discovery" \
-            "4|Guest adb|use real adb inside the desktop" \
-            "5|Doctor|diagnose the connection" \
-            "6|Back|return to the manager"; then
+            "4|Wired USB (OTG)|automatic device search over a cable" \
+            "5|Guest adb|use real adb inside the desktop" \
+            "6|Doctor|diagnose wireless, wired, and the guest" \
+            "7|Back|return to the manager"; then
             return 0
         fi
         case "$UI_SELECTED" in
@@ -716,6 +1218,21 @@ lfa_adb_menu() {
             2) lfa_adb_status ;;
             3) lfa_adb_reconnect ;;
             4)
+                if ! ui_select "Wired USB (OTG)" "1" \
+                    "1|Enable auto-search|termux-usb + termux-adb (opt-in)" \
+                    "2|Disable auto-search|back to the stock wireless server" \
+                    "3|Status|USB devices, engine, permission hints" \
+                    "4|Setup|check or install termux-adb" \
+                    "5|Back|return"; then
+                    continue
+                fi
+                case "$UI_SELECTED" in
+                    1) lfa_adb_otg_on ;;
+                    2) lfa_adb_otg_off ;;
+                    3) lfa_adb_otg_status ;;
+                    4) lfa_adb_otg_setup ;;
+                esac ;;
+            5)
                 if ! ui_select "Guest adb" "1" \
                     "1|Enable|install adb in the guest and use the Termux server" \
                     "2|Disable|remove the hooks" \
@@ -728,8 +1245,8 @@ lfa_adb_menu() {
                     2) lfa_adb_guest_off ;;
                     3) lfa_adb_guest_status ;;
                 esac ;;
-            5) lfa_adb_doctor ;;
-            6) return 0 ;;
+            6) lfa_adb_doctor ;;
+            7) return 0 ;;
         esac
         ui_pause
     done
@@ -749,18 +1266,26 @@ Usage: lfa adb COMMAND
   reconnect                 retry the saved port, then discover it with mDNS
   disconnect                drop the connection and clear the saved port
   shell [COMMAND]           run the real adb shell on the saved device
-  repl                      interactive adb shell on the saved device
-  status                    adb version, device, saved port, guest state
-  doctor [--fix]            diagnose, and with --fix restart the server
+  shell -s SERIAL [COMMAND] run on a specific wired or wireless device
+  repl [-s SERIAL]          interactive adb shell
+  devices [-l]              real `adb devices`; wired and wireless together
+  status                    adb, engine, devices, ports, guest, wired state
+  doctor [--fix]            diagnose; --fix restarts the selected engine
   guest on|off|status       real adb inside the Linux desktop (opt-in)
       --purge               guest off: also remove the adb package
+  otg on|off|auto|status    wired USB: automatic search via termux-usb
+  otg setup [--install]     check, or install termux-adb after a typed yes
+  otg doctor [--fix]        wired diagnostics (same as doctor, USB detail)
+  port [PORT]               move the adb server off a busy 5037, persisted
   autostart on|off          start/connect adb with start-linux
   menu                      interactive adb menu
 
 Plain `adb` is the real thing: in Termux after setup, and inside the guest
 after `lfa adb guest on`. It runs as the Android shell user (uid 2000), not
 root. Wireless debugging needs Android 11+. On older Android, run
-`adb tcpip 5555` once from a PC over USB.
+`adb tcpip 5555` once from a PC over USB. Wired OTG uses Termux:API's
+termux-usb; when auto-search is on, a plugged target appears on its own
+after you accept the USB permission and the target's RSA prompt.
 HELP
 }
 
@@ -776,6 +1301,7 @@ lfa_adb_cmd() {
         doc|d) _sub=doctor ;;
         gu|g) _sub=guest ;;
         au|a) _sub=autostart ;;
+        dev|dv) _sub=devices ;;
         sh) _sub=shell ;;
         r) _sub=repl ;;
         help|-h|--help) lfa_adb_usage; return 0 ;;
@@ -803,27 +1329,64 @@ lfa_adb_cmd() {
             lfa_adb_conf_save || true ;;
         reconnect) lfa_adb_reconnect ;;
         disconnect) lfa_adb_disconnect ;;
-        shell)
-            local _s
+        shell|devices)
+            local _s="" _args=()
+            lfa_adb_conf_load
             lfa_adb_require || return 1
-            _s="$(lfa_adb_serial)" || {
+            if [ "$_sub" = "shell" ] && { [ "${1:-}" = "-s" ] || [ "${1:-}" = "--serial" ]; }; then
+                _s="${2:-}"
+                lfa_adb_host_ok "$_s" || { echo "[!] Invalid serial: $_s" >&2; return 2; }
+                shift 2
+            fi
+            if [ "$_sub" = "devices" ]; then
+                lfa_adb_devices "$@"
+                return $?
+            fi
+            [ -n "$_s" ] || _s="$(lfa_adb_serial)" || {
                 echo "[!] No device. Pair with: lfa adb pair" >&2
+                echo "    Wired target: lfa adb otg on" >&2
                 return 1
             }
-            adb -s "$_s" shell "$@" ;;
+            lfa_adb_run -s "$_s" shell "$@" ;;
         repl)
-            local _s
+            local _s=""
+            lfa_adb_conf_load
             lfa_adb_require || return 1
-            _s="$(lfa_adb_serial)" || {
+            if [ "${1:-}" = "-s" ] || [ "${1:-}" = "--serial" ]; then
+                _s="${2:-}"
+                lfa_adb_host_ok "$_s" || { echo "[!] Invalid serial: $_s" >&2; return 2; }
+            fi
+            [ -n "$_s" ] || _s="$(lfa_adb_serial)" || {
                 echo "[!] No device. Pair with: lfa adb pair" >&2
+                echo "    Wired target: lfa adb otg on" >&2
                 return 1
             }
-            adb -s "$_s" shell ;;
+            lfa_adb_run -s "$_s" shell ;;
         status) lfa_adb_status ;;
         doctor)
             local _fix=0
             [ "${1:-}" = "--fix" ] && _fix=1
             lfa_adb_doctor "$_fix" ;;
+        otg)
+            local _what="${1:-status}"
+            shift || true
+            case "$_what" in
+                on|enable|auto)
+                    case "${1:-on}" in
+                        off|disable|0) lfa_adb_otg_off ;;
+                        *) lfa_adb_otg_on ;;
+                    esac ;;
+                off|disable) lfa_adb_otg_off ;;
+                setup|install) lfa_adb_otg_setup "$@" ;;
+                status|st) lfa_adb_otg_status ;;
+                doctor)
+                    local _ofix=0
+                    [ "${1:-}" = "--fix" ] && _ofix=1
+                    lfa_adb_doctor "$_ofix" ;;
+                *) echo "Usage: lfa adb otg on|off|auto on|off|status|setup|doctor" >&2; return 2 ;;
+            esac ;;
+        port)
+            lfa_adb_port_cmd "${1:-}" ;;
         guest)
             local _what="${1:-status}" _purge=0
             shift || true

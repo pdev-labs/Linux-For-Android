@@ -35,6 +35,16 @@ tag names, define the order. See the table at the bottom.
   `reconnect`, `disconnect`, `doctor --fix`, `autostart`, and a manager menu
   entry cover recovery. Android 11+ pairs on-device; older releases use the
   USB `adb tcpip 5555` route.
+- Wired USB control through `termux-usb`. `lfa adb otg on` switches the one
+  adb server to the USB-capable `termux-adb` engine and persists automatic
+  discovery, so a plugged target appears after the Android USB-permission and
+  target RSA prompts and needs no adb command. `lfa adb otg setup` is
+  check-only unless `--install` is given, and even then it requires a typed
+  `yes` in a terminal and a pinned installer URL. `lfa adb devices` tags
+  `[usb]` and `[wireless]`; `lfa adb port` moves the server off a busy 5037
+  and rewrites the guest hook and `ANDROID_ADB_SERVER_PORT`; a non-adb
+  listener is reported and never killed, and a failed engine switch rolls
+  back to the stock server.
 
 ### Fixed
 
@@ -55,6 +65,14 @@ tag names, define the order. See the table at the bottom.
   passes `http_proxy`, `https_proxy`, `all_proxy` (and the uppercase forms)
   with `--env`. Guests behind a proxy can update packages again instead of
   silently ending up with empty apt indexes.
+- The guest install probes the forwarded proxy once and drops it if it is
+  unreachable. A dead forward proxy (for example an `adb reverse` that did
+  not take effect on an emulator image) used to mask a working direct
+  network and fail every apt call with `Connection failed [IP: ...]` and
+  then `Unable to locate package`.
+- The Android CI disk cleanup keeps the NDK on API < 29 jobs. Those jobs
+  compile the `lfa-appexec` helper that restores the `inet` group; deleting
+  the NDK first made API 24/26 lose network under `run-as`.
 - Bridge preparation no longer writes the login profile hook on an
   architecture with no preload shim, and removes a stale hook. A missing
   `.so` used to make every login print a dynamic-loader warning.

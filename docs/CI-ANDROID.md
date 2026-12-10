@@ -64,7 +64,8 @@ group, and `adb shell run-as` clears supplementary groups, so the bootstrap
 failed with `socket (13: Permission denied)` and then `Unable to locate
 package`. Android 10 dropped the kernel check, which is why only API 24/26
 were affected. For API < 29 the harness builds a small `lfa-appexec` helper
-with the runner's NDK, switches adbd to root on the userdebug image, and
+with the runner's NDK (the disk cleanup keeps the NDK on those jobs), switches
+adbd to root on the userdebug image, and
 runs Termux as its own uid with `inet` (3003) and `everybody` (9997)
 restored. This is a CI workaround only: a Termux launched from the Android
 launcher already carries those groups.
@@ -74,6 +75,12 @@ does not inherit Termux's environment, so LFA forwards `http_proxy`,
 `https_proxy`, `all_proxy` and their uppercase forms to every login with
 `--env`. Without that, `apt-get update` exits 0 with empty indexes and the
 install fails later with `Unable to locate package`.
+
+The reverse proxy is not reachable from every image: a guest can get the
+variables and still see `Connection failed [IP: 127.0.0.1 8899]` while the
+direct network works. The generated setup script therefore probes the proxy
+from inside the guest once and unsets it when the connection fails. A dead
+proxy then falls back to the direct route instead of failing every apt call.
 
 The bootstrap is normally extracted by the Termux app on first launch. Some
 emulator images leave it half-installed (the app process is killed, a native
@@ -208,6 +215,9 @@ do not cover:
   reached by the runner's adb, not by an adb server inside the emulated phone,
   so the pairing dialog, rotated ports, and OEM loopback behaviour need a real
   device
+- wired OTG (`lfa adb otg`). A hosted emulator has no USB host controller and
+  no Termux:API app, so `termux-usb` enumeration, the USB-permission dialog,
+  the target RSA prompt, replug and hub behaviour need two real phones
 
 Those remain device checks. A self-hosted runner with a phone attached would
 close most of the gap, but it is not required for the emulator matrix.

@@ -3280,6 +3280,217 @@ check "Y19 disconnect saved" 'ADB_ENABLED="0"' "$LFA_ADB_CONF"
 rm -f "$T/fakebin/adb"
 
 echo ""
+echo "===== Y20: lfa adb engines, ports, wired OTG ====="
+fresh_env
+export LFA_ADB_CONF="$T/home/.config/lfa/adb.conf"
+export ADB20_STATE="$T/adb20"
+mkdir -p "$ADB20_STATE"
+: > "$ADB20_STATE/calls"
+
+# A tiny adb-protocol server so the probe and engine switch are real: it
+# answers host:version with 41 (0x29) and nothing else.
+cat > "$ADB20_STATE/server.py" <<'PY20'
+import socket, sys
+port = int(sys.argv[1])
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", port))
+s.listen(16)
+while True:
+    try:
+        c, _ = s.accept()
+    except OSError:
+        break
+    try:
+        c.settimeout(3)
+        hdr = c.recv(4)
+        if len(hdr) < 4:
+            c.close()
+            continue
+        n = int(hdr, 16)
+        req = b""
+        while len(req) < n:
+            d = c.recv(n - len(req))
+            if not d:
+                break
+            req += d
+        body = b"0029" if req.startswith(b"host:version") else b""
+        c.sendall(b"OKAY" + ("%04x" % len(body)).encode() + body)
+    except Exception:
+        pass
+    finally:
+        try:
+            c.close()
+        except Exception:
+            pass
+PY20
+
+# A non-adb listener that accepts and answers garbage.
+cat > "$ADB20_STATE/foreign.py" <<'PY20F'
+import socket, sys
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1])))
+s.listen(4)
+while True:
+    try:
+        c, _ = s.accept()
+    except OSError:
+        break
+    try:
+        c.recv(1024)
+        c.sendall(b"NOPE")
+    except Exception:
+        pass
+    finally:
+        try:
+            c.close()
+        except Exception:
+            pass
+PY20F
+
+cat > "$T/fakebin/adb20" <<'FAKEADB20'
+#!/bin/bash
+_state="${ADB20_STATE:-/tmp/adb20}"
+printf '%s:%s\n' "$(basename "$0")" "$*" >> "$_state/calls"
+_srv="${ANDROID_ADB_SERVER_PORT:-5037}"
+_serial=""
+if [ "$1" = "-s" ]; then _serial="$2"; shift 2; fi
+_cmd="${1:-}"; shift || true
+_stop() {
+    if [ -f "$_state/server.pid" ]; then
+        kill "$(cat "$_state/server.pid" 2>/dev/null)" 2>/dev/null || true
+        rm -f "$_state/server.pid"
+    fi
+    sleep 0.2
+}
+case "$_cmd" in
+    version) echo "Android Debug Bridge version 1.0.41" ;;
+    start-server|fork-server|server)
+        if [ ! -f "$_state/server.pid" ] || ! kill -0 "$(cat "$_state/server.pid" 2>/dev/null)" 2>/dev/null; then
+            nohup python3 "$_state/server.py" "$_srv" >/dev/null 2>&1 &
+            echo $! > "$_state/server.pid"
+        fi
+        sleep 0.2 ;;
+    kill-server) _stop ;;
+    devices)
+        echo "List of devices attached"
+        printf 'R58M12345\tdevice\n'
+        printf '127.0.0.1:41000\tdevice\n' ;;
+    get-state) echo device ;;
+    connect) echo "connected to $1" ;;
+    pair) echo "Successfully paired to $1" ;;
+    disconnect) echo "disconnected $1" ;;
+    mdns) ;;
+    shell)
+        case "${1:-}" in
+            getprop) echo 34 ;;
+            id) echo "uid=2000(shell) gid=2000(shell)" ;;
+            *) echo ok ;;
+        esac ;;
+esac
+exit 0
+FAKEADB20
+chmod +x "$T/fakebin/adb20"
+cp "$T/fakebin/adb20" "$T/fakebin/adb"
+cp "$T/fakebin/adb20" "$T/fakebin/termux-adb"
+chmod +x "$T/fakebin/adb" "$T/fakebin/termux-adb"
+cat > "$T/fakebin/termux-usb" <<'TERMUXUSB20'
+#!/bin/bash
+[ "${1:-}" = "-l" ] && printf '["/dev/bus/usb/001/002"]\n'
+exit 0
+TERMUXUSB20
+chmod +x "$T/fakebin/termux-usb"
+
+# LFA_ADB_CLI is defined in Y19 and stays in scope here.
+
+# Wired setup is check-only by default: it must print the pinned installer
+# and install nothing.
+mv "$T/fakebin/termux-adb" "$T/fakebin/termux-adb.hidden"
+LFA_ADB_CLI otg setup > "$T/y20-setup.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y20 otg setup exit $rc"; }
+check "Y20 setup pinned URL" 'nohajc/termux-adb/v0.2.3/install.sh' "$T/y20-setup.log"
+check "Y20 setup installs nothing" 'Nothing was installed' "$T/y20-setup.log"
+check_absent "Y20 setup did not download" 'Downloading' "$T/y20-setup.log"
+# --install without a terminal must refuse before any download.
+LFA_ADB_CLI otg setup --install < /dev/null > "$T/y20-install.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y20 otg install non-tty exit $rc"; }
+check "Y20 install needs terminal" 'interactive terminal' "$T/y20-install.log"
+check_absent "Y20 install did not download" 'Downloading' "$T/y20-install.log"
+# Wired mode cannot be enabled without the engine.
+LFA_ADB_CLI otg on > "$T/y20-onmissing.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y20 otg on without engine exit $rc"; }
+check "Y20 on needs engine" 'termux-adb is not installed' "$T/y20-onmissing.log"
+mv -f "$T/fakebin/termux-adb.hidden" "$T/fakebin/termux-adb"
+
+# Turning wired mode on starts the USB-capable server and persists the choice.
+LFA_ADB_CLI otg on > "$T/y20-on.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y20 otg on exit $rc"; }
+check "Y20 on persists engine" 'ADB_ENGINE="termux-adb"' "$LFA_ADB_CONF"
+check "Y20 on persists auto" 'ADB_OTG_AUTO="1"' "$LFA_ADB_CONF"
+check "Y20 on message" 'Wired auto-search is on' "$T/y20-on.log"
+LFA_ADB_CLI otg status > "$T/y20-status.log" 2>&1
+check "Y20 status engine" 'engine:      termux-adb' "$T/y20-status.log"
+check "Y20 status server" 'port 5037, 1.0.41' "$T/y20-status.log"
+check "Y20 status usb list" '/dev/bus/usb/001/002' "$T/y20-status.log"
+check "Y20 status termux-usb" 'termux-usb:' "$T/y20-status.log"
+
+# Both wired and wireless devices are labelled in lfa adb devices.
+LFA_ADB_CLI devices > "$T/y20-devices.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y20 devices exit $rc"; }
+check "Y20 devices usb tag" 'R58M12345	device  [usb]' "$T/y20-devices.log"
+check "Y20 devices wireless tag" '127.0.0.1:41000	device  [wireless]' "$T/y20-devices.log"
+
+# Turning it off returns to the stock server and clears the opt-in.
+LFA_ADB_CLI otg off > "$T/y20-off.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y20 otg off exit $rc"; }
+check "Y20 off persists engine" 'ADB_ENGINE="stock"' "$LFA_ADB_CONF"
+check "Y20 off persists auto" 'ADB_OTG_AUTO="0"' "$LFA_ADB_CONF"
+
+# A persisted non-default port moves the server, the guest hook, and the
+# guarded Termux shell export together.
+P20="$T/prefix/var/lib/proot-distro/installed-rootfs/debian"
+mkdir -p "$P20/etc/profile.d" "$P20/usr/bin" "$P20/home/user"
+printf 'ID=debian\nID_LIKE=debian\n' > "$P20/etc/os-release"
+printf 'DISTRO="debian"\nUSER_NAME="user"\n' > "$P20/etc/termux-linux-manager.conf"
+printf 'ENABLED=1\nSERVER=tcp:127.0.0.1:5037\n' > "$P20/etc/lfa-adb-guest.conf"
+LFA_ADB_CLI port 5038 > "$T/y20-port.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y20 port exit $rc"; }
+check "Y20 port persisted" 'ADB_SERVER_PORT="5038"' "$LFA_ADB_CONF"
+check "Y20 port guest hook" 'ADB_SERVER_SOCKET=tcp:127.0.0.1:5038' "$P20/etc/profile.d/zzz-lfa-adb.sh"
+check "Y20 port guest marker" 'SERVER=tcp:127.0.0.1:5038' "$P20/etc/lfa-adb-guest.conf"
+check "Y20 port shell export" 'export ANDROID_ADB_SERVER_PORT=5038' "$T/home/.bashrc"
+LFA_ADB_CLI port > "$T/y20-portshow.log" 2>&1
+check "Y20 port show" 'listener: adb:0029' "$T/y20-portshow.log"
+
+# A foreign listener is reported and never killed. The typed yes gate from
+# the setup path is not enough to take over someone else's port.
+python3 "$ADB20_STATE/foreign.py" 5099 >/dev/null 2>&1 &
+_foreign=$!
+sleep 0.3
+cat > "$LFA_ADB_CONF" <<'CONF20'
+ADB_ENABLED="1"
+ADB_HOST="127.0.0.1"
+ADB_PORT=""
+ADB_SERIAL=""
+ADB_AUTOSTART="1"
+ADB_SERVER_PORT="5099"
+ADB_ENGINE="termux-adb"
+ADB_OTG_AUTO="1"
+CONF20
+LFA_ADB_CLI otg on > "$T/y20-foreign.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y20 foreign exit $rc"; }
+check "Y20 foreign reported" 'not an adb server' "$T/y20-foreign.log"
+check "Y20 foreign not killed" 'Nothing was killed' "$T/y20-foreign.log"
+if kill -0 "$_foreign" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y20 foreign listener was killed"; fi
+kill "$_foreign" 2>/dev/null || true
+wait "$_foreign" 2>/dev/null || true
+
+# Clean up the fake servers so later sections stay isolated.
+[ -f "$ADB20_STATE/server.pid" ] && kill "$(cat "$ADB20_STATE/server.pid")" 2>/dev/null || true
+rm -f "$ADB20_STATE/server.pid"
+unset ADB20_STATE
+
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
 grep -qF 'docs/TROUBLESHOOTING.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z README does not link the troubleshooting guide"; }

@@ -442,3 +442,40 @@ user's home and writes a login hook. `guest off` removes the hook and key;
 `--purge` also removes the package. The key is already readable by the Termux
 app user, so the copy does not widen the Android sandbox, but it does widen
 what a process inside that distro can do as the shell user.
+
+## D24: one adb server, two engines, opt-in wired discovery
+
+Decision: wired USB uses the same single adb server on `127.0.0.1:5037`, not a
+second server or a separate device list. The `stock` engine is the
+`android-tools` adb and handles wireless. The optional `termux-adb` engine is a
+drop-in adb build that also enumerates devices through `termux-usb`, because a
+normal Android app cannot open `/dev/bus/usb`. `lfa adb otg on` switches the
+server to `termux-adb` and persists `ADB_OTG_AUTO=1`; `otg off` returns to the
+stock server. Wireless and wired clients are the same binary either way, so
+wireless keeps working while wired mode is on.
+
+Why: Termux owns the server and the key store. A second server would compete
+for the port and split pairing state, exactly the problem D23 avoids. Wired
+discovery must be persistent and command-free after setup, but "automatic"
+still cannot skip Android's USB-permission dialog or the target's RSA prompt,
+so the documentation says that instead of promising magic.
+
+Engine switching is explicit and guarded. LFA probes `host:version` first. A
+listener that is not an adb server is reported with a suggested port and never
+killed. If the USB engine fails to answer, LFA rolls the server back to stock.
+A busy 5037 is handled with `lfa adb port PORT`, persisted in the config and
+propagated to the guest hook and a guarded `ANDROID_ADB_SERVER_PORT` export.
+
+The third-party engine is not vendored or patched. `otg setup` is check-only
+by default; `--install` shows a tag-pinned installer URL (v0.2.3) and requires a
+literal `yes` in an interactive terminal. Non-interactive callers are refused
+before any download, so automation cannot accept third-party code on the
+user's behalf.
+
+Cost: `termux-adb` adds a third-party apt repository and two binaries
+(`termux-adb`, `termux-fastboot`). Its USB scan is slower than native adb and
+still depends on Termux:API. Android 7/8 Termux builds cannot always open the
+USB node even with the fd, so those targets keep the wireless path. The engine
+switch costs a server restart and a reconnect; the host tests use a fake
+adb-protocol server, but the real fd transfer and permission dialogs remain a
+two-phone device check.

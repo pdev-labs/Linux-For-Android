@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1249` checks with 0 failures. The same suite runs on the
+> The test suite runs `1282` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -532,7 +532,7 @@ is accepted.
 | `lfa remove` (`rm`) | delete a distribution (`-y` skips the question) |
 | `lfa compat` (`cx`) | list, explain, enable, or disable compatibility shims |
 | `lfa android` | check, install, test, and enable the Termux:API bridge |
-| `lfa adb` | pair Wireless debugging, reconnect, and use real adb in Termux or the guest |
+| `lfa adb` | wireless pairing, wired USB OTG through `termux-usb`, and real adb in Termux or the guest |
 | `lfa usb` | list, scan, attach, tty, flash, and exec real USB devices through Termux:API |
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
@@ -685,14 +685,19 @@ are in [docs/USB.md](docs/USB.md).
 ### Android adb control
 
 `lfa adb` makes the phone its own adb host: the real adb server runs in
-Termux and talks to the phone's Wireless debugging, so `adb` works without a
-PC. The Linux desktop can use the same server through its own distro adb.
+Termux and talks to the phone's Wireless debugging, or to a USB target through
+Termux:API's `termux-usb`. The Linux desktop can use the same server through
+its own distro adb.
 
 ```bash
 lfa adb setup                   # install adb, pair, save the connect port
-lfa adb status                  # server, device, SDK, shell uid, guest state
+lfa adb devices                 # real list, tagged [usb] or [wireless]
+lfa adb status                  # engine, server, device, SDK, guest state
 lfa adb reconnect               # after a reboot or a rotated port
-lfa adb doctor --fix            # restart the server and reconnect
+lfa adb otg setup               # check or install the USB engine
+lfa adb otg on                  # wired: plug in, accept the two prompts
+lfa adb port 5038               # move off a busy 5037, persisted
+lfa adb doctor --fix            # restart the selected engine and reconnect
 lfa adb guest on -i ubuntu      # real adb inside the desktop, opt-in
 lfa adb guest off -i ubuntu --purge
 ```
@@ -704,13 +709,22 @@ and `adb forward` work in Termux. The guest gets
 `ADB_SERVER_SOCKET=tcp:127.0.0.1:5037` from `/etc/profile.d/zzz-lfa-adb.sh`,
 so its adb is a client of the Termux server, not a second server.
 
+Wired mode is an explicit opt-in. `lfa adb otg on` switches the single server
+to the USB-capable `termux-adb` engine, so wireless keeps working and a hub
+with several targets shows every device. `lfa adb otg setup --install` asks
+for a literal `yes` before it runs the pinned third-party installer; the
+default is check-only. After that, plugging the target in is enough: accept
+Android's USB permission dialog and the RSA prompt on the target. LFA never
+kills a non-adb listener on 5037; `lfa adb port` moves its own server instead.
+
 Wireless debugging needs Android 11+. On Android 5 to 10, connect a PC once
 with USB debugging and run `adb tcpip 5555`, then `lfa adb connect 127.0.0.1
 5555`. `adb shell` is the Android shell user (uid 2000), not root; Gradle,
 Android Studio's debugger, Layout Inspector, and the profiler are not part of
 adb and do not move into the phone. Some OEMs block same-phone pairing on
-loopback; use the LAN IP. The full model, the Android Studio mapping, and the
-failure table are in [docs/ADB.md](docs/ADB.md).
+loopback; use the LAN IP. The full model, the Android Studio mapping, wired
+and auto-discovery details, and the failure table are in
+[docs/ADB.md](docs/ADB.md).
 
 ### AppImages
 
@@ -2026,7 +2040,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1249 FAIL=0
+./tests/test-all.sh   # expect: PASS=1282 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

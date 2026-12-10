@@ -1,6 +1,6 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=1249 FAIL=0`.
+> Current development suite: `PASS=1282 FAIL=0`.
 
 ## adb control, 2026-12-10
 
@@ -11,7 +11,7 @@ real device; do not claim them before that run.
 
 | Check | Result |
 |---|---|
-| Host suite (`./tests/test-all.sh`) | `PASS=1249 FAIL=0` |
+| Host suite (`./tests/test-all.sh`) | `PASS=1282 FAIL=0` |
 | Pairing | six-digit code accepted; invalid port and code rejected with exit 2 |
 | Saved state | host, connect port, serial, and flags in `~/.config/lfa/adb.conf`, mode 0600 in a 0700 directory; code never written |
 | Connect/reconnect | saved port works twice; reconnect after the device file disappears; mDNS fallback |
@@ -22,7 +22,13 @@ real device; do not claim them before that run.
 | Client gate | guest adb 1.0.40 refused before hooks; Termux server is 1.0.41 |
 | Package mapping | Debian/Ubuntu/Kali use `adb`; Fedora/openSUSE/Arch/Void/Alpine use `android-tools`; `ID_LIKE=debian` maps to `debian` |
 | Storage bridge | `lfa storage data status` uses the saved wireless serial instead of assuming `127.0.0.1:5555` |
+| Wired engine switch | `otg on` starts the `termux-adb` server and persists `ADB_ENGINE`/`ADB_OTG_AUTO`; `otg off` returns to stock |
+| Wired setup consent | check-only by default; `--install` refuses without a terminal and downloads nothing; pinned URL printed |
+| Device tags | `lfa adb devices` labels a USB serial `[usb]` and a `host:port` `[wireless]` |
+| Custom port | `lfa adb port 5038` persists the port, rewrites the guest hook and `ANDROID_ADB_SERVER_PORT`, and the server answers on it |
+| Foreign listener | a non-adb listener on the port is reported, not killed; `otg on` fails cleanly |
 | Real Wireless debugging | **not yet run**; Android 11+ pairing and guest adb need a phone |
+| Real wired OTG | **not yet run**; `termux-usb` fd transfer and both permission dialogs need two phones |
 
 Package data checked at the same time: Termux `android-tools` 37.0.1 and the
 Debian bullseye/bookworm/trixie and Ubuntu 22.04/24.04 packages all report adb

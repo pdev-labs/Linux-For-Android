@@ -1596,7 +1596,7 @@ Usage: lfa <command> [options]
   remove (rm)              delete a distro
   compat (cx)              inspect or enable compatibility shims
   android                  inspect or enable the Termux:API bridge
-  adb                      pair Wireless debugging; real adb in the guest
+  adb                      Wireless debugging, wired OTG (termux-usb), guest client
   usb                      real USB devices: list, scan, attach, tty, flash
   storage                  Android shared storage: status, repair, run helpers
   web                      share the desktop with a browser on the LAN
@@ -5959,6 +5959,14 @@ pair Termux's adb once.
 DATAHELP
 }
 
+lfa_storage_adb() {  # use the configured engine/port when the module is loaded
+    if command -v lfa_adb_run >/dev/null 2>&1; then
+        lfa_adb_run "$@"
+    else
+        adb "$@"
+    fi
+}
+
 lfa_storage_adb_serial() {
     # The shared helper knows the saved wireless port as well as the legacy
     # 127.0.0.1:5555 and any already-connected device.
@@ -6031,12 +6039,12 @@ lfa_storage_data_status() {
         return 0
     fi
     echo "device:    $_s"
-    if adb -s "$_s" shell ls /sdcard/Android/data >/dev/null 2>&1; then
+    if lfa_storage_adb -s "$_s" shell ls /sdcard/Android/data >/dev/null 2>&1; then
         echo "data:      readable"
     else
         echo "data:      not readable"
     fi
-    if adb -s "$_s" shell ls /sdcard/Android/obb >/dev/null 2>&1; then
+    if lfa_storage_adb -s "$_s" shell ls /sdcard/Android/obb >/dev/null 2>&1; then
         echo "obb:       readable"
     else
         echo "obb:       not readable"
@@ -6050,9 +6058,9 @@ lfa_storage_data_list() {
         return 1
     fi
     echo "Android/data:"
-    adb -s "$_s" shell ls /sdcard/Android/data 2>/dev/null | sed 's/^/  /'
+    lfa_adb_run -s "$_s" shell ls /sdcard/Android/data 2>/dev/null | sed 's/^/  /'
     echo "Android/obb:"
-    adb -s "$_s" shell ls /sdcard/Android/obb 2>/dev/null | sed 's/^/  /'
+    lfa_adb_run -s "$_s" shell ls /sdcard/Android/obb 2>/dev/null | sed 's/^/  /'
 }
 
 lfa_storage_data_pull() {
@@ -6076,8 +6084,8 @@ lfa_storage_data_pull() {
     local _rc=0
     case "$_what" in
         data|both)
-            if adb -s "$_s" shell test -d "/sdcard/Android/data/$_pkg" 2>/dev/null; then
-                adb -s "$_s" pull "/sdcard/Android/data/$_pkg" "$_dest/data" || _rc=1
+            if lfa_adb_run -s "$_s" shell test -d "/sdcard/Android/data/$_pkg" 2>/dev/null; then
+                lfa_adb_run -s "$_s" pull "/sdcard/Android/data/$_pkg" "$_dest/data" || _rc=1
             else
                 echo "No Android/data folder for $_pkg" >&2
                 [ "$_what" = "data" ] && _rc=1
@@ -6085,8 +6093,8 @@ lfa_storage_data_pull() {
     esac
     case "$_what" in
         obb|both)
-            if adb -s "$_s" shell test -d "/sdcard/Android/obb/$_pkg" 2>/dev/null; then
-                adb -s "$_s" pull "/sdcard/Android/obb/$_pkg" "$_dest/obb" || _rc=1
+            if lfa_adb_run -s "$_s" shell test -d "/sdcard/Android/obb/$_pkg" 2>/dev/null; then
+                lfa_adb_run -s "$_s" pull "/sdcard/Android/obb/$_pkg" "$_dest/obb" || _rc=1
             else
                 echo "No Android/obb folder for $_pkg" >&2
                 [ "$_what" = "obb" ] && _rc=1
@@ -6700,7 +6708,7 @@ show_menu() {
         "12|Apply Latest Fixes|migrate an older install in place"
         "14|Change Display Backend|switch X11/VNC/Both and remove packages"
         "0|Repair a Distro (Doctor)|fix broken apt/dpkg, missing users"
-        "15|Android adb control|pair Wireless debugging; real adb in the guest"
+        "15|Android adb control|wireless pairing, wired OTG, real adb in the guest"
         "13|Exit|close the manager"
     )
     if ! ui_select "Linux for Termux Manager" "1" "${_menu[@]}"; then
@@ -10471,6 +10479,33 @@ install_linux() {
 #!/bin/bash
 export DEBIAN_FRONTEND=noninteractive
 EOF
+
+    # A proxy can be exported for a forward-proxy setup (CI, or a user behind
+    # one) yet still be unreachable from inside the guest. A dead proxy then
+    # masks a perfectly working direct network and every apt call fails with
+    # "Connection failed [IP: 127.0.0.1 8899]". Probe it once; if it is dead,
+    # unset it so the guest uses the normal route.
+    _proxy_url="${http_proxy:-${HTTP_PROXY:-${https_proxy:-${HTTPS_PROXY:-}}}}"
+    if [ -n "$_proxy_url" ]; then
+        _proxy_host="${_proxy_url#*://}"
+        _proxy_host="${_proxy_host%%/*}"
+        _proxy_host="${_proxy_host%%@*}"
+        _proxy_port="${_proxy_host##*:}"
+        _proxy_host="${_proxy_host%:*}"
+        if [ -n "$_proxy_host" ] && [ "$_proxy_port" != "$_proxy_host" ]; then
+            {
+                printf 'if { exec 3<>"/dev/tcp/%s/%s"; } 2>/dev/null; then\n' \
+                    "$_proxy_host" "$_proxy_port"
+                printf '    exec 3>&-\n'
+                printf 'else\n'
+                printf '    echo " -> Proxy %s:%s is unreachable; using the direct network."\n' \
+                    "$_proxy_host" "$_proxy_port"
+                printf '    unset http_proxy https_proxy all_proxy\n'
+                printf '    unset HTTP_PROXY HTTPS_PROXY ALL_PROXY\n'
+                printf 'fi\n'
+            } >> "$SETUP_SCRIPT"
+        fi
+    fi
 
     # Legacy Debian installs bullseye, whose -security suite is EOL and
     # pruned from deb.debian.org (pool 404s despite a live Release file).
