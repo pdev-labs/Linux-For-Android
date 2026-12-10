@@ -253,7 +253,15 @@ run_install() {
     if ! LFA_NONINTERACTIVE=1 LFA_ASSUME_YES=1 LFA_VNC_PASSWORD="$VNC_PASSWORD" \
         "${LFA[@]}" "${_args[@]}" >$WORK/lfa-e2e-install.log 2>&1; then
         bad "lfa install failed"
-        tail -n 60 $WORK/lfa-e2e-install.log >&2 || true
+        # The tail alone hides why apt found nothing: update errors and the
+        # sources it used are earlier in the log.
+        {
+            echo "--- repository/network lines from the whole install log ---"
+            grep -aE '^(E:|Err:|Ign:|W:|Get:|Hit:)|Unable to|Temporary failure|Could not|Connection (refused|timed out)|proxy|Proxy' \
+                "$WORK/lfa-e2e-install.log" 2>/dev/null | tail -n 40 || true
+            echo "--- last 120 lines ---"
+            tail -n 120 "$WORK/lfa-e2e-install.log" || true
+        } >&2
         return 1
     fi
     ok "lfa install completed"
