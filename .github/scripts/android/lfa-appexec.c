@@ -60,12 +60,12 @@ int main(int argc, char **argv) {
         perror("setgroups");
         return 1;
     }
-    if (setresgid(gid, gid, gid) != 0) {
-        perror("setresgid");
+    if (setgid(gid) != 0) {
+        perror("setgid");
         return 1;
     }
-    if (setresuid(uid, uid, uid) != 0) {
-        perror("setresuid");
+    if (setuid(uid) != 0) {
+        perror("setuid");
         return 1;
     }
 

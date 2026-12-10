@@ -115,7 +115,10 @@ if [ "$BACKEND" = "vnc" ] || [ "$BACKEND" = "both" ]; then
     if [ "$E2E_RC" = "0" ] || [ "${LFA_CI_PROBE_ON_FAILURE:-0}" = "1" ]; then
         log "Starting VNC for the framebuffer probe"
         set +e
-        "${SSH[@]}" "cd ~/lfa && LFA_VNC_PASSWORD='$VNC_PASSWORD' bash install_linux.sh --cli start -i '$INSTANCE' --vnc"
+        # --restart: the scenario just stopped its own desktop, but on slow
+        # guests a session wrapper can still be visible in /proc for a moment
+        # and a plain start would refuse ("already running on display :1").
+        "${SSH[@]}" "cd ~/lfa && LFA_VNC_PASSWORD='$VNC_PASSWORD' bash install_linux.sh --cli start -i '$INSTANCE' --vnc --restart"
         adb forward --remove tcp:5901 >/dev/null 2>&1 || true
         adb forward tcp:5901 tcp:5901
         # Authenticate with the key actually stored in the guest. Guessing the

@@ -36,9 +36,14 @@ case "$ARCH" in
 esac
 _cc="${_ndk:-}/toolchains/llvm/prebuilt/linux-x86_64/bin/${_triple}${API}-clang"
 
-if [ -z "$_triple" ] || [ ! -x "$_cc" ] ||
-   ! "$_cc" -O2 -static -o "$OUT" "$HERE/lfa-appexec.c" >/dev/null 2>&1; then
+_build_log="${RUNNER_TEMP:-/tmp}/lfa-appexec-build.log"
+if [ -n "$_triple" ] && [ -x "$_cc" ] &&
+   { "$_cc" -O2 -static -o "$OUT" "$HERE/lfa-appexec.c" >"$_build_log" 2>&1 ||
+     "$_cc" -O2 -o "$OUT" "$HERE/lfa-appexec.c" >>"$_build_log" 2>&1; }; then
+    :
+else
     echo "::warning::Could not build lfa-appexec; the API $API bootstrap may lose network under run-as" >&2
+    { echo "ndk=$_ndk"; echo "cc=$_cc"; tail -n 20 "$_build_log"; } >&2
     exit 1
 fi
 
