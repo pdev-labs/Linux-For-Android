@@ -3556,6 +3556,9 @@ then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y21 proxy drops reques
 
 echo "===== Y22: cross-distro file sharing ====="
 fresh_env
+# Pin the config path the same way Y19 does for adb; the CLI and the
+# launchers must both use ~/.config/linux-for-android/share.conf.
+export LFA_SHARE_CONF="$T/home/.config/linux-for-android/share.conf"
 printf '%s\n' 1 '' 13 | bash "$REPO/install_linux.sh" > "$T/y22-install.log" 2>&1
 [ -f "$T/prefix/bin/lfa-share.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y22 share module not installed"; }
 check "Y22 start-linux mounts shares" 'lfa_share_args' "$T/prefix/bin/start-linux"

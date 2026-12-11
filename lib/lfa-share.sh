@@ -13,7 +13,11 @@
 # proot has no read-only bind flag, so /distros/<name> is read-write. Writing
 # to another distro's /etc really does change that distro; the docs say so.
 
-LFA_SHARE_CONF="${LFA_SHARE_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/linux-for-android/share.conf}"
+# Keep this beside setup.conf and the other LFA state. Do not honour
+# XDG_CONFIG_HOME here: the launchers, docs, and `lfa share status` all name
+# ~/.config/linux-for-android/share.conf, and a split config made the CLI
+# write one file while the launchers read another.
+LFA_SHARE_CONF="${LFA_SHARE_CONF:-$HOME/.config/linux-for-android/share.conf}"
 LFA_SHARE_DIR="${LFA_SHARE_DIR:-$HOME/lfa-shared}"
 
 lfa_share_defaults() {
