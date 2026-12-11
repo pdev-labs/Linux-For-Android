@@ -479,3 +479,32 @@ USB node even with the fd, so those targets keep the wireless path. The engine
 switch costs a server restart and a reconnect; the host tests use a fake
 adb-protocol server, but the real fd transfer and permission dialogs remain a
 two-phone device check.
+
+## D25: cross-distro files are mount points, not copies
+
+Decision: sharing uses proot binds, not a copy, hardlink, or daemon. When the
+user runs `lfa share on`, every guest login gets `~/lfa-shared` as `/shared`
+and each *other* installed rootfs as `/distros/<name>`. The current instance
+is excluded, so a distro cannot mount itself recursively. A `Shared` symlink
+in each guest home makes the folder visible to file managers.
+
+Why: copying a file into every distro wastes space and immediately goes stale.
+A shared Termux folder is enough for documents, but users also want to read a
+file in another distro's home or `/etc` without exporting it first. Binding the
+rootfs gives that directly and costs nothing: all rootfs directories are on the
+same filesystem, and proot already translates paths for every guest.
+
+Opt-in, not default. Exposing another distro's system tree is a real change in
+what a guest can reach, and an `--isolated` install should stay isolated until
+the user asks otherwise. `lfa share on` is one command and persists in
+`~/.config/linux-for-android/share.conf`; the mounts are applied at the next
+login, so a running desktop is never modified underneath the user.
+
+Cost: proot has no read-only bind, so `/distros/<name>` is read-write. The docs
+and the command output say so; two package managers must not touch one rootfs
+at once. The mount list is built per login from `lfa_instances`, so a renamed
+or removed instance disappears on the next session. The guest directories are
+created under the rootfs, which leaves empty `shared/` and `distros/<name>/`
+directories after `off`; they are inert and cost no space. Host tests cover the
+argument builder and the generated launchers; the two-distro behaviour is a
+device check.

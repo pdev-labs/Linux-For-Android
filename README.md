@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1283` checks with 0 failures. The same suite runs on the
+> The test suite runs `1301` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -537,6 +537,7 @@ is accepted.
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
+| `lfa share` | files between distros: one folder at `/shared` and every other instance at `/distros/<name>` |
 | `lfa web` | share the running desktop with a browser on the local network; `start`, `status`, `stop`, `doctor` |
 | `lfa codec` | hardware video decode through Android MediaCodec; `enable`, `disable`, `status`, `start`, `stop`, `doctor`, `test`, `play`, `env`, `run` |
 | `lfa gpu` | VirGL GPU rendering for the desktop; `status`, `on`, `off`, `test` |
@@ -781,6 +782,38 @@ and removes the copy. `lfa storage status` shows the Termux permission, the
 guest group, write access, and the chmod result. The same helper is installed
 in the guest as `lfa-run-file`, and Thunar gets a **Run in Linux** entry in the
 right-click menu for files under shared storage.
+
+### Sharing files between distros
+
+Every distro has its own home directory, so a file created in one is invisible
+in another. `lfa share` gives every guest two mounts instead of making you
+copy files around:
+
+- `/shared` is `~/lfa-shared` in Termux — one folder for all distros.
+- `/distros/<name>` is another instance's root filesystem.
+
+Sharing is opt-in:
+
+```bash
+lfa share on
+lfa shell -i debian
+ls /shared /distros/ubuntu/home/user
+```
+
+The current instance is never mounted into itself. Open a new terminal, or
+restart the desktop, after changing the toggle:
+
+```bash
+lfa share status
+lfa share list
+lfa share distros off   # keep /shared, drop /distros
+lfa share off           # drop both (files are kept)
+```
+
+proot has no read-only bind mode, so `/distros/<name>` is read-write. Editing
+another distro's system files changes that distro. Use `/shared` for documents
+you only want to pass around. See [docs/SHARING.md](docs/SHARING.md) for the
+full behaviour and troubleshooting.
 
 ### Storage access policies
 
@@ -1748,6 +1781,7 @@ Jump to a symptom:
 | GNOME does not start | [#16](#16-gnome-experimental-does-not-start-or-the-desktop-is-broken) |
 | Need to switch between X11 and VNC | [3.9 in the detailed guide](docs/TROUBLESHOOTING.md#39-how-do-i-switch-between-termuxx11-and-vnc) |
 | `adb` has no device, or the guest adb cannot see it | [adb troubleshooting](docs/ADB.md#troubleshooting) |
+| `/shared` or `/distros` is missing | [sharing troubleshooting](docs/SHARING.md#troubleshooting) |
 
 Everything else, including known bugs, limitations, and the deferred list, is
 in [issues.md](issues.md).
@@ -2040,7 +2074,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1283 FAIL=0
+./tests/test-all.sh   # expect: PASS=1301 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

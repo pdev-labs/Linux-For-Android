@@ -3554,6 +3554,63 @@ finally:
 PYPROXY
 then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y21 proxy drops request headers or blank line"; fi
 
+echo "===== Y22: cross-distro file sharing ====="
+fresh_env
+# Pin the config path the same way Y19 does for adb; the CLI and the
+# launchers must both use ~/.config/linux-for-android/share.conf.
+export LFA_SHARE_CONF="$T/home/.config/linux-for-android/share.conf"
+printf '%s\n' 1 '' 13 | bash "$REPO/install_linux.sh" > "$T/y22-install.log" 2>&1
+[ -f "$T/prefix/bin/lfa-share.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y22 share module not installed"; }
+check "Y22 start-linux mounts shares" 'lfa_share_args' "$T/prefix/bin/start-linux"
+check "Y22 terminal-linux mounts shares" 'lfa_share_args' "$T/prefix/bin/terminal-linux"
+
+mkdir -p "$T/prefix/var/lib/proot-distro/containers/alpha/rootfs/home/alice" \
+    "$T/prefix/var/lib/proot-distro/installed-rootfs/beta/root"
+y22_args() {
+    HOME="$T/home" PREFIX="$T/prefix" \
+        PD_BASE="$T/prefix/var/lib/proot-distro" \
+        bash -c '. "$1/lib/lfa-share.sh"; lfa_share_args "$2"' _ "$REPO" "$1"
+}
+
+# Opt-in: nothing is mounted until `lfa share on`.
+y22_args alpha > "$T/y22-off.txt"
+check_absent "Y22 off mounts nothing" '--bind' "$T/y22-off.txt"
+
+bash "$T/prefix/bin/lfa" share on > "$T/y22-on.log" 2>&1
+check "Y22 on message" 'Sharing is on' "$T/y22-on.log"
+check "Y22 config enabled" 'SHARE_ENABLED="1"' "$T/home/.config/linux-for-android/share.conf"
+
+y22_args alpha > "$T/y22-args.txt"
+check "Y22 shared folder bind" "$T/home/lfa-shared:/shared" "$T/y22-args.txt"
+check "Y22 other distro bind" "$T/prefix/var/lib/proot-distro/installed-rootfs/beta:/distros/beta" "$T/y22-args.txt"
+check_absent "Y22 current instance excluded" '/distros/alpha' "$T/y22-args.txt"
+
+[ -L "$T/prefix/var/lib/proot-distro/containers/alpha/rootfs/home/alice/Shared" ] \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y22 ~/Shared symlink missing"; }
+[ "$(readlink "$T/prefix/var/lib/proot-distro/containers/alpha/rootfs/home/alice/Shared" 2>/dev/null)" = "/shared" ] \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y22 ~/Shared does not point at /shared"; }
+
+bash "$T/prefix/bin/lfa" share list > "$T/y22-list.log" 2>&1
+check "Y22 list beta" '/distros/beta' "$T/y22-list.log"
+bash "$T/prefix/bin/lfa" share status > "$T/y22-status.log" 2>&1
+check "Y22 status says on" 'state:    on' "$T/y22-status.log"
+
+# /distros can be disabled without losing /shared.
+bash "$T/prefix/bin/lfa" share distros off > "$T/y22-doff.log" 2>&1
+y22_args alpha > "$T/y22-sharedonly.txt"
+check "Y22 distros off keeps shared" "$T/home/lfa-shared:/shared" "$T/y22-sharedonly.txt"
+check_absent "Y22 distros off drops beta" '/distros/beta' "$T/y22-sharedonly.txt"
+
+# Turning sharing off removes both mounts and the shortcut.
+bash "$T/prefix/bin/lfa" share off > "$T/y22-off.log" 2>&1
+y22_args alpha > "$T/y22-off2.txt"
+check_absent "Y22 off removes mounts" '--bind' "$T/y22-off2.txt"
+[ ! -e "$T/prefix/var/lib/proot-distro/containers/alpha/rootfs/home/alice/Shared" ] \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y22 ~/Shared left behind"; }
+HOME="$T/home" PREFIX="$T/prefix" PD_BASE="$T/prefix/var/lib/proot-distro" \
+    bash -c '. "$1/lib/lfa-share.sh"; lfa_share_path beta' _ "$REPO" > "$T/y22-path.txt" 2>&1
+check "Y22 path prints rootfs" "$T/prefix/var/lib/proot-distro/installed-rootfs/beta" "$T/y22-path.txt"
+
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
 grep -qF 'docs/TROUBLESHOOTING.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z README does not link the troubleshooting guide"; }

@@ -107,6 +107,21 @@ lfa storage status -i NAME
 guest with proot-distro's `--isolated` mode and adds back only the enabled
 binds.
 
+### Files shared between distros
+
+```bash
+lfa share on
+lfa share status
+lfa share list
+lfa share off
+```
+
+When sharing is on, every guest sees `/shared` (the Termux folder
+`~/lfa-shared`) and `/distros/<name>` for each *other* installed instance. A
+file only has to be saved once. It is opt-in, persists across reboots, and
+applies to new sessions; restart a running desktop to pick it up. proot has no
+read-only bind, so a sibling rootfs is read-write.
+
 ### Guest `/proc` and `/dev` bridge
 
 ```bash
