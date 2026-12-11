@@ -15,6 +15,14 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- `lfa share` gives every guest `/shared` (Termux `~/lfa-shared`) and
+  `/distros/<name>` (every other instance's root filesystem), so a file is
+  stored once and is visible from all distros. It is opt-in (`lfa share on`),
+  persists in `~/.config/linux-for-android/share.conf`, and applies at the
+  next login. `lfa share distros off` keeps `/shared` only; `lfa share off`
+  stops the mounts and keeps the files. proot has no read-only bind, so a
+  sibling rootfs mount is read-write and editing its system files changes that
+  distro. A `Shared` shortcut in each guest home points at `/shared`.
 - Guest `/proc` and `/dev` bridge. `lfa bridge` keeps proot-distro's
   per-container `/dev/shm` (mode 1777), binds synthetic `/proc`
   memory/CPU/swap/boot-id/hostname files,

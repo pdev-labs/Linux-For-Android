@@ -1,6 +1,25 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=1283 FAIL=0`.
+> Current development suite: `PASS=1301 FAIL=0`.
+
+## Cross-distro sharing, 2026-12-11
+
+`lfa share` mounts `~/lfa-shared` at `/shared` and every other instance's
+rootfs at `/distros/<name>`. Host tests use fake rootfs directories, so the
+argument builder and generated launchers are covered without proot. The real
+two-distro behaviour (enter one instance, read a file in the other) is a phone
+check.
+
+| Check | Result |
+|---|---|
+| Opt-in default | sharing off; `lfa_share_args` prints nothing |
+| Enable | `lfa share on` writes `share.conf`, creates `~/lfa-shared`, adds the `Shared` symlink |
+| Mounts | `--bind ~/lfa-shared:/shared` plus each other rootfs as `/distros/<name>` |
+| Self-mount | the current instance is excluded from `/distros` |
+| Toggle | `share distros off` keeps `/shared`; `share off` drops both and removes the symlink |
+| Paths | `lfa share path` and `lfa share path NAME` resolve the shared folder and a rootfs |
+| Launchers | generated `start-linux` and `terminal-linux` append the share arguments |
+| Two real distros | Vivo V2437, Android 16: Debian wrote `/shared`, Ubuntu read it; `/distros/ubuntu` and `/distros/temp-test-wireless` were visible from the other instance; the `tester` user could write `/shared` |
 
 ## adb control, 2026-12-10
 
@@ -11,7 +30,7 @@ real device; do not claim them before that run.
 
 | Check | Result |
 |---|---|
-| Host suite (`./tests/test-all.sh`) | `PASS=1283 FAIL=0` |
+| Host suite (`./tests/test-all.sh`) | `PASS=1301 FAIL=0` |
 | Pairing | six-digit code accepted; invalid port and code rejected with exit 2 |
 | Saved state | host, connect port, serial, and flags in `~/.config/lfa/adb.conf`, mode 0600 in a 0700 directory; code never written |
 | Connect/reconnect | saved port works twice; reconnect after the device file disappears; mDNS fallback |

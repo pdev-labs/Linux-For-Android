@@ -1817,6 +1817,28 @@ shell user, not root, even when the proot guest shows root inside Linux.
 Gradle, the Studio debugger, Layout Inspector, and the profiler are not adb
 features and remain unavailable.
 
+## 15. Shared folders between distros
+
+**`/shared` or `/distros` does not exist.** Sharing is opt-in and is applied
+at login. Run `lfa share on`, then open a new terminal (`lfa shell`) or
+restart the desktop. `lfa share status` shows the state and the config path.
+
+**A distro is missing under `/distros`.** Only instances with a readable
+rootfs are mounted, and the instance you are inside is skipped on purpose.
+`lfa share list` prints the guest path for every instance.
+
+**A new mount is invisible in a running desktop.** Mounts are fixed when the
+session starts; run `lfa start -i NAME --restart` or open a new terminal.
+
+**Edits in `/distros/<name>` changed the other distro.** That is expected:
+proot has no read-only bind, so the mount is read-write. Use `/shared` for
+files you only want to pass around, and never run two package managers against
+one rootfs at the same time.
+
+**`/shared` is not Android storage.** It lives in Termux (`~/lfa-shared`), so
+`chmod` works there. A file copied from `/storage/emulated/0` keeps the
+Android `noexec` limitation; copy it into `~/lfa-shared` first.
+
 ## Appendix A: command cheat sheet
 
 In Termux (host):
@@ -1829,6 +1851,8 @@ In Termux (host):
 start-linux                         # desktop / root / user terminal menu
 terminal-linux                      # shell only, no display
 stop-linux                          # stop session, display and audio
+lfa share on                        # /shared + /distros/<name> in every guest
+lfa share list                      # shared folder and instance paths
 pgrep -af 'termux-x11|Xvnc|sshd'   # what is running
 ```
 

@@ -286,6 +286,25 @@ allowed in, so `lfa storage data` copies an app's folders into
 `/storage/emulated/0/Android-backup/<package>`. The copy is a snapshot, not a
 mount.
 
+## Cross-distro sharing
+
+`lfa share` is another bind layer, but between instances rather than with
+Android. `lib/lfa-share.sh` reads `~/.config/linux-for-android/share.conf` and
+`lfa_share_args CURRENT` prints the `--bind` pairs for one login:
+
+- `~/lfa-shared:/shared`, always when sharing is on;
+- `<other-rootfs>:/distros/<name>` for each other instance, unless
+  `SHARE_DISTROS=0`;
+- the current instance is skipped, and the guest destination directories are
+  created inside its rootfs first.
+
+`start-linux` and `terminal-linux` append those arguments to the same array as
+`lfa_storage_args`, so the desktop and `lfa shell` see the same mounts. The
+module also owns the `Shared -> /shared` symlink in each guest home, added on
+`on` and removed on `off`. There is no daemon and no copy: the mount list is
+built from `lfa_instances` at login. Because proot has no read-only bind, the
+sibling rootfs mount is read-write, and the documentation states that plainly.
+
 ## Web desktop
 
 `lfa web` turns the running display into a browser stream. It does not start a
