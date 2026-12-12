@@ -3719,6 +3719,7 @@ check_absent "Y23 auto tty is not desktop" 'desktop sessions need' "$T/y23-auto-
 check "Y23 auto tty script" '--cli usb tty -i ubuntu' "$HOME/y23-auto-tty.sh"
 check "Y23 auto tty reuses fd" 'LFA_USB_TTY_FD="$TERMUX_USB_FD"' "$HOME/y23-auto-tty.sh"
 check "Y23 auto tty login shell" '-- /bin/bash -l' "$HOME/y23-auto-tty.sh"
+check "Y23 auto tty fallback" 'starting without /dev/ttyUSB0' "$HOME/y23-auto-tty.sh"
 
 USB23 auto off > "$T/y23-auto-off.log" 2>&1
 check "Y23 auto off persists" 'USB_TYPE_MODE="off"' "$HOME/.config/linux-for-android/usb.conf"

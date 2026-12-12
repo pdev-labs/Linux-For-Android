@@ -4791,9 +4791,9 @@ lfa_usb_write_auto_script() {  # dst preload bind devbind BBB/DDD -- command...
     chmod 700 "$_dst" 2>/dev/null || true
 }
 
-lfa_usb_write_auto_tty_script() {  # dst installer inst mode baud -- command...
-    local _dst="$1" _installer="$2" _inst="$3" _mode="$4" _baud="$5"
-    shift 5
+lfa_usb_write_auto_tty_script() {  # dst installer inst mode baud fallback -- cmd...
+    local _dst="$1" _installer="$2" _inst="$3" _mode="$4" _baud="$5" _fallback="$6"
+    shift 6
     [ $# -gt 0 ] || return 1
     {
         printf '#!/bin/bash\n'
@@ -4805,14 +4805,21 @@ lfa_usb_write_auto_tty_script() {  # dst installer inst mode baud -- command...
         # The outer termux-usb already opened the device; hand the fd to the
         # tty bridge so it does not ask for permission a second time.
         printf 'export LFA_USB_TTY_FD="$TERMUX_USB_FD"\n'
-        printf 'exec %q --cli usb tty -i %q' "$_installer" "$_inst"
+        printf '%q --cli usb tty -i %q' "$_installer" "$_inst"
         case "$_mode" in
             root) printf ' --root' ;;
             *) printf ' -u %q' "$_mode" ;;
         esac
         printf ' -b %q --' "$_baud"
         printf ' %q' "$@"
-        printf '\n'
+        printf '\n_rc=$?\n'
+        # A CDC-ACM device can be owned by Android's cdc_acm, which Termux
+        # cannot detach without root. Never strand the user without a shell:
+        # fall back to the launcher with the USB hook disabled.
+        printf 'if [ "$_rc" -ne 0 ]; then\n'
+        printf '    echo "[!] USB serial session unavailable; starting without /dev/ttyUSB0." >&2\n'
+        printf '    exec %q\n' "$_fallback"
+        printf 'fi\nexit 0\n'
     } > "$_dst" 2>/dev/null || return 1
     chmod 700 "$_dst" 2>/dev/null || true
 }
@@ -4820,7 +4827,7 @@ lfa_usb_write_auto_tty_script() {  # dst installer inst mode baud -- command...
 lfa_usb_auto() {  # -- COMMAND... : session entrypoint used by the launchers
     local _inst _dev _bd _bus _devn _root _user _shim _preload="" _speed
     local _bind="" _devbind="" _script_host _is_term=0 _baud=""
-    local _type_mode _tmode _installer _j
+    local _type_mode _tmode _installer _j _fallback
     local -a _targs=()
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -4910,9 +4917,21 @@ lfa_usb_auto() {  # -- COMMAND... : session entrypoint used by the launchers
                 [ -n "$_baud" ] || _baud=115200
                 _installer="$LFA_RUNTIME/install_linux.sh"
                 [ -f "$_installer" ] || _installer="$LFA_DIR/install_linux.sh"
+                _fallback="$LFA_USB_BRIDGE/auto-fallback-$$.sh"
+                {
+                    printf '#!/bin/bash\n'
+                    printf 'export LFA_USB_AUTO_DONE=1\n'
+                    printf 'exec'
+                    printf ' %q' "$@"
+                    printf '\n'
+                } > "$_fallback" 2>/dev/null || {
+                    LFA_USB_AUTO_DONE=1 exec "$@"
+                }
+                chmod 700 "$_fallback" 2>/dev/null || true
                 _script_host="$LFA_USB_BRIDGE/auto-tty-$$.sh"
                 if ! lfa_usb_write_auto_tty_script "$_script_host" \
-                    "$_installer" "$_inst" "$_tmode" "$_baud" /bin/bash -l; then
+                    "$_installer" "$_inst" "$_tmode" "$_baud" "$_fallback" \
+                    /bin/bash -l; then
                     LFA_USB_AUTO_DONE=1 exec "$@"
                 fi
                 echo "[*] USB: $_bus/$_devn serial in this session (/dev/ttyUSB0 @ $_baud)" >&2
