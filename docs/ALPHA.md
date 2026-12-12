@@ -160,6 +160,16 @@ guest adb runs as the Android shell user (uid 2000), not root, and does not
 bring Gradle, the Studio debugger, Layout Inspector, or the profiler.
 `adb shell` in Termux is unaffected by `lfa adb guest off`.
 
+### USB device types
+
+`lfa usb detect` identifies what is plugged in and which view to use
+(`serial`, `storage`, `libusb`, `adb`, `unsupported`). `lfa usb run -- CMD`
+applies that decision to one command, and `lfa usb auto on` is an opt-in
+session mode: a terminal with a serial bridge gets `/dev/ttyUSB0`, while
+storage and adb targets are left unclaimed. Detection reads cached
+descriptors and only asks Termux:API when it must; `--no-scan` forbids the
+claim entirely. There is no separate `discover` command.
+
 ## Verify
 
 ```bash

@@ -1817,6 +1817,31 @@ shell user, not root, even when the proot guest shows root inside Linux.
 Gradle, the Studio debugger, Layout Inspector, and the profiler are not adb
 features and remain unavailable.
 
+**`lfa usb detect` says `unknown` or `no descriptors`.** The cached row has
+no interface list yet, which is normal for a vendor-specific device. Run
+`lfa usb scan -i NAME` once and accept Android's permission dialog; detection
+is then permission-free. `--no-scan` deliberately never claims the device.
+
+**`lfa usb run` refuses with `Several USB devices are attached`.** It will not
+guess. Pass `-d 001/002` (the path printed by `lfa usb detect`), or unplug the
+others. An interactive run offers a numbered choice; a scripted run exits 2.
+
+**`lfa usb run` picks the wrong view.** Check `lfa usb detect` first. A
+vendor-specific serial chip that is not in the UART table is reported as
+`libusb`; force it with `--kind serial`, or add
+`USB_DEVICE_<vid>:<pid>="serial"` to
+`~/.config/linux-for-android/usb.conf`.
+
+**`lfa usb auto on` is set but the session still has no `/dev/ttyUSB0`.**
+Only terminal sessions (`terminal-linux`, `lfa shell`) open the serial tty
+bridge; desktop sessions print the `lfa usb tty` command instead. Check
+`lfa usb auto status`, then start a new terminal (existing sessions are not
+modified). Android must still grant USB access to Termux once per device.
+
+**`lfa usb auto off` did not remove the libusb view.** That is intentional:
+`lfa usb auto` controls type detection only. `lfa usb disable` turns off the
+libusb automatic view installed by `lfa usb enable`.
+
 ## Appendix A: command cheat sheet
 
 In Termux (host):

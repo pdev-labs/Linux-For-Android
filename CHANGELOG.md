@@ -46,6 +46,16 @@ tag names, define the order. See the table at the bottom.
   listener is reported and never killed, and a failed engine switch rolls
   back to the stock server.
 
+- `lfa usb detect` searches the live list and identifies each device as
+  `serial`, `storage`, `libusb`, `adb`, or `unsupported` from its descriptors,
+  with `--json`, `--wait`, `--watch`, and `--scan`/`--no-scan`. `lfa usb run`
+  applies the decision to one command (`--dry-run`, `--json`, `--kind`,
+  `--baud`), and `lfa usb auto on` is an additive, opt-in session mode:
+  terminal sessions with a serial device get `/dev/ttyUSB0`, while storage,
+  adb, and unsupported devices are left unclaimed. `lfa usb list` now shows a
+  `[kind]` tag and JSON `kind`/`reason` fields. A `USB_DEVICE_<vid>:<pid>`
+  override wins over every heuristic.
+
 ### Fixed
 
 - The Android CI harness reaches its host forward proxy through

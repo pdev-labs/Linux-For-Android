@@ -479,3 +479,44 @@ USB node even with the fd, so those targets keep the wireless path. The engine
 switch costs a server restart and a reconnect; the host tests use a fake
 adb-protocol server, but the real fd transfer and permission dialogs remain a
 two-phone device check.
+
+## D26: classify the USB device before choosing a view
+
+Decision: `lfa usb detect` is the search-and-identify command, not a separate
+`discover`. It reads the cached `devices.tsv` row and classifies it as
+`serial`, `storage`, `libusb`, `adb`, or `unsupported`; it asks Termux:API
+for descriptors only when the row cannot decide (missing VID/PID or
+interfaces, vendor class `ff`, or a composite conflict). `lfa usb run`
+applies the same decision to one command, and `lfa usb auto on` applies it
+at session start.
+
+The precedence is deliberate: a per-device `USB_DEVICE_<vid>:<pid>` override
+wins; then adb (`ff/42/01` or a phone vendor), because an Android target needs
+`lfa adb`, not a tty; then mass storage, because Android has already mounted
+it and a raw claim would fight the kernel; then CDC/UART, including the CH34x
+family, CP210x, FTDI, PL2303, and Arduino; then HID as `libusb`; then classes
+Android owns (audio, video, printer, hub, wireless); finally vendor-specific
+as `libusb`. Composite storage+CDC resolves to `storage` for the same reason.
+
+Why: the old module made the user choose the view (`attach`, `tty`,
+`storage`) before looking at the device. The descriptor already says which
+view can work, and choosing wrong is the most common failure: opening a
+mass-storage device through libusb fails, and opening a serial bridge without
+the tty bridge leaves no `/dev/ttyUSB0`. Detection is permission-free when a
+descriptor row exists, so it stays a fast, read-only command.
+
+Session auto is opt-in and additive. It does not replace `lfa usb enable`
+(libusb view) and it does not install packages. A serial terminal session
+opens the tty bridge; desktop sessions print the `lfa usb tty` command until
+the CH343 path has real-device coverage. Storage, adb, and unsupported
+devices start the session without a claim. Android still shows one USB
+permission dialog per device; "always allow" stops repeats, and LFA cannot
+bypass it.
+
+Cost: the classifier is another heuristic layer, so unknown vendor devices
+stay `unknown` until `lfa usb scan` reads descriptors, and a wrong
+`USB_DEVICE_*` override can force a bad view. The CH343 `1a86:55d3` reports a
+CDC interface, which is why raw 8N1 at 115200 remains the default rather than
+a baud guessed from the descriptor. The host tests use descriptor fixtures
+and fake Termux:API; the real permission dialog, tty path, and desktop serial
+session remain device checks.

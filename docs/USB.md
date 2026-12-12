@@ -93,6 +93,74 @@ lfa usb flash write 0x0 /sdcard/firmware.bin
 shell) inside the guest. `lfa usb list` still works without any session: it
 reads the published bridge and needs no permission dialog.
 
+## Automatic selection: detect and run
+
+`lfa usb detect` searches the live list and names the device type before you
+pick a view. It reads the cached descriptors first and only asks Termux:API
+when a device's class cannot decide the answer.
+
+```bash
+lfa usb detect                  # every device, what it is, what to use
+lfa usb detect --json           # machine-readable array
+lfa usb detect --no-scan        # never claim a device; cached rows only
+lfa usb detect --wait 60        # wait for a device to appear
+lfa usb watch                   # keep printing add/remove events
+```
+
+| Kind | Meaning | Use |
+| --- | --- | --- |
+| `serial` | a USB-UART bridge or CDC ACM interface | `lfa usb tty` |
+| `storage` | mass storage or PTP; Android already mounts it | the mounted files, or `lfa usb storage` |
+| `libusb` | vendor-specific, DFU, HID, or unknown but claimable | `lfa usb attach` |
+| `adb` | an Android debug target | `lfa adb otg on` |
+| `unsupported` | hub, audio, video, printer, wireless: Android owns the driver | none |
+| `unknown` | vendor device with no descriptors yet | `lfa usb scan` once |
+
+The order is fixed: a `USB_DEVICE_<vid>:<pid>` override wins, then an adb
+interface (`ff/42/01` or a phone vendor), then mass storage, then CDC/UART
+(including CH340/CH341/CH343/CH9102, CP210x, FTDI, PL2303, and Arduino),
+then HID as `libusb`, then classes Android owns, and finally vendor-specific
+as `libusb`. A composite device with both mass storage and CDC is reported as
+`storage`, because Android mounts it.
+
+`lfa usb run` applies that decision to one command:
+
+```bash
+lfa usb run -- python3 monitor.py       # serial: /dev/ttyUSB0 @ 115200
+lfa usb run -b 57600 -- picocom -b 57600
+lfa usb run -d 002/006 -- ls /mnt/card  # storage: no claim
+lfa usb run --dry-run --json            # show the decision and command
+```
+
+With one device attached, `DEV` may be omitted. With several, an interactive
+run asks which one; a non-interactive run lists them and exits 2 instead of
+guessing. `--kind serial|storage|libusb|adb` overrides the classification for
+one command.
+
+`lfa usb auto on` is the opt-in session mode. It classifies the attached
+device at launcher start:
+
+- `serial` opens the terminal through the tty bridge, so the session gets
+  `/dev/ttyUSB0` at `USB_TTY_BAUD` (115200 by default).
+- `storage`, `adb`, and `unsupported` start the session without claiming the
+  device.
+- `libusb` keeps the existing libusb view (`lfa usb enable`).
+
+Desktop sessions with a serial device still print the `lfa usb tty` command;
+automatic desktop serial is deferred until the CH343 path has real-device
+coverage. `lfa usb auto off` returns sessions to the libusb-only behavior;
+`detect` and `run` keep working. The mode is additive: it never changes the
+`lfa usb enable` opt-in and never installs a package.
+
+Per-device overrides live in the same config file:
+
+```bash
+USB_DEVICE_1a86:55d3="libusb"     # treat this bridge as a raw device
+USB_TYPE_MODE="session"           # written by lfa usb auto on
+USB_TTY_BAUD="115200"
+USB_SCAN_UNKNOWN="0"              # never auto-scan unknown vendor devices
+```
+
 ## Automatic mode: enable once
 
 `lfa usb enable -i NAME` also turns on automatic mode. After that, every
@@ -130,7 +198,10 @@ Limits of automatic mode:
 
 ```
 lfa usb status                   Termux:API, host feature, bridge, preload state
-lfa usb list | ls | l [--json]   live devices; descriptors when already cached
+lfa usb detect | det [DEV]       identify serial/storage/libusb/adb/unsupported
+lfa usb run [DEV] -- CMD...      classify, then run CMD in the right view
+lfa usb auto | au on|off|status  opt-in: classify at session start
+lfa usb list | ls | l [--json]   live devices with a [kind] tag
 lfa usb refresh | rf             re-read `termux-usb -l` and rewrite the guest view
 lfa usb scan | sc [DEV...]       request permission and read real descriptors
 lfa usb storage | sdcard         list storage cards Android exposes to apps
