@@ -3554,6 +3554,203 @@ finally:
 PYPROXY
 then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y21 proxy drops request headers or blank line"; fi
 
+echo "===== Y23: lfa usb detect and run (device type) ====="
+fresh_env
+export GETPROP_SDK=36
+export USB23_LOG="$T/y23-tu.log"
+: > "$USB23_LOG"
+cat > "$T/fakebin/termux-usb" <<'TERMUXUSB23'
+#!/bin/bash
+printf '%s\n' "$*" >> "${USB23_LOG:-/dev/null}"
+case " $* " in
+    *" -h "*) echo "  -E           transfer file descriptor as TERMUX_USB_FD"
+              echo "  -e command   execute the specified command"; exit 0 ;;
+esac
+if [ "${1:-}" = "-l" ]; then
+    printf '%s\n' "${USB23_LIST:-[\"/dev/bus/usb/001/002\",\"/dev/bus/usb/001/003\",\"/dev/bus/usb/001/004\",\"/dev/bus/usb/002/006\",\"/dev/bus/usb/002/007\",\"/dev/bus/usb/003/008\",\"/dev/bus/usb/003/009\",\"/dev/bus/usb/004/010\",\"/dev/bus/usb/004/011\",\"/dev/bus/usb/005/012\",\"/dev/bus/usb/005/013\"]}"
+    exit 0
+fi
+if [ "${USB23_FAIL:-}" = "1" ]; then
+    echo "No such device." >&2
+    exit 1
+fi
+_cb=""
+_prev=""
+for _a in "$@"; do
+    [ "$_prev" = "-e" ] && _cb="$_a"
+    _prev="$_a"
+done
+if [ -n "$_cb" ]; then
+    cp "$_cb" "$HOME/y23-auto-tty.sh" 2>/dev/null || true
+    # The wrapper records that termux-usb really started the callback.
+    _mk="$(awk '/^touch /{print $2; exit}' "$_cb" 2>/dev/null)"
+    [ -n "$_mk" ] && touch "$_mk" 2>/dev/null || true
+fi
+exit 0
+TERMUXUSB23
+chmod +x "$T/fakebin/termux-usb"
+USB23() { timeout 30 bash "$REPO/install_linux.sh" --cli usb "$@"; }
+usb23_row() { # bus dev vid pid cls sub proto man product serial ifaces
+    mkdir -p "$HOME/.cache/linux-for-android/usb"
+    printf '%s\t%s\t/dev/bus/usb/%s/%s\t%s\t%s\t2.00\t%s\t%s\t%s\t%s\t%s\t%s\t%s\tcache\n' \
+        "$1" "$2" "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" "${10}" "${11}" \
+        > "$HOME/.cache/linux-for-android/usb/dev-$1-$2.tsv"
+}
+usb23_row 001 002 1a86 55d3 02 00 00 WCH "USB Single Serial" 5C4C149285 '0:02:02:01:3;1:0a:00:00:2'
+usb23_row 001 003 10c4 ea60 ff 00 00 "Silicon Labs" CP2102 0001 '0:ff:00:00:2;1:02:02:01:2'
+usb23_row 001 004 0403 6001 ff ff ff FTDI FT232 FT01 '0:ff:ff:ff:2'
+usb23_row 002 006 0781 5581 08 06 50 SanDisk Ultra ABC '0:08:06:50:2'
+usb23_row 002 007 046d c52b 03 01 02 Logitech Receiver DEF '0:03:01:02:1'
+usb23_row 003 008 18d1 4ee7 ff 42 01 Google Pixel XYZ '0:ff:42:01:2'
+usb23_row 003 009 1d6b 0002 09 00 00 Linux "Root Hub" '' ''
+usb23_row 004 010 1234 5678 ff 00 00 Acme Widget Q '' ''
+usb23_row 004 011 046d 0a44 01 01 00 Logitech Headset H ''
+usb23_row 005 012 05ac 12a8 08 06 50 Apple Composite A1 '0:08:06:50:2;1:02:02:01:2'
+usb23_row 005 013 1a86 7523 ff 00 00 WCH CH340 7523 ''
+
+USB23 detect --no-scan --json > "$T/y23-detect.json" 2>"$T/y23-detect.err"; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 detect exit $rc"; }
+if python3 - "$T/y23-detect.json" <<'PY23'
+import json, sys
+want = {
+    "/dev/bus/usb/001/002": ("serial", True),
+    "/dev/bus/usb/001/003": ("serial", True),
+    "/dev/bus/usb/001/004": ("serial", True),
+    "/dev/bus/usb/002/006": ("storage", True),
+    "/dev/bus/usb/002/007": ("libusb", True),
+    "/dev/bus/usb/003/008": ("adb", True),
+    "/dev/bus/usb/003/009": ("unsupported", False),
+    "/dev/bus/usb/004/010": ("unknown", False),
+    "/dev/bus/usb/004/011": ("unsupported", False),
+    "/dev/bus/usb/005/012": ("storage", True),
+    "/dev/bus/usb/005/013": ("serial", False),
+}
+devs = json.load(open(sys.argv[1], encoding="utf-8"))
+got = {d["path"]: (d["kind"], d["verified"]) for d in devs}
+bad = {p: (want[p], got.get(p)) for p in want if got.get(p) != want[p]}
+if len(got) != len(want) or bad:
+    print("got", got)
+    print("bad", bad)
+    sys.exit(1)
+PY23
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y23 detect kinds/precedence"; fi
+grep -qF -- '-E' "$USB23_LOG" && { fail=$((fail+1)); echo "FAIL: Y23 --no-scan claimed a descriptor"; } || pass=$((pass+1))
+
+USB23 detect --no-scan > "$T/y23-human.log" 2>&1
+check "Y23 detect serial" 'type:      serial (CH343 USB-UART bridge)' "$T/y23-human.log"
+check "Y23 detect storage" 'type:      storage (mass storage, class 08)' "$T/y23-human.log"
+check "Y23 detect adb" 'type:      adb (ADB interface ff/42/01)' "$T/y23-human.log"
+check "Y23 detect unsupported" 'type:      unsupported (hub; Android owns the driver)' "$T/y23-human.log"
+check "Y23 detect scan hint" 'run lfa usb scan' "$T/y23-human.log"
+check "Y23 detect use" 'use:       lfa usb tty' "$T/y23-human.log"
+
+USB23 run --dry-run --no-scan -d 001/002 -i ubuntu -- python3 app.py > "$T/y23-run-serial.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 run serial exit $rc"; }
+check "Y23 run serial kind" 'kind: serial' "$T/y23-run-serial.log"
+check "Y23 run serial command" 'command: lfa usb tty -i ubuntu -u user -b 115200 -- python3 app.py' "$T/y23-run-serial.log"
+USB23 run --dry-run --no-scan -d 002/006 -i ubuntu -- ls /mnt/card > "$T/y23-run-storage.log" 2>&1
+check "Y23 run storage command" 'command: proot-distro login ... ubuntu ls /mnt/card' "$T/y23-run-storage.log"
+USB23 run --dry-run --no-scan -d 001/004 -i ubuntu --kind libusb -- true > "$T/y23-run-kind.log" 2>&1
+check "Y23 run --kind override" 'kind: libusb' "$T/y23-run-kind.log"
+USB23 run --dry-run --no-scan -d 002/007 -i ubuntu --kind serial -- true > "$T/y23-run-kind2.log" 2>&1
+check "Y23 run --kind serial" 'kind: serial' "$T/y23-run-kind2.log"
+USB23 run --no-scan -d 003/008 -i ubuntu -- true > "$T/y23-run-adb.log" 2>&1; rc=$?
+[ "$rc" = "3" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 run adb exit $rc"; }
+check "Y23 run adb points at lfa adb" 'lfa adb otg on' "$T/y23-run-adb.log"
+USB23 run --no-scan -d 003/009 -i ubuntu -- true > "$T/y23-run-unsup.log" 2>&1; rc=$?
+[ "$rc" = "3" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 run unsupported exit $rc"; }
+check "Y23 run unsupported reason" 'Android owns the kernel driver' "$T/y23-run-unsup.log"
+USB23 run --no-scan -d 004/010 -i ubuntu -- true > "$T/y23-run-unknown.log" 2>&1; rc=$?
+[ "$rc" = "3" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 run unknown exit $rc"; }
+check "Y23 run unknown asks for scan" 'lfa usb scan -i ubuntu' "$T/y23-run-unknown.log"
+
+USB23 run --dry-run --no-scan -i ubuntu -- true < /dev/null > "$T/y23-multi.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 multi-device exit $rc"; }
+check "Y23 multi-device refuses" 'Several USB devices are attached; pass a DEV' "$T/y23-multi.log"
+USB23 run --dry-run --no-scan -d 001/002 -- true < /dev/null > "$T/y23-noinst.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 no-instance exit $rc"; }
+check "Y23 no instance message" 'No guest instance is selected' "$T/y23-noinst.log"
+
+USB23 auto status > "$T/y23-auto0.log" 2>&1
+check "Y23 auto default off" 'mode:      off' "$T/y23-auto0.log"
+USB23 auto on < /dev/null > "$T/y23-auto-on-none.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 auto on without instance exit $rc"; }
+check "Y23 auto on needs instance" 'Pass -i NAME' "$T/y23-auto-on-none.log"
+USB23 auto on -i ubuntu -b 57600 > "$T/y23-auto-on.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 auto on exit $rc"; }
+check "Y23 auto persists mode" 'USB_TYPE_MODE="session"' "$HOME/.config/linux-for-android/usb.conf"
+check "Y23 auto persists instance" 'USB_INSTANCE="ubuntu"' "$HOME/.config/linux-for-android/usb.conf"
+check "Y23 auto persists baud" 'USB_TTY_BAUD="57600"' "$HOME/.config/linux-for-android/usb.conf"
+check_absent "Y23 auto leaves libusb opt-in alone" 'USB_AUTO="1"' "$HOME/.config/linux-for-android/usb.conf"
+[ -f "$T/prefix/bin/lfa-usb-auto" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 auto did not install the launcher hook"; }
+USB23 auto status > "$T/y23-auto-status.log" 2>&1
+check "Y23 auto status mode" 'mode:      session' "$T/y23-auto-status.log"
+check "Y23 auto status instance" 'instance:  ubuntu' "$T/y23-auto-status.log"
+check "Y23 auto status baud" 'serial baud: 57600' "$T/y23-auto-status.log"
+
+printf '%s\n' 'USB_DEVICE_1a86:55d3="libusb"' >> "$HOME/.config/linux-for-android/usb.conf"
+USB23 detect --no-scan --json 001/002 > "$T/y23-override.json" 2>&1
+if python3 - "$T/y23-override.json" <<'PY23'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))[0]
+assert d["kind"] == "libusb", d
+assert d["reason"] == "override 1a86:55d3", d
+PY23
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y23 per-device override"; fi
+sed -i '/^USB_DEVICE_1a86:55d3=/d' "$HOME/.config/linux-for-android/usb.conf"
+
+USB23 list --json > "$T/y23-list.json" 2>&1
+if python3 - "$T/y23-list.json" <<'PY23'
+import json, sys
+d = {x["path"]: x["kind"] for x in json.load(open(sys.argv[1], encoding="utf-8"))}
+assert d["/dev/bus/usb/001/002"] == "serial", d
+assert d["/dev/bus/usb/002/006"] == "storage", d
+PY23
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y23 list JSON kind"; fi
+USB23 list > "$T/y23-list.log" 2>&1
+check "Y23 list kind tag" '[serial]' "$T/y23-list.log"
+
+USB23 help > "$T/y23-help.log" 2>&1
+check "Y23 help detect" 'detect | det [DEV]' "$T/y23-help.log"
+check "Y23 help run" 'run [DEV] -- CMD...' "$T/y23-help.log"
+check "Y23 help auto" 'auto | au on|off|status' "$T/y23-help.log"
+[ "$(grep -c 'lfa-usb-classify.sh' "$REPO/install_linux.sh")" -ge 2 ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y23 module is not sourced and copied"; }
+
+# A launcher passes `--` and the generated wrapper adds another one. The
+# serial branch must still see the launcher path, not the separator.
+A23="$T/prefix/var/lib/proot-distro/installed-rootfs/ubuntu"
+mkdir -p "$A23/home/user" "$A23/etc"
+printf 'DISTRO="ubuntu"\nUSER_NAME="user"\n' > "$A23/etc/termux-linux-manager.conf"
+printf '#!/bin/bash\necho FAKE-SESSION-OK\n' > "$T/fakebin/terminal-linux"
+chmod +x "$T/fakebin/terminal-linux"
+USB23 auto -- -- "$T/fakebin/terminal-linux" --user > "$T/y23-auto-tty.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 auto tty exit $rc"; }
+check "Y23 auto tty recognises terminal" 'serial in this session' "$T/y23-auto-tty.log"
+check_absent "Y23 auto tty is not desktop" 'desktop sessions need' "$T/y23-auto-tty.log"
+check "Y23 auto tty script" '--cli usb tty -i ubuntu' "$HOME/y23-auto-tty.sh"
+check "Y23 auto tty reuses fd" 'LFA_USB_TTY_FD="$TERMUX_USB_FD"' "$HOME/y23-auto-tty.sh"
+check "Y23 auto tty login shell" '-- /bin/bash -l' "$HOME/y23-auto-tty.sh"
+check "Y23 auto tty fallback" 'starting without /dev/ttyUSB0' "$HOME/y23-auto-tty.sh"
+check_absent "Y23 auto tty does not start twice" 'FAKE-SESSION-OK' "$T/y23-auto-tty.log"
+
+# termux-usb exiting before the callback must still start the session.
+USB23_FAIL=1 USB23 auto -- -- "$T/fakebin/terminal-linux" --user > "$T/y23-auto-nocb.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 auto missing device exit $rc"; }
+check "Y23 auto missing device falls back" 'could not be opened' "$T/y23-auto-nocb.log"
+check "Y23 auto missing device starts shell" 'FAKE-SESSION-OK' "$T/y23-auto-nocb.log"
+
+# A stale cache entry must not be handed to termux-usb.
+USB23_LIST='[]' USB23 auto -- -- "$T/fakebin/terminal-linux" --user > "$T/y23-auto-gone.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 auto unplugged exit $rc"; }
+check "Y23 auto unplugged note" 'no device is attached' "$T/y23-auto-gone.log"
+check "Y23 auto unplugged starts shell" 'FAKE-SESSION-OK' "$T/y23-auto-gone.log"
+check_absent "Y23 auto unplugged does not mention tty" '/dev/ttyUSB0 @' "$T/y23-auto-gone.log"
+
+USB23 auto off > "$T/y23-auto-off.log" 2>&1
+check "Y23 auto off persists" 'USB_TYPE_MODE="off"' "$HOME/.config/linux-for-android/usb.conf"
+check "Y23 auto off message" 'detect/run still work' "$T/y23-auto-off.log"
+
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
 grep -qF 'docs/TROUBLESHOOTING.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z README does not link the troubleshooting guide"; }

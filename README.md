@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1283` checks with 0 failures. The same suite runs on the
+> The test suite runs `1344` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -411,7 +411,10 @@ as experimental only.
   opens a guest session with a real `/dev/bus/usb/BBB/DDD` and a sysfs view,
   `tty` provides `/dev/ttyUSB0` for serial tools, `flash` runs esptool in the
   guest, `watch` reports hotplug, and `exec DEV -- CMD` passes the raw
-  descriptor in `TERMUX_USB_FD`.
+  descriptor in `TERMUX_USB_FD`. `detect` identifies the device type
+  (serial, storage, libusb, adb, unsupported) from its descriptors, and
+  `run` applies that choice to one command; `auto on` opts a session into
+  the same classification.
 - `lfa adb` pairs the phone with its own Wireless debugging, then leaves the
   real adb command working in Termux. `lfa adb guest on` installs a distro
   adb and points it at the Termux server, so the desktop terminal can install
@@ -533,7 +536,7 @@ is accepted.
 | `lfa compat` (`cx`) | list, explain, enable, or disable compatibility shims |
 | `lfa android` | check, install, test, and enable the Termux:API bridge |
 | `lfa adb` | wireless pairing, wired USB OTG through `termux-usb`, and real adb in Termux or the guest |
-| `lfa usb` | list, scan, attach, tty, flash, and exec real USB devices through Termux:API |
+| `lfa usb` | detect, run, list, scan, attach, tty, flash, and exec real USB devices through Termux:API |
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
@@ -654,7 +657,9 @@ Termux:API to the device itself.
 
 ```bash
 lfa usb status                  # Termux:API, host mode, bridge state
-lfa usb list                    # real devices, lsusb-style
+lfa usb detect                  # what is plugged in, and what to use
+lfa usb run -- python3 tool.py  # pick tty/attach/storage for one command
+lfa usb list                    # real devices with a [kind] tag
 lfa usb scan                    # Android permission + real descriptors
 lfa usb enable -i ubuntu        # helpers, libusb preload, tty bridge
 lfa usb attach -i ubuntu        # shell with /dev/bus/usb/001/002 + sysfs
@@ -2040,7 +2045,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1283 FAIL=0
+./tests/test-all.sh   # expect: PASS=1344 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

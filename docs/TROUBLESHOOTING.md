@@ -1817,6 +1817,50 @@ shell user, not root, even when the proot guest shows root inside Linux.
 Gradle, the Studio debugger, Layout Inspector, and the profiler are not adb
 features and remain unavailable.
 
+**`lfa usb detect` says `unknown` or `no descriptors`.** The cached row has
+no interface list yet, which is normal for a vendor-specific device. Run
+`lfa usb scan -i NAME` once and accept Android's permission dialog; detection
+is then permission-free. `--no-scan` deliberately never claims the device.
+
+**`lfa usb run` refuses with `Several USB devices are attached`.** It will not
+guess. Pass `-d 001/002` (the path printed by `lfa usb detect`), or unplug the
+others. An interactive run offers a numbered choice; a scripted run exits 2.
+
+**`lfa usb run` picks the wrong view.** Check `lfa usb detect` first. A
+vendor-specific serial chip that is not in the UART table is reported as
+`libusb`; force it with `--kind serial`, or add
+`USB_DEVICE_<vid>:<pid>="serial"` to
+`~/.config/linux-for-android/usb.conf`.
+
+**`lfa usb auto on` is set but the session still has no `/dev/ttyUSB0`.**
+Only terminal sessions (`terminal-linux`, `lfa shell`) open the serial tty
+bridge; desktop sessions print the `lfa usb tty` command instead. Check
+`lfa usb auto status`, then start a new terminal (existing sessions are not
+modified). Android must still grant USB access to Termux once per device.
+
+**`lfa usb auto off` did not remove the libusb view.** That is intentional:
+`lfa usb auto` controls type detection only. `lfa usb disable` turns off the
+libusb automatic view installed by `lfa usb enable`.
+
+**`lfa usb tty` says `interface N is held by a kernel driver and this kernel
+refuses to detach it`.** Android's `cdc_acm` owns CDC-ACM interfaces. The
+bridge first tries the atomic detach-and-claim request that USB Host apps use
+(`USBDEVFS_DISCONNECT_CLAIM`); if the vendor kernel answers `ENOTTY` or
+`EPERM`, Termux cannot take the interface without root. The CH343
+(`1a86:55d3`) is the usual example. `lfa usb detect` still identifies it as
+`serial`; use a CH340/CP210x/FTDI adapter, root the phone to unbind
+`cdc_acm`, or use a standalone USB broker app. Termux:API itself cannot be
+rebuilt and sideloaded: its manifest declares `sharedUserId="com.termux"`, so
+Android only accepts a build signed with the same key as the installed Termux
+app. Mass storage is similar: Android mounts it, so read the mounted files
+instead of claiming it.
+
+**`lfa shell` prints `No such device.` instead of starting.** The session hook
+used to exec `termux-usb` with a cached device that had been unplugged. It now
+checks the live list first and starts the guest normally when nothing is
+attached. If you still see it, run `lfa usb detect` once to refresh the cache,
+or `lfa usb auto off` to disable the hook for that shell.
+
 ## Appendix A: command cheat sheet
 
 In Termux (host):

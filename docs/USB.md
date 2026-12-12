@@ -93,6 +93,85 @@ lfa usb flash write 0x0 /sdcard/firmware.bin
 shell) inside the guest. `lfa usb list` still works without any session: it
 reads the published bridge and needs no permission dialog.
 
+## Automatic selection: detect and run
+
+`lfa usb detect` searches the live list and names the device type before you
+pick a view. It reads the cached descriptors first and only asks Termux:API
+when a device's class cannot decide the answer.
+
+```bash
+lfa usb detect                  # every device, what it is, what to use
+lfa usb detect --json           # machine-readable array
+lfa usb detect --no-scan        # never claim a device; cached rows only
+lfa usb detect --wait 60        # wait for a device to appear
+lfa usb watch                   # keep printing add/remove events
+```
+
+| Kind | Meaning | Use |
+| --- | --- | --- |
+| `serial` | a USB-UART bridge or CDC ACM interface | `lfa usb tty` |
+| `storage` | mass storage or PTP; Android already mounts it | the mounted files, or `lfa usb storage` |
+| `libusb` | vendor-specific, DFU, HID, or unknown but claimable | `lfa usb attach` |
+| `adb` | an Android debug target | `lfa adb otg on` |
+| `unsupported` | hub, audio, video, printer, wireless: Android owns the driver | none |
+| `unknown` | vendor device with no descriptors yet | `lfa usb scan` once |
+
+The order is fixed: a `USB_DEVICE_<vid>:<pid>` override wins, then an adb
+interface (`ff/42/01` or a phone vendor), then mass storage, then CDC/UART
+(including CH340/CH341/CH343/CH9102, CP210x, FTDI, PL2303, and Arduino),
+then HID as `libusb`, then classes Android owns, and finally vendor-specific
+as `libusb`. A composite device with both mass storage and CDC is reported as
+`storage`, because Android mounts it.
+
+`lfa usb run` applies that decision to one command:
+
+```bash
+lfa usb run -- python3 monitor.py       # serial: /dev/ttyUSB0 @ 115200
+lfa usb run -b 57600 -- picocom -b 57600
+lfa usb run -d 002/006 -- ls /mnt/card  # storage: no claim
+lfa usb run --dry-run --json            # show the decision and command
+```
+
+With one device attached, `DEV` may be omitted. With several, an interactive
+run asks which one; a non-interactive run lists them and exits 2 instead of
+guessing. `--kind serial|storage|libusb|adb` overrides the classification for
+one command.
+
+`lfa usb auto on` is the opt-in session mode. It classifies the attached
+device at launcher start:
+
+- `serial` opens the terminal through the tty bridge, so the session gets
+  `/dev/ttyUSB0` at `USB_TTY_BAUD` (115200 by default).
+- `storage`, `adb`, and `unsupported` start the session without claiming the
+  device.
+- `libusb` keeps the existing libusb view (`lfa usb enable`).
+
+Desktop sessions with a serial device still print the `lfa usb tty` command;
+automatic desktop serial is deferred until the CH343 path has real-device
+coverage.
+
+A stale cache never blocks a login. If no device is attached, or `termux-usb`
+cannot open the one on record (unplugged between the scan and the session),
+the launcher prints a one-line note and starts the session normally:
+
+```text
+[*] USB: no device is attached; starting without USB.
+```
+
+If the callback itself fails after `termux-usb` opened the device, the
+generated wrapper falls back to the plain launcher as well. `lfa usb auto off` returns sessions to the libusb-only behavior;
+`detect` and `run` keep working. The mode is additive: it never changes the
+`lfa usb enable` opt-in and never installs a package.
+
+Per-device overrides live in the same config file:
+
+```bash
+USB_DEVICE_1a86:55d3="libusb"     # treat this bridge as a raw device
+USB_TYPE_MODE="session"           # written by lfa usb auto on
+USB_TTY_BAUD="115200"
+USB_SCAN_UNKNOWN="0"              # never auto-scan unknown vendor devices
+```
+
 ## Automatic mode: enable once
 
 `lfa usb enable -i NAME` also turns on automatic mode. After that, every
@@ -130,7 +209,10 @@ Limits of automatic mode:
 
 ```
 lfa usb status                   Termux:API, host feature, bridge, preload state
-lfa usb list | ls | l [--json]   live devices; descriptors when already cached
+lfa usb detect | det [DEV]       identify serial/storage/libusb/adb/unsupported
+lfa usb run [DEV] -- CMD...      classify, then run CMD in the right view
+lfa usb auto | au on|off|status  opt-in: classify at session start
+lfa usb list | ls | l [--json]   live devices with a [kind] tag
 lfa usb refresh | rf             re-read `termux-usb -l` and rewrite the guest view
 lfa usb scan | sc [DEV...]       request permission and read real descriptors
 lfa usb storage | sdcard         list storage cards Android exposes to apps
@@ -262,10 +344,22 @@ unchanged.
 ### When a chip is busy
 
 Android binds kernel drivers for some classes (notably `cdc_acm` for CDC-ACM
-devices and `usb-storage` for mass storage). A userspace claim then fails with
-`EBUSY`; without root, Android cannot detach the driver. The bridge reports
-this clearly. Native-USB ESP32 bootloaders and CP210x/CH340 boards normally
-have no bound driver, which is why they work.
+devices and `usb-storage` for mass storage), so a plain claim fails with
+`EBUSY`. The bridge then does what a USB Host API app does: it asks the kernel
+to detach that driver and claim the interface in one request
+(`USBDEVFS_DISCONNECT_CLAIM`), and claims the second CDC interface as well.
+A successful detach is logged as `detached the kernel driver from interface
+N`; the driver is asked to bind again when the session ends.
+
+Some vendor kernels refuse the request (`ENOTTY` or `EPERM`). The bridge then
+reports "held by a kernel driver and this kernel refuses to detach it", and
+the session hook starts the guest without `/dev/ttyUSB0` instead of leaving
+you with no shell. Native-USB ESP32 bootloaders and CP210x/CH340/FTDI boards
+normally have no bound driver, so they need no detach at all.
+
+The CH343 (`1a86:55d3`) is the usual CDC-ACM case: interfaces `02/02/01` and
+`0a/00/00`, which `cdc_acm` may own. If the kernel refuses the detach, root
+(unbind `cdc_acm`) or a vendor-specific adapter is the remaining option.
 
 ## Storage cards (SD, card readers, USB sticks)
 
@@ -574,7 +668,7 @@ Termux shells if you need two devices; `lfa usb watch` still shows all of them.
 | `Couldn't open device` / `USBDEVFS_CONTROL failed: Bad file descriptor` even though `FD` is set | a login shell marks inherited descriptors close-on-exec, so the device fd dies in every child. Fixed by the preload clearing the flag on `execve`; run `./install_linux.sh` → 12 after pulling |
 | Saving session output | redirect both streams, e.g. `lfa usb attach -- lsusb > log 2>&1`; Termux:API captures stdout in a pipe, so a session keeps it on the terminal unless both are redirected |
 | `lsusb -t` is empty | there is no root hub in the synthetic tree; use `lsusb` or `lsusb -v` |
-| `interface N is already claimed by a kernel driver` | Android bound `cdc_acm`/`usb-storage`. Unplug, use the native USB bootloader port, or a board without that driver |
+| `held by a kernel driver and this kernel refuses to detach it` | Android bound `cdc_acm`/`usb-storage` and the kernel denied the detach. Unplug, use the native USB bootloader port, root, or a board without that driver |
 | `esptool: command not found` | `lfa usb flash --install` |
 | Flashing stops at "connecting" | Hold BOOT while plugging in, or check that the bridge picked the right chip (`lfa-usb-tty` prints it) |
 | Device works in Termux but not in a plain guest shell | Use `lfa usb attach`; a shell started with `lfa shell` has no inherited descriptor |
