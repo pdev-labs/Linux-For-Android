@@ -58,6 +58,15 @@ tag names, define the order. See the table at the bottom.
 
 ### Fixed
 
+- `lfa usb tty` takes back a CDC interface from a bound kernel driver with
+  the same atomic detach-and-claim request that USB Host API apps use
+  (`USBDEVFS_DISCONNECT_CLAIM`), and asks the driver to bind again when the
+  session ends. When the kernel refuses the request, the error names that
+  limitation instead of a generic `EBUSY`.
+- A USB session hook never leaves the user without a shell. The launcher
+  checks the live `termux-usb -l` list before using a cached device and
+  starts the guest normally when nothing is attached; if `termux-usb` fails
+  before the callback, it execs the original launcher too.
 - The Android CI harness reaches its host forward proxy through
   `adb reverse tcp:8899 tcp:8899` and `http://127.0.0.1:8899` instead of the
   emulator's `10.0.2.2` alias. Hosted images that cannot route the user-mode

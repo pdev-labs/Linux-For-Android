@@ -1842,12 +1842,21 @@ modified). Android must still grant USB access to Termux once per device.
 `lfa usb auto` controls type detection only. `lfa usb disable` turns off the
 libusb automatic view installed by `lfa usb enable`.
 
-**`lfa usb tty` says `interface N is already claimed by a kernel driver`.**
-Android's `cdc_acm` owns CDC-ACM interfaces, and Termux cannot detach a kernel
-driver without root. The CH343 (`1a86:55d3`) is the usual example. `lfa usb
-detect` still identifies it as `serial`; use a CH340/CP210x/FTDI adapter for a
-rootless tty, or root the phone to unbind `cdc_acm`. Mass storage is similar:
-Android mounts it, so read the mounted files instead of claiming it.
+**`lfa usb tty` says `interface N is held by a kernel driver and this kernel
+refuses to detach it`.** Android's `cdc_acm` owns CDC-ACM interfaces. The
+bridge first tries the atomic detach-and-claim request that USB Host apps use
+(`USBDEVFS_DISCONNECT_CLAIM`); if the vendor kernel answers `ENOTTY` or
+`EPERM`, Termux cannot take the interface without root. The CH343
+(`1a86:55d3`) is the usual example. `lfa usb detect` still identifies it as
+`serial`; use a CH340/CP210x/FTDI adapter, root the phone to unbind
+`cdc_acm`, or install the force-claim Termux:API build. Mass storage is
+similar: Android mounts it, so read the mounted files instead of claiming it.
+
+**`lfa shell` prints `No such device.` instead of starting.** The session hook
+used to exec `termux-usb` with a cached device that had been unplugged. It now
+checks the live list first and starts the guest normally when nothing is
+attached. If you still see it, run `lfa usb detect` once to refresh the cache,
+or `lfa usb auto off` to disable the hook for that shell.
 
 ## Appendix A: command cheat sheet
 

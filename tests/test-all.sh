@@ -3567,14 +3567,25 @@ case " $* " in
               echo "  -e command   execute the specified command"; exit 0 ;;
 esac
 if [ "${1:-}" = "-l" ]; then
-    printf '["/dev/bus/usb/001/002","/dev/bus/usb/001/003","/dev/bus/usb/001/004","/dev/bus/usb/002/006","/dev/bus/usb/002/007","/dev/bus/usb/003/008","/dev/bus/usb/003/009","/dev/bus/usb/004/010","/dev/bus/usb/004/011","/dev/bus/usb/005/012","/dev/bus/usb/005/013"]\n'
+    printf '%s\n' "${USB23_LIST:-[\"/dev/bus/usb/001/002\",\"/dev/bus/usb/001/003\",\"/dev/bus/usb/001/004\",\"/dev/bus/usb/002/006\",\"/dev/bus/usb/002/007\",\"/dev/bus/usb/003/008\",\"/dev/bus/usb/003/009\",\"/dev/bus/usb/004/010\",\"/dev/bus/usb/004/011\",\"/dev/bus/usb/005/012\",\"/dev/bus/usb/005/013\"]}"
     exit 0
 fi
+if [ "${USB23_FAIL:-}" = "1" ]; then
+    echo "No such device." >&2
+    exit 1
+fi
+_cb=""
 _prev=""
 for _a in "$@"; do
-    [ "$_prev" = "-e" ] && cp "$_a" "$HOME/y23-auto-tty.sh" 2>/dev/null || true
+    [ "$_prev" = "-e" ] && _cb="$_a"
     _prev="$_a"
 done
+if [ -n "$_cb" ]; then
+    cp "$_cb" "$HOME/y23-auto-tty.sh" 2>/dev/null || true
+    # The wrapper records that termux-usb really started the callback.
+    _mk="$(awk '/^touch /{print $2; exit}' "$_cb" 2>/dev/null)"
+    [ -n "$_mk" ] && touch "$_mk" 2>/dev/null || true
+fi
 exit 0
 TERMUXUSB23
 chmod +x "$T/fakebin/termux-usb"
@@ -3711,7 +3722,8 @@ check "Y23 help auto" 'auto | au on|off|status' "$T/y23-help.log"
 A23="$T/prefix/var/lib/proot-distro/installed-rootfs/ubuntu"
 mkdir -p "$A23/home/user" "$A23/etc"
 printf 'DISTRO="ubuntu"\nUSER_NAME="user"\n' > "$A23/etc/termux-linux-manager.conf"
-: > "$T/fakebin/terminal-linux"
+printf '#!/bin/bash\necho FAKE-SESSION-OK\n' > "$T/fakebin/terminal-linux"
+chmod +x "$T/fakebin/terminal-linux"
 USB23 auto -- -- "$T/fakebin/terminal-linux" --user > "$T/y23-auto-tty.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 auto tty exit $rc"; }
 check "Y23 auto tty recognises terminal" 'serial in this session' "$T/y23-auto-tty.log"
@@ -3720,6 +3732,20 @@ check "Y23 auto tty script" '--cli usb tty -i ubuntu' "$HOME/y23-auto-tty.sh"
 check "Y23 auto tty reuses fd" 'LFA_USB_TTY_FD="$TERMUX_USB_FD"' "$HOME/y23-auto-tty.sh"
 check "Y23 auto tty login shell" '-- /bin/bash -l' "$HOME/y23-auto-tty.sh"
 check "Y23 auto tty fallback" 'starting without /dev/ttyUSB0' "$HOME/y23-auto-tty.sh"
+check_absent "Y23 auto tty does not start twice" 'FAKE-SESSION-OK' "$T/y23-auto-tty.log"
+
+# termux-usb exiting before the callback must still start the session.
+USB23_FAIL=1 USB23 auto -- -- "$T/fakebin/terminal-linux" --user > "$T/y23-auto-nocb.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 auto missing device exit $rc"; }
+check "Y23 auto missing device falls back" 'could not be opened' "$T/y23-auto-nocb.log"
+check "Y23 auto missing device starts shell" 'FAKE-SESSION-OK' "$T/y23-auto-nocb.log"
+
+# A stale cache entry must not be handed to termux-usb.
+USB23_LIST='[]' USB23 auto -- -- "$T/fakebin/terminal-linux" --user > "$T/y23-auto-gone.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 auto unplugged exit $rc"; }
+check "Y23 auto unplugged note" 'no device is attached' "$T/y23-auto-gone.log"
+check "Y23 auto unplugged starts shell" 'FAKE-SESSION-OK' "$T/y23-auto-gone.log"
+check_absent "Y23 auto unplugged does not mention tty" '/dev/ttyUSB0 @' "$T/y23-auto-gone.log"
 
 USB23 auto off > "$T/y23-auto-off.log" 2>&1
 check "Y23 auto off persists" 'USB_TYPE_MODE="off"' "$HOME/.config/linux-for-android/usb.conf"

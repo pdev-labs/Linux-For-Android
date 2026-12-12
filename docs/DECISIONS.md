@@ -513,6 +513,17 @@ devices start the session without a claim. Android still shows one USB
 permission dialog per device; "always allow" stops repeats, and LFA cannot
 bypass it.
 
+A CDC-ACM interface is usually bound to Android's `cdc_acm`, so a plain
+`USBDEVFS_CLAIMINTERFACE` returns `EBUSY`. The tty bridge first asks the
+kernel to detach the driver and claim the interface atomically
+(`USBDEVFS_DISCONNECT_CLAIM`, the same request USB Host API apps use), then
+claims the second CDC interface, and asks the driver to bind again when the
+session ends. Some vendor kernels refuse the ioctl; the bridge reports that
+precisely and the session wrapper falls back to the plain launcher. A cached
+device is also checked against the live `termux-usb -l` list before use: a
+session hook must never turn "the device was unplugged" into a failed login
+with no shell.
+
 Cost: the classifier is another heuristic layer, so unknown vendor devices
 stay `unknown` until `lfa usb scan` reads descriptors, and a wrong
 `USB_DEVICE_*` override can force a bad view. The CH343 `1a86:55d3` reports a

@@ -148,7 +148,18 @@ device at launcher start:
 
 Desktop sessions with a serial device still print the `lfa usb tty` command;
 automatic desktop serial is deferred until the CH343 path has real-device
-coverage. `lfa usb auto off` returns sessions to the libusb-only behavior;
+coverage.
+
+A stale cache never blocks a login. If no device is attached, or `termux-usb`
+cannot open the one on record (unplugged between the scan and the session),
+the launcher prints a one-line note and starts the session normally:
+
+```text
+[*] USB: no device is attached; starting without USB.
+```
+
+If the callback itself fails after `termux-usb` opened the device, the
+generated wrapper falls back to the plain launcher as well. `lfa usb auto off` returns sessions to the libusb-only behavior;
 `detect` and `run` keep working. The mode is additive: it never changes the
 `lfa usb enable` opt-in and never installs a package.
 
@@ -333,17 +344,22 @@ unchanged.
 ### When a chip is busy
 
 Android binds kernel drivers for some classes (notably `cdc_acm` for CDC-ACM
-devices and `usb-storage` for mass storage). A userspace claim then fails with
-`EBUSY`; without root, Android cannot detach the driver. The bridge reports
-this clearly. Native-USB ESP32 bootloaders and CP210x/CH340 boards normally
-have no bound driver, which is why they work.
+devices and `usb-storage` for mass storage), so a plain claim fails with
+`EBUSY`. The bridge then does what a USB Host API app does: it asks the kernel
+to detach that driver and claim the interface in one request
+(`USBDEVFS_DISCONNECT_CLAIM`), and claims the second CDC interface as well.
+A successful detach is logged as `detached the kernel driver from interface
+N`; the driver is asked to bind again when the session ends.
 
-The CH343 (`1a86:55d3`) is a common CDC-ACM case: it reports interfaces
-`02/02/01` and `0a/00/00`, Android's `cdc_acm` can own both, and `lfa usb
-tty` then stops with "interface 1 is already claimed by a kernel driver".
-That is an Android kernel limitation, not a missing tty node. For rootless
-serial use a CH340, CP210x, or FTDI adapter (vendor-specific interfaces), or
-root the phone to unbind `cdc_acm`.
+Some vendor kernels refuse the request (`ENOTTY` or `EPERM`). The bridge then
+reports "held by a kernel driver and this kernel refuses to detach it", and
+the session hook starts the guest without `/dev/ttyUSB0` instead of leaving
+you with no shell. Native-USB ESP32 bootloaders and CP210x/CH340/FTDI boards
+normally have no bound driver, so they need no detach at all.
+
+The CH343 (`1a86:55d3`) is the usual CDC-ACM case: interfaces `02/02/01` and
+`0a/00/00`, which `cdc_acm` may own. If the kernel refuses the detach, root
+(unbind `cdc_acm`) or a vendor-specific adapter is the remaining option.
 
 ## Storage cards (SD, card readers, USB sticks)
 
@@ -652,7 +668,7 @@ Termux shells if you need two devices; `lfa usb watch` still shows all of them.
 | `Couldn't open device` / `USBDEVFS_CONTROL failed: Bad file descriptor` even though `FD` is set | a login shell marks inherited descriptors close-on-exec, so the device fd dies in every child. Fixed by the preload clearing the flag on `execve`; run `./install_linux.sh` → 12 after pulling |
 | Saving session output | redirect both streams, e.g. `lfa usb attach -- lsusb > log 2>&1`; Termux:API captures stdout in a pipe, so a session keeps it on the terminal unless both are redirected |
 | `lsusb -t` is empty | there is no root hub in the synthetic tree; use `lsusb` or `lsusb -v` |
-| `interface N is already claimed by a kernel driver` | Android bound `cdc_acm`/`usb-storage`. Unplug, use the native USB bootloader port, or a board without that driver |
+| `held by a kernel driver and this kernel refuses to detach it` | Android bound `cdc_acm`/`usb-storage` and the kernel denied the detach. Unplug, use the native USB bootloader port, root, or a board without that driver |
 | `esptool: command not found` | `lfa usb flash --install` |
 | Flashing stops at "connecting" | Hold BOOT while plugging in, or check that the bridge picked the right chip (`lfa-usb-tty` prints it) |
 | Device works in Termux but not in a plain guest shell | Use `lfa usb attach`; a shell started with `lfa shell` has no inherited descriptor |

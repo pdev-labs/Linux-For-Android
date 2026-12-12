@@ -1,6 +1,6 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=1336 FAIL=0`.
+> Current development suite: `PASS=1344 FAIL=0`.
 
 ## adb control, 2026-12-10
 
@@ -11,7 +11,7 @@ real device; do not claim them before that run.
 
 | Check | Result |
 |---|---|
-| Host suite (`./tests/test-all.sh`) | `PASS=1336 FAIL=0` |
+| Host suite (`./tests/test-all.sh`) | `PASS=1344 FAIL=0` |
 | Pairing | six-digit code accepted; invalid port and code rejected with exit 2 |
 | Saved state | host, connect port, serial, and flags in `~/.config/lfa/adb.conf`, mode 0600 in a 0700 directory; code never written |
 | Connect/reconnect | saved port works twice; reconnect after the device file disappears; mDNS fallback |
@@ -46,7 +46,7 @@ its precedence are exercised without hardware.
 
 | Check | Result |
 |---|---|
-| Host suite (`./tests/test-all.sh`) | `PASS=1336 FAIL=0` |
+| Host suite (`./tests/test-all.sh`) | `PASS=1344 FAIL=0` |
 | Detection | each fixture is classified as `serial`, `storage`, `libusb`, `adb`, `unsupported`, or `unknown`; `--json` carries `kind`, `reason`, `suggest`, and `verified` |
 | Precedence | adb interface before storage; mass storage before CDC; vendor UART table before raw CDC; composite storage+CDC reported as storage |
 | Honesty | unknown vendor without interfaces stays `unknown` and asks for `lfa usb scan`; `--no-scan` never claims a descriptor; `verified` is false without an interface list |
@@ -57,7 +57,8 @@ its precedence are exercised without hardware.
 | Session auto | `auto on` persists `USB_TYPE_MODE=session`, the instance, and the baud, leaves the `lfa usb enable` opt-in alone, and installs the launcher hook; `auto off` returns to libusb-only behavior; `auto status` shows mode, instance, baud, overrides, and the last decision |
 | List | `lfa usb list` adds a `[kind]` tag and JSON `kind`/`reason`; the human list accepts short `BUS/DEV` |
 | Failure paths | no device prints the permission/hotplug hints and exits 2; a stale or absent `getprop` warning goes to stderr so `--json` stays parseable |
-| Real USB hardware | **partially run**: the CH343 descriptor is cached on the Vivo (Android 16, `1a86:55d3`, CDC `02/02/01`); the live `termux-usb -l` was empty at the time (device unplugged/permission reset), so the real tty open and session auto remain to be rechecked after replug |
+| Session fallback | **verified on the phone**: with the CH343 unplugged, the launcher printed `no device is attached; starting without USB.` and the Debian shell started; a `termux-usb` failure before the callback also fell back to the launcher instead of ending the session |
+| Real USB hardware | **partially run** on the Vivo (Android 16): with the CH343 (`1a86:55d3`, CDC `02/02/01`) attached, `lfa usb detect` reported `serial` and `lfa shell -i temp-test-wireless` generated the tty wrapper with the right instance, user, and baud. The claim then failed with `EBUSY` because `cdc_acm` owned the interface. The bridge now tries the USB-Host-style detach (`USBDEVFS_DISCONNECT_CLAIM`); the real `/dev/ttyUSB0` open still needs a replugged device, and the force-claim Termux:API build is the fallback if the kernel refuses |
 
 ## USB bridge, 2026-11-18
 

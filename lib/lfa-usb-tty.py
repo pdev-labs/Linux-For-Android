@@ -83,6 +83,30 @@ USBDEVFS_BULK = _ioc(3, ord("U"), 2, ctypes.sizeof(BulkTransfer))
 USBDEVFS_CLAIMINTERFACE = _ioc(2, ord("U"), 15, 4)
 USBDEVFS_RELEASEINTERFACE = _ioc(2, ord("U"), 16, 4)
 USBDEVFS_CLEAR_HALT = _ioc(2, ord("U"), 21, 4)
+USBDEVFS_DISCONNECT = _ioc(0, ord("U"), 22, 0)
+USBDEVFS_CONNECT = _ioc(0, ord("U"), 23, 0)
+USBDEVFS_GET_CAPABILITIES = _ioc(2, ord("U"), 32, 4)
+
+# Linux detaches a kernel driver and claims the interface in one request.
+# The flags mirror libusb: except the named driver, which is usbfs there.
+DISCONNECT_CLAIM_IF_DRIVER = 1
+DISCONNECT_CLAIM_EXCEPT_DRIVER = 2
+
+CAP_DISCONNECT = 0x400
+CAP_CONNECT = 0x800
+CAP_DISCONNECT_CLAIM = 0x1000
+
+
+class DisconnectClaim(ctypes.Structure):
+    _fields_ = [
+        ("interface", ctypes.c_uint),
+        ("flags", ctypes.c_uint),
+        ("driver", ctypes.c_char * 256),
+    ]
+
+
+USBDEVFS_DISCONNECT_CLAIM = _ioc(3, ord("U"), 27,
+                                 ctypes.sizeof(DisconnectClaim))
 
 
 class BridgeError(Exception):
@@ -319,20 +343,89 @@ def bulk_transfer(fd: int, endpoint: int, data: Any, timeout: int = 100) -> Tupl
     return int(count), bytes(buffer.raw[:max(count, 0)])
 
 
-def claim(fd: int, interface: int) -> None:
+def capabilities(fd: int) -> int:
+    """The usbfs feature bits this kernel advertises."""
+    buffer = ctypes.create_string_buffer(4)
+    try:
+        fcntl.ioctl(fd, USBDEVFS_GET_CAPABILITIES, buffer)
+    except OSError:
+        return 0
+    return struct.unpack("I", buffer.raw)[0]
+
+
+def _disconnect_claim(fd: int, interface: int) -> bool:
+    """Detach the kernel driver and claim the interface in one step."""
+    request = DisconnectClaim(interface, DISCONNECT_CLAIM_EXCEPT_DRIVER,
+                              b"usbfs")
+    try:
+        fcntl.ioctl(fd, USBDEVFS_DISCONNECT_CLAIM, request)
+    except OSError:
+        return False
+    return True
+
+
+def _disconnect_all(fd: int) -> bool:
+    """Old kernels detach every driver on the device at once."""
+    try:
+        fcntl.ioctl(fd, USBDEVFS_DISCONNECT, 0)
+    except OSError:
+        return False
+    return True
+
+
+def claim(fd: int, interface: int) -> bool:
+    """Claim an interface, detaching a kernel driver when allowed.
+
+    Returns True when a kernel driver had to be detached.  Android binds
+    cdc_acm to CDC serial devices, so the plain claim returns EBUSY; a
+    usbfs request can take the interface away from that driver without
+    root, which is what USB Host API apps do.
+    """
     try:
         fcntl.ioctl(fd, USBDEVFS_CLAIMINTERFACE, struct.pack("I", interface))
+        return False
     except OSError as exc:
-        if exc.errno == errno.EBUSY:
+        if exc.errno != errno.EBUSY:
             raise BridgeError(
-                "interface %d is already claimed by a kernel driver; "
-                "Android cannot detach it without root" % interface) from exc
-        raise BridgeError("cannot claim interface %d: %s" % (interface, exc)) from exc
+                "cannot claim interface %d: %s" % (interface, exc)) from exc
+
+    if _disconnect_claim(fd, interface):
+        print("lfa-usb-tty: detached the kernel driver from interface %d"
+              % interface, file=sys.stderr)
+        return True
+
+    # The old whole-device request also detaches usb-storage, so only use it
+    # when the kernel does not advertise the per-interface request at all.
+    caps = capabilities(fd)
+    if not caps or not (caps & CAP_DISCONNECT_CLAIM):
+        if _disconnect_all(fd):
+            try:
+                fcntl.ioctl(fd, USBDEVFS_CLAIMINTERFACE,
+                            struct.pack("I", interface))
+                print("lfa-usb-tty: detached kernel drivers from the device "
+                      "(interface %d)" % interface, file=sys.stderr)
+                return True
+            except OSError:
+                pass
+
+    raise BridgeError(
+        "interface %d is held by a kernel driver and this kernel refuses "
+        "to detach it (USBDEVFS_DISCONNECT_CLAIM is unavailable or "
+        "denied); root, a patched Termux:API, or a CH340/CP210x/FTDI "
+        "adapter is required" % interface)
 
 
 def release(fd: int, interface: int) -> None:
     try:
         fcntl.ioctl(fd, USBDEVFS_RELEASEINTERFACE, struct.pack("I", interface))
+    except OSError:
+        pass
+
+
+def reattach(fd: int) -> None:
+    """Ask the kernel to bind drivers again after a forced claim."""
+    try:
+        fcntl.ioctl(fd, USBDEVFS_CONNECT, 0)
     except OSError:
         pass
 
@@ -396,19 +489,15 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
     else:
         bridge = None
 
-    # CDC ACM puts the class requests on the communication interface but the
-    # bulk endpoints on the data interface. Android's cdc_acm driver owns the
-    # communication interface, and an unprivileged process cannot detach it.
-    # Claim only the data interface; control requests do not need a claim.
-    if kind == "cdc-acm":
-        claim_ifaces = [data_interface]
-    else:
-        claim_ifaces = [interface]
-        if data_interface != interface:
-            claim_ifaces.append(data_interface)
+    # CDC ACM sends class requests to the communication interface and moves
+    # data on the data interface; usbfs needs both claimed.
+    claim_ifaces = [interface]
+    if data_interface != interface:
+        claim_ifaces.append(data_interface)
     claimed: List[int] = []
+    detached = False
     for _if in claim_ifaces:
-        claim(fd, _if)
+        detached = claim(fd, _if) or detached
         claimed.append(_if)
     try:
         if bridge is not None:
@@ -539,6 +628,8 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
             os.close(ctl_r)
             for _if in claimed:
                 release(fd, _if)
+            if detached:
+                reattach(fd)
             if node_created:
                 try:
                     os.unlink(node)
