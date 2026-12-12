@@ -1849,8 +1849,11 @@ bridge first tries the atomic detach-and-claim request that USB Host apps use
 `EPERM`, Termux cannot take the interface without root. The CH343
 (`1a86:55d3`) is the usual example. `lfa usb detect` still identifies it as
 `serial`; use a CH340/CP210x/FTDI adapter, root the phone to unbind
-`cdc_acm`, or install the force-claim Termux:API build. Mass storage is
-similar: Android mounts it, so read the mounted files instead of claiming it.
+`cdc_acm`, or use a standalone USB broker app. Termux:API itself cannot be
+rebuilt and sideloaded: its manifest declares `sharedUserId="com.termux"`, so
+Android only accepts a build signed with the same key as the installed Termux
+app. Mass storage is similar: Android mounts it, so read the mounted files
+instead of claiming it.
 
 **`lfa shell` prints `No such device.` instead of starting.** The session hook
 used to exec `termux-usb` with a cached device that had been unplugged. It now

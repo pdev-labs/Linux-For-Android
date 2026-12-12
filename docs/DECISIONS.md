@@ -524,6 +524,14 @@ device is also checked against the live `termux-usb -l` list before use: a
 session hook must never turn "the device was unplugged" into a failed login
 with no shell.
 
+Patching Termux:API is not a distribution option. Its manifest declares
+`sharedUserId="com.termux"`, so Android accepts only a build signed with the
+same key as the installed Termux app; a third-party rebuild conflicts with the
+existing package even after the plugin is uninstalled. If the kernel refuses
+the fd-level detach, the remaining option is a standalone helper app with its
+own package id that owns the USB connection and passes a descriptor, not a
+modified Termux:API.
+
 Cost: the classifier is another heuristic layer, so unknown vendor devices
 stay `unknown` until `lfa usb scan` reads descriptors, and a wrong
 `USB_DEVICE_*` override can force a bad view. The CH343 `1a86:55d3` reports a

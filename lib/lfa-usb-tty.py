@@ -411,8 +411,8 @@ def claim(fd: int, interface: int) -> bool:
     raise BridgeError(
         "interface %d is held by a kernel driver and this kernel refuses "
         "to detach it (USBDEVFS_DISCONNECT_CLAIM is unavailable or "
-        "denied); root, a patched Termux:API, or a CH340/CP210x/FTDI "
-        "adapter is required" % interface)
+        "denied); root, a standalone USB broker app, or a CH340/CP210x/"
+        "FTDI adapter is required" % interface)
 
 
 def release(fd: int, interface: int) -> None:
