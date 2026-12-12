@@ -1842,6 +1842,13 @@ modified). Android must still grant USB access to Termux once per device.
 `lfa usb auto` controls type detection only. `lfa usb disable` turns off the
 libusb automatic view installed by `lfa usb enable`.
 
+**`lfa usb tty` says `interface N is already claimed by a kernel driver`.**
+Android's `cdc_acm` owns CDC-ACM interfaces, and Termux cannot detach a kernel
+driver without root. The CH343 (`1a86:55d3`) is the usual example. `lfa usb
+detect` still identifies it as `serial`; use a CH340/CP210x/FTDI adapter for a
+rootless tty, or root the phone to unbind `cdc_acm`. Mass storage is similar:
+Android mounts it, so read the mounted files instead of claiming it.
+
 ## Appendix A: command cheat sheet
 
 In Termux (host):

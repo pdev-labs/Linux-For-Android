@@ -3570,6 +3570,11 @@ if [ "${1:-}" = "-l" ]; then
     printf '["/dev/bus/usb/001/002","/dev/bus/usb/001/003","/dev/bus/usb/001/004","/dev/bus/usb/002/006","/dev/bus/usb/002/007","/dev/bus/usb/003/008","/dev/bus/usb/003/009","/dev/bus/usb/004/010","/dev/bus/usb/004/011","/dev/bus/usb/005/012","/dev/bus/usb/005/013"]\n'
     exit 0
 fi
+_prev=""
+for _a in "$@"; do
+    [ "$_prev" = "-e" ] && cp "$_a" "$HOME/y23-auto-tty.sh" 2>/dev/null || true
+    _prev="$_a"
+done
 exit 0
 TERMUXUSB23
 chmod +x "$T/fakebin/termux-usb"
@@ -3700,6 +3705,20 @@ check "Y23 help run" 'run [DEV] -- CMD...' "$T/y23-help.log"
 check "Y23 help auto" 'auto | au on|off|status' "$T/y23-help.log"
 [ "$(grep -c 'lfa-usb-classify.sh' "$REPO/install_linux.sh")" -ge 2 ] && pass=$((pass+1)) \
     || { fail=$((fail+1)); echo "FAIL: Y23 module is not sourced and copied"; }
+
+# A launcher passes `--` and the generated wrapper adds another one. The
+# serial branch must still see the launcher path, not the separator.
+A23="$T/prefix/var/lib/proot-distro/installed-rootfs/ubuntu"
+mkdir -p "$A23/home/user" "$A23/etc"
+printf 'DISTRO="ubuntu"\nUSER_NAME="user"\n' > "$A23/etc/termux-linux-manager.conf"
+: > "$T/fakebin/terminal-linux"
+USB23 auto -- -- "$T/fakebin/terminal-linux" --user > "$T/y23-auto-tty.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 auto tty exit $rc"; }
+check "Y23 auto tty recognises terminal" 'serial in this session' "$T/y23-auto-tty.log"
+check_absent "Y23 auto tty is not desktop" 'desktop sessions need' "$T/y23-auto-tty.log"
+check "Y23 auto tty script" '--cli usb tty -i ubuntu' "$HOME/y23-auto-tty.sh"
+check "Y23 auto tty reuses fd" 'LFA_USB_TTY_FD="$TERMUX_USB_FD"' "$HOME/y23-auto-tty.sh"
+check "Y23 auto tty login shell" '-- /bin/bash -l' "$HOME/y23-auto-tty.sh"
 
 USB23 auto off > "$T/y23-auto-off.log" 2>&1
 check "Y23 auto off persists" 'USB_TYPE_MODE="off"' "$HOME/.config/linux-for-android/usb.conf"

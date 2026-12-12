@@ -1,6 +1,6 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=1329 FAIL=0`.
+> Current development suite: `PASS=1335 FAIL=0`.
 
 ## adb control, 2026-12-10
 
@@ -11,7 +11,7 @@ real device; do not claim them before that run.
 
 | Check | Result |
 |---|---|
-| Host suite (`./tests/test-all.sh`) | `PASS=1329 FAIL=0` |
+| Host suite (`./tests/test-all.sh`) | `PASS=1335 FAIL=0` |
 | Pairing | six-digit code accepted; invalid port and code rejected with exit 2 |
 | Saved state | host, connect port, serial, and flags in `~/.config/lfa/adb.conf`, mode 0600 in a 0700 directory; code never written |
 | Connect/reconnect | saved port works twice; reconnect after the device file disappears; mDNS fallback |
@@ -46,7 +46,7 @@ its precedence are exercised without hardware.
 
 | Check | Result |
 |---|---|
-| Host suite (`./tests/test-all.sh`) | `PASS=1329 FAIL=0` |
+| Host suite (`./tests/test-all.sh`) | `PASS=1335 FAIL=0` |
 | Detection | each fixture is classified as `serial`, `storage`, `libusb`, `adb`, `unsupported`, or `unknown`; `--json` carries `kind`, `reason`, `suggest`, and `verified` |
 | Precedence | adb interface before storage; mass storage before CDC; vendor UART table before raw CDC; composite storage+CDC reported as storage |
 | Honesty | unknown vendor without interfaces stays `unknown` and asks for `lfa usb scan`; `--no-scan` never claims a descriptor; `verified` is false without an interface list |

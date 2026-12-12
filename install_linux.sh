@@ -4825,7 +4825,10 @@ lfa_usb_auto() {  # -- COMMAND... : session entrypoint used by the launchers
     while [ $# -gt 0 ]; do
         case "$1" in
             -h|--help) echo "Usage: lfa usb auto -- COMMAND..." >&2; return 0 ;;
-            --) shift; break ;;
+            # The launchers pass `--` and the generated wrapper adds another
+            # one for the CLI. Strip every leading separator so the real
+            # command (and its first argument) is what classification sees.
+            --) shift ;;
             *) break ;;
         esac
     done
@@ -4909,7 +4912,7 @@ lfa_usb_auto() {  # -- COMMAND... : session entrypoint used by the launchers
                 [ -f "$_installer" ] || _installer="$LFA_DIR/install_linux.sh"
                 _script_host="$LFA_USB_BRIDGE/auto-tty-$$.sh"
                 if ! lfa_usb_write_auto_tty_script "$_script_host" \
-                    "$_installer" "$_inst" "$_tmode" "$_baud" -- /bin/bash -l; then
+                    "$_installer" "$_inst" "$_tmode" "$_baud" /bin/bash -l; then
                     LFA_USB_AUTO_DONE=1 exec "$@"
                 fi
                 echo "[*] USB: $_bus/$_devn serial in this session (/dev/ttyUSB0 @ $_baud)" >&2

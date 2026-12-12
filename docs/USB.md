@@ -338,6 +338,13 @@ devices and `usb-storage` for mass storage). A userspace claim then fails with
 this clearly. Native-USB ESP32 bootloaders and CP210x/CH340 boards normally
 have no bound driver, which is why they work.
 
+The CH343 (`1a86:55d3`) is a common CDC-ACM case: it reports interfaces
+`02/02/01` and `0a/00/00`, Android's `cdc_acm` can own both, and `lfa usb
+tty` then stops with "interface 1 is already claimed by a kernel driver".
+That is an Android kernel limitation, not a missing tty node. For rootless
+serial use a CH340, CP210x, or FTDI adapter (vendor-specific interfaces), or
+root the phone to unbind `cdc_acm`.
+
 ## Storage cards (SD, card readers, USB sticks)
 
 A mass-storage device cannot become `/dev/sdb1` in this bridge. Android's

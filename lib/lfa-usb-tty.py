@@ -396,9 +396,20 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
     else:
         bridge = None
 
-    claim(fd, interface)
-    if data_interface != interface:
-        claim(fd, data_interface)
+    # CDC ACM puts the class requests on the communication interface but the
+    # bulk endpoints on the data interface. Android's cdc_acm driver owns the
+    # communication interface, and an unprivileged process cannot detach it.
+    # Claim only the data interface; control requests do not need a claim.
+    if kind == "cdc-acm":
+        claim_ifaces = [data_interface]
+    else:
+        claim_ifaces = [interface]
+        if data_interface != interface:
+            claim_ifaces.append(data_interface)
+    claimed: List[int] = []
+    for _if in claim_ifaces:
+        claim(fd, _if)
+        claimed.append(_if)
     try:
         if bridge is not None:
             bridge.open()
@@ -526,9 +537,8 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
         finally:
             os.close(master)
             os.close(ctl_r)
-            release(fd, interface)
-            if data_interface != interface:
-                release(fd, data_interface)
+            for _if in claimed:
+                release(fd, _if)
             if node_created:
                 try:
                     os.unlink(node)
@@ -536,9 +546,8 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
                     pass
         return status
     except Exception:
-        release(fd, interface)
-        if data_interface != interface:
-            release(fd, data_interface)
+        for _if in claimed:
+            release(fd, _if)
         raise
 
 
