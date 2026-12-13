@@ -365,6 +365,28 @@ The CH343 (`1a86:55d3`) is the usual CDC-ACM case: interfaces `02/02/01` and
 `0a/00/00`, which `cdc_acm` may own. On the Vivo test phone the wrapped
 request detaches it without root.
 
+### ESP32-S3 native USB
+
+ESP32-S3 devkits usually have two USB-C ports: one labelled `UART` behind a
+CH343/CP210x bridge, and one labelled `USB` wired to the chip's USB-JTAG/
+serial peripheral. The second one is the reliable flashing path. It
+enumerates as `303a:1001` ("Espressif USB JTAG/serial debug unit"), exposes a
+CDC interface that the same tty bridge claims, and esptool talks to it like a
+serial port. On the test phone, `lfa usb flash -i INSTANCE -- --before
+no_reset --no-stub flash_id` identified an ESP32-S3 (QFN56, 8 MB PSRAM,
+16 MB flash) over that port.
+
+Two board-level notes:
+
+- A CH343 `UART` port can enumerate and still deliver no usable bytes. A
+  115200 ESP32-S3 ROM log produced only one byte on that board, so treat a
+  syncing failure there as a reason to move the cable to the `USB` port, not
+  as proof that the bridge is broken.
+- Debian's `esptool` package (4.7.0) ships without the stub flasher JSON for
+  some targets. `--no-stub` works; alternatively fetch
+  `stub_flasher_32s3.json` from the matching upstream esptool tag into
+  `/usr/lib/python3/dist-packages/esptool/targets/stub_flasher/`.
+
 ### Both preloads compose
 
 A serial session loads two preloads: the bridge shim (`lfa-bridge-node.so`)

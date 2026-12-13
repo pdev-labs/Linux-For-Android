@@ -1852,6 +1852,13 @@ if your kernel refuses, use a CH340/CP210x/FTDI adapter or root the phone to
 unbind `cdc_acm`. Mass storage is similar: Android mounts it, so read the
 mounted files instead of claiming it.
 
+**`esptool` never syncs on an ESP32-S3.** Use the board's native **USB**
+port, not the `UART` port. The S3 USB-JTAG enumerates as `303a:1001`, and the
+same tty bridge drives it; the UART port's CH343 can enumerate yet deliver
+almost no bytes. If Debian's esptool fails with `FileNotFoundError:
+...stub_flasher_32s3.json`, add `--no-stub` (slower) or copy the JSON from
+the matching upstream esptool tag.
+
 **`stty: /dev/ttyUSB0: No such file or directory` inside a serial session.**
 The node is virtual: the USB preload maps `open("/dev/ttyUSB0")` to the pty.
 If the bridge preload (`lfa-bridge-node.so`) is loaded first, it must hand
