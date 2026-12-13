@@ -372,11 +372,23 @@ CH343/CP210x bridge, and one labelled `USB` wired to the chip's USB-JTAG/
 serial peripheral. The second one is the reliable flashing path. It
 enumerates as `303a:1001` ("Espressif USB JTAG/serial debug unit"), exposes a
 CDC interface that the same tty bridge claims, and esptool talks to it like a
-serial port. On the test phone, `lfa usb flash -i INSTANCE -- --before
-no_reset --no-stub flash_id` identified an ESP32-S3 (QFN56, 8 MB PSRAM,
-16 MB flash) over that port.
+serial port. On the test phone, an ESP32-S3 (QFN56, 8 MB PSRAM, 16 MB
+flash) was identified and then flashed over that port with a sketch built
+for `esp32:esp32:esp32s3`:
 
-Two board-level notes:
+```sh
+lfa usb flash -i INSTANCE -- --before no_reset --no-stub \
+  write_flash 0x0     fw/rgb_fade.ino.bootloader.bin \
+              0x8000  fw/rgb_fade.ino.partitions.bin \
+              0x10000 fw/rgb_fade.ino.bin
+```
+
+esptool reported `Hash of data verified` for all three regions and the
+sketch ran after a reset. Prefer the split images over
+`<sketch>.ino.merged.bin`: the payload is only about 312 KB, so the split
+write is much faster and does not touch the rest of the 16 MB flash.
+
+Three board-level notes:
 
 - A CH343 `UART` port can enumerate and still deliver no usable bytes. A
   115200 ESP32-S3 ROM log produced only one byte on that board, so treat a
@@ -386,6 +398,11 @@ Two board-level notes:
   some targets. `--no-stub` works; alternatively fetch
   `stub_flasher_32s3.json` from the matching upstream esptool tag into
   `/usr/lib/python3/dist-packages/esptool/targets/stub_flasher/`.
+- With the stub loaded, that Debian build also failed mid-write with
+  `The chip stopped responding` and `Unable to verify flash chip connection`,
+  then reported `Stub is already running` on the next attempt. Recover the
+  chip by holding **BOOT** while tapping **EN**, then flash with `--before
+  no_reset --no-stub`; the ROM loader wrote every region successfully.
 
 ### Both preloads compose
 
