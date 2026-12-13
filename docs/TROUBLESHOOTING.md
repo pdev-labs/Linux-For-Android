@@ -1842,18 +1842,24 @@ modified). Android must still grant USB access to Termux once per device.
 `lfa usb auto` controls type detection only. `lfa usb disable` turns off the
 libusb automatic view installed by `lfa usb enable`.
 
-**`lfa usb tty` says `interface N is held by a kernel driver and this kernel
-refuses to detach it`.** Android's `cdc_acm` owns CDC-ACM interfaces. The
-bridge first tries the atomic detach-and-claim request that USB Host apps use
-(`USBDEVFS_DISCONNECT_CLAIM`); if the vendor kernel answers `ENOTTY` or
-`EPERM`, Termux cannot take the interface without root. The CH343
-(`1a86:55d3`) is the usual example. `lfa usb detect` still identifies it as
-`serial`; use a CH340/CP210x/FTDI adapter, root the phone to unbind
-`cdc_acm`, or use a standalone USB broker app. Termux:API itself cannot be
-rebuilt and sideloaded: its manifest declares `sharedUserId="com.termux"`, so
-Android only accepts a build signed with the same key as the installed Termux
-app. Mass storage is similar: Android mounts it, so read the mounted files
-instead of claiming it.
+**`lfa usb tty` says `interface N is held by a kernel driver and could not be
+detached`.** Android's `cdc_acm` owns CDC-ACM interfaces. The bridge does what
+a USB Host app does: `USBDEVFS_DISCONNECT` wrapped in `USBDEVFS_IOCTL`, then
+`USBDEVFS_CLAIMINTERFACE`; if the vendor kernel denies that, it tries the
+atomic `USBDEVFS_DISCONNECT_CLAIM`. When both fail, Termux cannot take the
+interface without root. The CH343 (`1a86:55d3`) works on the Vivo test phone;
+if your kernel refuses, use a CH340/CP210x/FTDI adapter or root the phone to
+unbind `cdc_acm`. Mass storage is similar: Android mounts it, so read the
+mounted files instead of claiming it.
+
+**`stty: /dev/ttyUSB0: No such file or directory` inside a serial session.**
+The node is virtual: the USB preload maps `open("/dev/ttyUSB0")` to the pty.
+If the bridge preload (`lfa-bridge-node.so`) is loaded first, it must hand
+unknown paths to `lfa_usb_open()`; without that hook the first shim swallows
+the open. Update `lib/lfa-bridge-node.c` and `lib/lfa-usb-node.c` together
+and rebuild both prebuilts. `ls /dev/ttyUSB0` still fails by design because
+`/dev` is not writable and `stat` is not intercepted; tools that call
+`open()` work.
 
 **`lfa shell` prints `No such device.` instead of starting.** The session hook
 used to exec `termux-usb` with a cached device that had been unplugged. It now

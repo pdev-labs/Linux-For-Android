@@ -58,11 +58,21 @@ tag names, define the order. See the table at the bottom.
 
 ### Fixed
 
-- `lfa usb tty` takes back a CDC interface from a bound kernel driver with
-  the same atomic detach-and-claim request that USB Host API apps use
-  (`USBDEVFS_DISCONNECT_CLAIM`), and asks the driver to bind again when the
-  session ends. When the kernel refuses the request, the error names that
-  limitation instead of a generic `EBUSY`.
+- `lfa usb tty` takes back a CDC interface from a bound kernel driver the
+  same way Android's USB Host API does: `USBDEVFS_DISCONNECT` wrapped in
+  `USBDEVFS_IOCTL`, then `USBDEVFS_CLAIMINTERFACE`, with the atomic
+  `USBDEVFS_DISCONNECT_CLAIM` as a fallback. The driver is asked to bind again
+  when the session ends. The bare `DISCONNECT` ioctl is not a usbfs request
+  and answers `ENOTTY`, which is why the earlier attempt failed.
+- The bridge and USB preloads compose. Both interpose `open()`, so the bridge
+  shim now hands unknown paths to a weak `lfa_usb_open()` exported by the USB
+  shim. Before this, a serial session with the bridge enabled reported
+  `/dev/ttyUSB0: No such file or directory` from `stty`, `head`, and any other
+  tool that used the shadowed symbol.
+- Session auto honours the launcher's `-i/--instance` even when it differs
+  from the saved `USB_INSTANCE`, and uses that instance's login user. Before,
+  `lfa shell -i ubuntu` could wrap the serial session as the other instance's
+  user and fail with "no user ... defined".
 - A USB session hook never leaves the user without a shell. The launcher
   checks the live `termux-usb -l` list before using a cached device and
   starts the guest normally when nothing is attached; if `termux-usb` fails

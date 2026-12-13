@@ -1,6 +1,6 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=1344 FAIL=0`.
+> Current development suite: `PASS=1346 FAIL=0`.
 
 ## adb control, 2026-12-10
 
@@ -11,7 +11,7 @@ real device; do not claim them before that run.
 
 | Check | Result |
 |---|---|
-| Host suite (`./tests/test-all.sh`) | `PASS=1344 FAIL=0` |
+| Host suite (`./tests/test-all.sh`) | `PASS=1346 FAIL=0` |
 | Pairing | six-digit code accepted; invalid port and code rejected with exit 2 |
 | Saved state | host, connect port, serial, and flags in `~/.config/lfa/adb.conf`, mode 0600 in a 0700 directory; code never written |
 | Connect/reconnect | saved port works twice; reconnect after the device file disappears; mDNS fallback |
@@ -46,7 +46,7 @@ its precedence are exercised without hardware.
 
 | Check | Result |
 |---|---|
-| Host suite (`./tests/test-all.sh`) | `PASS=1344 FAIL=0` |
+| Host suite (`./tests/test-all.sh`) | `PASS=1346 FAIL=0` |
 | Detection | each fixture is classified as `serial`, `storage`, `libusb`, `adb`, `unsupported`, or `unknown`; `--json` carries `kind`, `reason`, `suggest`, and `verified` |
 | Precedence | adb interface before storage; mass storage before CDC; vendor UART table before raw CDC; composite storage+CDC reported as storage |
 | Honesty | unknown vendor without interfaces stays `unknown` and asks for `lfa usb scan`; `--no-scan` never claims a descriptor; `verified` is false without an interface list |
@@ -58,7 +58,8 @@ its precedence are exercised without hardware.
 | List | `lfa usb list` adds a `[kind]` tag and JSON `kind`/`reason`; the human list accepts short `BUS/DEV` |
 | Failure paths | no device prints the permission/hotplug hints and exits 2; a stale or absent `getprop` warning goes to stderr so `--json` stays parseable |
 | Session fallback | **verified on the phone**: with the CH343 unplugged, the launcher printed `no device is attached; starting without USB.` and the Debian shell started; a `termux-usb` failure before the callback also fell back to the launcher instead of ending the session |
-| Real USB hardware | **partially run** on the Vivo (Android 16): with the CH343 (`1a86:55d3`, CDC `02/02/01`) attached, `lfa usb detect` reported `serial` and `lfa shell -i temp-test-wireless` generated the tty wrapper with the right instance, user, and baud. The claim then failed with `EBUSY` because `cdc_acm` owned the interface. The bridge now tries the USB-Host-style detach (`USBDEVFS_DISCONNECT_CLAIM`); the real `/dev/ttyUSB0` open still needs a replugged device. A standalone broker app is the fallback if the kernel refuses: Termux:API cannot be rebuilt for sideloading because it declares `sharedUserId=com.termux` and must carry the official Termux signature |
+| Real USB hardware | **serial path verified** on the Vivo (Android 16) with the CH343 (`1a86:55d3`, CDC `02/02/01`): `lfa usb detect` reports `serial`; the tty bridge detaches `cdc_acm` from interface 0 with `USBDEVFS_DISCONNECT` inside `USBDEVFS_IOCTL`, picks bulk `82/02`, and `stty -F /dev/ttyUSB0 115200 raw` succeeds inside the guest in a normal login session. A reset during a read returned 2 bytes, and esptool 4.7.0 in the guest opens `/dev/ttyUSB0` and sends its sync. The attached ESP32-S3 did not answer the sync, and its 115200 ROM log produced only 1 byte after a manual EN reset, so the CH343 UART path on that board is still unconfirmed. The S3 native USB port is the next hardware check; that is a board-level issue, not a bridge failure |
+| Preload composition | the bridge and USB shims both interpose `open()`; the bridge shim calls the weak `lfa_usb_open()` hook. Without it, `stty`/`head` failed with `No such file or directory` while `bash`'s redirection worked |
 
 ## USB bridge, 2026-11-18
 

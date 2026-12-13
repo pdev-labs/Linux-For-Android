@@ -516,9 +516,11 @@ bypass it.
 A CDC-ACM interface is usually bound to Android's `cdc_acm`, so a plain
 `USBDEVFS_CLAIMINTERFACE` returns `EBUSY`. The tty bridge first asks the
 kernel to detach the driver and claim the interface atomically
-(`USBDEVFS_DISCONNECT_CLAIM`, the same request USB Host API apps use), then
-claims the second CDC interface, and asks the driver to bind again when the
-session ends. Some vendor kernels refuse the ioctl; the bridge reports that
+(`USBDEVFS_DISCONNECT` inside `USBDEVFS_IOCTL`, the same request Android's
+libusbhost sends for `claimInterface(iface, true)`), then claims the second
+CDC interface, and asks the driver to bind again when the session ends. The
+bare `USBDEVFS_DISCONNECT` ioctl is not a usbfs request and returns `ENOTTY`;
+the wrapped form is the one that works. Some vendor kernels refuse the ioctl; the bridge reports that
 precisely and the session wrapper falls back to the plain launcher. A cached
 device is also checked against the live `termux-usb -l` list before use: a
 session hook must never turn "the device was unplugged" into a failed login
@@ -527,10 +529,17 @@ with no shell.
 Patching Termux:API is not a distribution option. Its manifest declares
 `sharedUserId="com.termux"`, so Android accepts only a build signed with the
 same key as the installed Termux app; a third-party rebuild conflicts with the
-existing package even after the plugin is uninstalled. If the kernel refuses
-the fd-level detach, the remaining option is a standalone helper app with its
-own package id that owns the USB connection and passes a descriptor, not a
-modified Termux:API.
+existing package even after the plugin is uninstalled. If a kernel refuses the
+fd-level detach, the remaining option is a standalone helper app with its own
+package id that owns the USB connection and passes a descriptor, not a modified
+Termux:API.
+
+Two preloads can be active in one session (the bridge shim and the USB shim),
+and both interpose `open()`. The bridge shim therefore calls a weak
+`lfa_usb_open()` exported by the USB shim for paths it does not own. Relying on
+`LD_PRELOAD` order instead would silently hide `/dev/ttyUSB0` from any tool
+that uses the symbol the first shim owns, which is how a working bridge
+reported "No such file or directory".
 
 Cost: the classifier is another heuristic layer, so unknown vendor devices
 stay `unknown` until `lfa usb scan` reads descriptors, and a wrong

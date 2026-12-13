@@ -345,21 +345,34 @@ unchanged.
 
 Android binds kernel drivers for some classes (notably `cdc_acm` for CDC-ACM
 devices and `usb-storage` for mass storage), so a plain claim fails with
-`EBUSY`. The bridge then does what a USB Host API app does: it asks the kernel
-to detach that driver and claim the interface in one request
-(`USBDEVFS_DISCONNECT_CLAIM`), and claims the second CDC interface as well.
-A successful detach is logged as `detached the kernel driver from interface
-N`; the driver is asked to bind again when the session ends.
+`EBUSY`. The bridge then does exactly what a USB Host API app does
+(`claimInterface(iface, true)`): it wraps `USBDEVFS_DISCONNECT` in
+`USBDEVFS_IOCTL` for that interface, then claims it. The bare
+`USBDEVFS_DISCONNECT` ioctl is not a usbfs request of its own and answers
+`ENOTTY`; the wrapped form is the one Android's libusbhost uses. A newer
+kernel may instead accept the atomic `USBDEVFS_DISCONNECT_CLAIM`; the bridge
+falls back to it. A successful detach is logged as `detached the kernel
+driver from interface N`. Both CDC interfaces are claimed, and the driver is
+asked to bind again with `USBDEVFS_IOCTL`/`USBDEVFS_CONNECT` when the session
+ends.
 
-Some vendor kernels refuse the request (`ENOTTY` or `EPERM`). The bridge then
-reports "held by a kernel driver and this kernel refuses to detach it", and
-the session hook starts the guest without `/dev/ttyUSB0` instead of leaving
-you with no shell. Native-USB ESP32 bootloaders and CP210x/CH340/FTDI boards
+If a vendor kernel denies both requests, the bridge reports that and the
+session hook starts the guest without `/dev/ttyUSB0` instead of leaving you
+with no shell. Native-USB ESP32 bootloaders and CP210x/CH340/FTDI boards
 normally have no bound driver, so they need no detach at all.
 
 The CH343 (`1a86:55d3`) is the usual CDC-ACM case: interfaces `02/02/01` and
-`0a/00/00`, which `cdc_acm` may own. If the kernel refuses the detach, root
-(unbind `cdc_acm`) or a vendor-specific adapter is the remaining option.
+`0a/00/00`, which `cdc_acm` may own. On the Vivo test phone the wrapped
+request detaches it without root.
+
+### Both preloads compose
+
+A serial session loads two preloads: the bridge shim (`lfa-bridge-node.so`)
+and the USB shim (`lfa-usb-node.so`). Both interpose `open()`, so the bridge
+shim exports a weak `lfa_usb_open()` hook and calls it for paths it does not
+own. That keeps `/dev/ttyUSB0` and `/dev/bus/usb` visible even though the
+bridge shim is first in `LD_PRELOAD`. Without the hook, the first shim
+swallows the open and coreutils report "No such file or directory".
 
 ## Storage cards (SD, card readers, USB sticks)
 

@@ -4929,7 +4929,11 @@ lfa_usb_auto() {  # -- COMMAND... : session entrypoint used by the launchers
                     esac
                     _j=$((_j + 1))
                 done
-                [ "$_tmode" = "user" ] && _tmode="$_user"
+                # The launcher may target a different instance than the one
+                # saved in USB_INSTANCE. Pick that instance's login user
+                # instead of the configured instance's user.
+                [ "$_tmode" = "user" ] && \
+                    _tmode="$(lfa_appimage_user "$_inst" 2>/dev/null || echo user)"
                 _baud="$(lfa_usb_conf_get USB_TTY_BAUD)"
                 [ -n "$_baud" ] || _baud=115200
                 _installer="$LFA_RUNTIME/install_linux.sh"

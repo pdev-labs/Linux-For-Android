@@ -326,10 +326,21 @@ static int lfa_is_sys_fd(int fd)
 /* open() interception                                                 */
 /* ------------------------------------------------------------------ */
 
-static int lfa_open_common(int dirfd, const char *path, int flags, int mode)
+/* The bridge preload may be first in LD_PRELOAD. It calls this helper so
+ * both shims compose instead of the first one swallowing the path.
+ * Returns -2 when this shim does not own the path. */
+int lfa_usb_open(int dirfd, const char *path, int flags, int mode)
 {
     int fd = lfa_find(path);
     if (fd >= 0) return lfa_dup(fd, flags & LFA_O_CLOEXEC);
+    (void)dirfd;
+    return -2;
+}
+
+static int lfa_open_common(int dirfd, const char *path, int flags, int mode)
+{
+    int fd = lfa_usb_open(dirfd, path, flags, mode);
+    if (fd != -2) return fd;
     return (int)syscall(LFA_NR_openat, dirfd, path, flags, mode);
 }
 

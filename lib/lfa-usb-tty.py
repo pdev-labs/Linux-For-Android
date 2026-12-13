@@ -85,16 +85,11 @@ USBDEVFS_RELEASEINTERFACE = _ioc(2, ord("U"), 16, 4)
 USBDEVFS_CLEAR_HALT = _ioc(2, ord("U"), 21, 4)
 USBDEVFS_DISCONNECT = _ioc(0, ord("U"), 22, 0)
 USBDEVFS_CONNECT = _ioc(0, ord("U"), 23, 0)
-USBDEVFS_GET_CAPABILITIES = _ioc(2, ord("U"), 32, 4)
 
 # Linux detaches a kernel driver and claims the interface in one request.
 # The flags mirror libusb: except the named driver, which is usbfs there.
 DISCONNECT_CLAIM_IF_DRIVER = 1
 DISCONNECT_CLAIM_EXCEPT_DRIVER = 2
-
-CAP_DISCONNECT = 0x400
-CAP_CONNECT = 0x800
-CAP_DISCONNECT_CLAIM = 0x1000
 
 
 class DisconnectClaim(ctypes.Structure):
@@ -107,6 +102,19 @@ class DisconnectClaim(ctypes.Structure):
 
 USBDEVFS_DISCONNECT_CLAIM = _ioc(3, ord("U"), 27,
                                  ctypes.sizeof(DisconnectClaim))
+
+
+class DriverIoctl(ctypes.Structure):
+    """struct usbdevfs_ioctl: run a driver request against one interface."""
+
+    _fields_ = [
+        ("ifno", ctypes.c_int),
+        ("ioctl_code", ctypes.c_uint),
+        ("data", ctypes.c_void_p),
+    ]
+
+
+USBDEVFS_IOCTL = _ioc(3, ord("U"), 18, ctypes.sizeof(DriverIoctl))
 
 
 class BridgeError(Exception):
@@ -136,7 +144,10 @@ class CdcAcm:
         self.rts = False
 
     def open(self) -> None:
-        self.set_lines(TIOCM_DTR | TIOCM_RTS, 0)
+        # Do not assert DTR/RTS here. Some boards wire RTS straight to EN,
+        # so raising it at open holds the chip in reset for the whole
+        # session and esptool never receives the sync reply. The client
+        # (esptool, pyserial) sets the lines it needs for reset.
         self.set_baud(115200)
 
     def set_baud(self, baud: int) -> None:
@@ -343,16 +354,6 @@ def bulk_transfer(fd: int, endpoint: int, data: Any, timeout: int = 100) -> Tupl
     return int(count), bytes(buffer.raw[:max(count, 0)])
 
 
-def capabilities(fd: int) -> int:
-    """The usbfs feature bits this kernel advertises."""
-    buffer = ctypes.create_string_buffer(4)
-    try:
-        fcntl.ioctl(fd, USBDEVFS_GET_CAPABILITIES, buffer)
-    except OSError:
-        return 0
-    return struct.unpack("I", buffer.raw)[0]
-
-
 def _disconnect_claim(fd: int, interface: int) -> bool:
     """Detach the kernel driver and claim the interface in one step."""
     request = DisconnectClaim(interface, DISCONNECT_CLAIM_EXCEPT_DRIVER,
@@ -364,10 +365,11 @@ def _disconnect_claim(fd: int, interface: int) -> bool:
     return True
 
 
-def _disconnect_all(fd: int) -> bool:
-    """Old kernels detach every driver on the device at once."""
+def _driver_ioctl(fd: int, interface: int, code: int) -> bool:
+    """Run a usbfs request that talks to one interface's driver."""
+    request = DriverIoctl(interface, code, None)
     try:
-        fcntl.ioctl(fd, USBDEVFS_DISCONNECT, 0)
+        fcntl.ioctl(fd, USBDEVFS_IOCTL, request)
     except OSError:
         return False
     return True
@@ -389,30 +391,30 @@ def claim(fd: int, interface: int) -> bool:
             raise BridgeError(
                 "cannot claim interface %d: %s" % (interface, exc)) from exc
 
+    # Android's USB Host API force-claims with USBDEVFS_DISCONNECT wrapped in
+    # USBDEVFS_IOCTL, then claims the interface. The bare DISCONNECT code is
+    # not a usbfs request of its own (it answers ENOTTY when sent directly).
+    if _driver_ioctl(fd, interface, USBDEVFS_DISCONNECT):
+        try:
+            fcntl.ioctl(fd, USBDEVFS_CLAIMINTERFACE,
+                        struct.pack("I", interface))
+        except OSError as exc:
+            raise BridgeError(
+                "interface %d was detached from its driver but could not be "
+                "claimed: %s" % (interface, exc)) from exc
+        print("lfa-usb-tty: detached the kernel driver from interface %d"
+              % interface, file=sys.stderr)
+        return True
+
+    # Newer kernels also offer an atomic detach-and-claim request.
     if _disconnect_claim(fd, interface):
         print("lfa-usb-tty: detached the kernel driver from interface %d"
               % interface, file=sys.stderr)
         return True
 
-    # The old whole-device request also detaches usb-storage, so only use it
-    # when the kernel does not advertise the per-interface request at all.
-    caps = capabilities(fd)
-    if not caps or not (caps & CAP_DISCONNECT_CLAIM):
-        if _disconnect_all(fd):
-            try:
-                fcntl.ioctl(fd, USBDEVFS_CLAIMINTERFACE,
-                            struct.pack("I", interface))
-                print("lfa-usb-tty: detached kernel drivers from the device "
-                      "(interface %d)" % interface, file=sys.stderr)
-                return True
-            except OSError:
-                pass
-
     raise BridgeError(
-        "interface %d is held by a kernel driver and this kernel refuses "
-        "to detach it (USBDEVFS_DISCONNECT_CLAIM is unavailable or "
-        "denied); root, a standalone USB broker app, or a CH340/CP210x/"
-        "FTDI adapter is required" % interface)
+        "interface %d is held by a kernel driver and could not be detached; "
+        "root or a CH340/CP210x/FTDI adapter is required" % interface)
 
 
 def release(fd: int, interface: int) -> None:
@@ -422,12 +424,9 @@ def release(fd: int, interface: int) -> None:
         pass
 
 
-def reattach(fd: int) -> None:
-    """Ask the kernel to bind drivers again after a forced claim."""
-    try:
-        fcntl.ioctl(fd, USBDEVFS_CONNECT, 0)
-    except OSError:
-        pass
+def reattach(fd: int, interface: int) -> None:
+    """Ask the kernel to bind a driver again after a forced claim."""
+    _driver_ioctl(fd, interface, USBDEVFS_CONNECT)
 
 
 def termios_bauds() -> Dict[int, int]:
@@ -495,9 +494,10 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
     if data_interface != interface:
         claim_ifaces.append(data_interface)
     claimed: List[int] = []
-    detached = False
+    detached: List[int] = []
     for _if in claim_ifaces:
-        detached = claim(fd, _if) or detached
+        if claim(fd, _if):
+            detached.append(_if)
         claimed.append(_if)
     try:
         if bridge is not None:
@@ -628,8 +628,8 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
             os.close(ctl_r)
             for _if in claimed:
                 release(fd, _if)
-            if detached:
-                reattach(fd)
+            for _if in detached:
+                reattach(fd, _if)
             if node_created:
                 try:
                     os.unlink(node)

@@ -3734,6 +3734,16 @@ check "Y23 auto tty login shell" '-- /bin/bash -l' "$HOME/y23-auto-tty.sh"
 check "Y23 auto tty fallback" 'starting without /dev/ttyUSB0' "$HOME/y23-auto-tty.sh"
 check_absent "Y23 auto tty does not start twice" 'FAKE-SESSION-OK' "$T/y23-auto-tty.log"
 
+# The launcher's instance wins over the saved USB_INSTANCE, including the
+# login user. The CH343 test container has "tester"; ubuntu has "user".
+A23T="$T/prefix/var/lib/proot-distro/installed-rootfs/temp"
+mkdir -p "$A23T/home/tester" "$A23T/etc"
+printf 'DISTRO="temp"\nUSER_NAME="tester"\n' > "$A23T/etc/termux-linux-manager.conf"
+sed -i 's/^USB_INSTANCE=.*/USB_INSTANCE="temp"/' "$HOME/.config/linux-for-android/usb.conf"
+USB23 auto -- -- "$T/fakebin/terminal-linux" --user -i ubuntu > "$T/y23-auto-inst.log" 2>&1
+check "Y23 auto launcher instance wins" '--cli usb tty -i ubuntu -u user' "$HOME/y23-auto-tty.sh"
+check_absent "Y23 auto saved user is not reused" '-u tester' "$HOME/y23-auto-tty.sh"
+
 # termux-usb exiting before the callback must still start the session.
 USB23_FAIL=1 USB23 auto -- -- "$T/fakebin/terminal-linux" --user > "$T/y23-auto-nocb.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 auto missing device exit $rc"; }

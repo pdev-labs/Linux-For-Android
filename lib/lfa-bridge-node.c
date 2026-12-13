@@ -338,13 +338,23 @@ static int lfa_synth_file(const char *name)
     return fd;
 }
 
+/* Defined by liblfa-usb-node.so when the USB preload is also loaded. Weak
+ * so this shim still works alone. Returns -2 for paths it does not own. */
+extern int lfa_usb_open(int dirfd, const char *path, int flags, int mode)
+    __attribute__((weak));
+
 static int lfa_open_common(int dirfd, const char *path, int flags, int mode)
 {
     const char *virt;
+    int fd;
+    if (lfa_usb_open) {
+        fd = lfa_usb_open(dirfd, path, flags, mode);
+        if (fd != -2) return fd;
+    }
     if (lfa_enabled()) {
         virt = lfa_virtual_name(path);
         if (virt) {
-            int fd = lfa_synth_file(virt);
+            fd = lfa_synth_file(virt);
             if (fd >= 0) return fd;
         }
     }
