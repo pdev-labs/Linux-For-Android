@@ -58,13 +58,12 @@ tag names, define the order. See the table at the bottom.
   reported as `serial (Espressif USB-JTAG serial)`.
 - `lfa usb boot` and `lfa usb reset` drive the board's EN/IO0 lines through
   DTR/RTS, and `lfa usb flash` selects `--before usb_reset` for Espressif's
-  native USB (`303a:*`). This removes the button press on boards that wire
-  EN/IO0 to the bridge (most devkits). The bench ESP32-S3 does not: its
-  native USB-Serial-JTAG ROM ignores CDC line state and its CH343 side has
-  no auto-reset transistors, so there `--before no_reset` after a manual
-  BOOT+EN press remains the way in. `--no-boot` and `--no-reset` pass
-  `--before/--after no_reset` for boards that are already in the bootloader
-  or should stay there.
+  native USB (`303a:*`). On the CH343 this is verified end-to-end on the
+  phone: esptool resets the S3, detects it, runs the stub and reads the
+  flash with no button press. The chip's own USB port still needs a manual
+  BOOT+EN because its ROM ignores CDC line state. `--no-boot` and
+  `--no-reset` pass `--before/--after no_reset` for boards that are already
+  in the bootloader or should stay there.
 - `lfa usb run --boot -- CMD...` also exports a pyserial shim
   (`sitecustomize.py`), so unmodified tools that enumerate ports — esptool,
   Lazy-ESP32, PlatformIO — see the bridged `/dev/ttyUSB0` and detect the real
@@ -72,9 +71,11 @@ tag names, define the order. See the table at the bottom.
 
 ### Fixed
 
-- The CH343 bridge now sends WCH's `MODEM_CTRL` vendor request with the
-  inverted `TIOCM_DTR`/`TIOCM_RTS` mask; the previous MCR-style bits were
-  accepted by the chip and silently ignored.
+- The CH343 bridge now programs the chip the way WCH's own driver does:
+  `CMD_C1` (`0xA1`) sets 8N1 plus the `fct`/`dvs` divisor and enables the
+  UART transceiver, and `CMD_C2` (`0xA4`) uses WCH's `0x20`/`0x40` DTR/RTS
+  mask. Without `CMD_C1` every request was ACKed but the UART stayed silent,
+  which looked like a board without auto-reset.
 - The relay kept the remainder of a bulk OUT transfer that timed out. It
   used to drop it, so after one slow packet (esptool's sync) every later
   frame never reached the chip.

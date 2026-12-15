@@ -393,28 +393,41 @@ are already in the bootloader or should stay there.
 What the pins mean depends on the silicon, and not every board connects
 them:
 
-| port | line control | resets the chip? |
-| --- | --- | --- |
-| CH340/CH343/CP210x/FTDI UART | vendor request + CDC line state | only if the board has the EN/IO0 auto-reset transistors |
-| ESP32-S2/S3/C3 native USB (`303a:*`) | CDC only | not on the tested S3: the ROM ignores it |
+The CH343 needs three WCH vendor requests, not plain CDC ones:
 
-The CH343 bridge sends WCH's `MODEM_CTRL` request with the inverted
-`TIOCM_DTR`/`TIOCM_RTS` mask, which is what the Linux `ch34x` drivers use;
-plain CDC `SET_CONTROL_LINE_STATE` is accepted but never reaches the pins.
-Even so, the ESP32-S3 devkit on the test bench did not reset on either
-port: the native port ignores line state, and the UART side has no
-auto-reset circuit. On such a board, hold **BOOT** and tap **EN** once, then
-flash with no reset:
+| request | value | what it does |
+| --- | --- | --- |
+| `CMD_C1` (`0xA1`) | `wValue=0xC38C`, `wIndex=(fct<<8)\u007cdvs` | 8N1 with RX/TX enabled, baud divisor |
+| `CMD_C2` (`0xA4`) | `\u007e(0x20 for DTR, 0x40 for RTS)` | DTR/RTS |
+| `CMD_C6` (`0x5F`) | - | chip type/version (optional) |
+
+Without `CMD_C1` the bridge ACKs every request but the UART transceiver
+stays off, so the chip is silent even though DTR/RTS look fine. The mask is
+WCH's own `CH343_CTO_D`/`CH343_CTO_R` layout (bits 5/6), not the CH341
+`TIOCM` layout.
+
+**Verified on the phone**: with these requests the bench ESP32-S3 resets
+itself, prints `ESP-ROM:esp32s3-20210327` on the `COM` port, and
+`esptool flash_id` connects with no button press:
+
+```
+Chip is ESP32-S3 (QFN56) (revision v0.2)
+MAC: ac:27:6e:a5:59:cc
+Detected flash size: 16MB
+Hard resetting via RTS pin...
+```
+
+The same firmware on the chip's own USB port (`303a:1001`) did not reset:
+that ROM ignores CDC line state, so keep BOOT+EN for the `USB` port and use
+`--before no_reset` there:
 
 ```sh
 lfa usb flash -i INSTANCE -- --before no_reset write_flash ...
 ```
 
-Android also shows a fresh "Allow access to USB device" dialog whenever the
+Android also shows a fresh "Allow access to USB device" dialog whenever a
 reset re-enumerates the device on a new `/dev/bus/usb` path, so a manual
-reset costs one tap. Firmware that implements the 1200-baud touch (the
-Arduino `USBCDC` class) can reboot itself into the ROM loader, which is the
-only button-free path on native USB today.
+reset costs one tap.
 
 This is also why the pty client can reset at all: the session preload
 intercepts `TIOCMSET`/`TIOCMBIS`/`TIOCMBIC` and forwards the line state to

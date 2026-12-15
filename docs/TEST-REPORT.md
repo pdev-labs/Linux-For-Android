@@ -73,8 +73,9 @@ checks exercise real bulk transfers and real control requests.
 | --- | --- |
 | pyserial shim delivery | **verified**: staged at `/usr/local/lib/lfa-usb/python` (rootfs `/tmp` was hidden by `--shared-tmp`); esptool 4.7.0 stops printing `Failed to get PID of a device on /dev/ttyUSB0` and selects the USB-JTAG reset from the advertised `303a:1001` |
 | Shim without a node | host test: the shim advertises the bridged port when the session sets `LFA_USB_TTY`, even if Android's read-only `/dev` has no node |
-| CH343 line control | WCH `MODEM_CTRL` (`0xA4`) with the inverted `TIOCM` mask; the request is accepted on the phone. The bench board still does not reset: it has no EN/IO0 auto-reset transistors |
-| Native-USB reset | **not possible on this board**: neither `--before usb_reset` (esptool's `USBJTAGSerialReset`), nor `lfa usb boot`, nor a 1200-baud touch moves the ROM loader; BOOT+EN remains necessary |
+| CH343 line control | **verified**: `CMD_C1` (`0xA1`, `wValue=0xC38C`, `wIndex=fct/dvs`) enables the UART and sets 115200; `CMD_C2` (`0xA4`) uses WCH's `0x20`/`0x40` mask. A reset now prints `ESP-ROM:esp32s3-20210327` on the COM port |
+| No-button flashing | **verified end-to-end** over the CH343: `esptool flash_id` (default reset) detected the S3, uploaded and ran the stub, read the 16 MB flash and did `Hard resetting via RTS pin` — no BOOT/EN press |
+| Native-USB reset | **not possible on this board**: on `303a:1001` neither `--before usb_reset`, nor `lfa usb boot`, nor a 1200-baud touch (with DTR asserted or released) moves the ROM loader; the same reset works on the CH343 port |
 | Relay remainder | plumbing test fails a bulk OUT once; the relay retries the unsent bytes instead of dropping the frame (regression for esptool's sync being written once and lost) |
 | Re-enumeration | after a manual reset the device moves to a new `/dev/bus/usb` path (`001/005` → `001/008`) and Android asks for permission again; classification still resolves from the VID:PID cache |
 

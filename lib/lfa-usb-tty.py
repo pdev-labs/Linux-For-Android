@@ -392,13 +392,14 @@ class Ch343:
             self.dtr = False
         if clear_bits & TIOCM_RTS:
             self.rts = False
-        # WCH's MODEM_CTRL takes the inverted TIOCM mask in the low byte
-        # (the Linux ch34x drivers send ~control with TIOCM_DTR/TIOCM_RTS).
+        # CH343's MODEM_CTRL uses its own mask: bit 5 = DTR, bit 6 = RTS
+        # (ch343.h CH343_CTO_D/CH343_CTO_R), and the value is inverted.
+        # This is not the CH341 TIOCM layout.
         mcr = 0
         if self.dtr:
-            mcr |= TIOCM_DTR
+            mcr |= 0x20
         if self.rts:
-            mcr |= TIOCM_RTS
+            mcr |= 0x40
         if os.environ.get("LFA_USB_CH343_CDC"):
             # Some 55d3 units answer plain CDC line control (what cdc_acm
             # sends on a laptop) and ignore the vendor request.
@@ -914,9 +915,9 @@ def selftest() -> int:
         ch343 = Ch343(-1, 0)
         ch343.set_lines(TIOCM_DTR | TIOCM_RTS, 0)
         assert calls[-1][0] == 0xA4, calls
-        assert (~calls[-1][1]) & 0xFF == TIOCM_DTR | TIOCM_RTS
+        assert (~calls[-1][1]) & 0xFF == 0x60
         ch343.set_lines(0, TIOCM_RTS)
-        assert (~calls[-1][1]) & 0xFF == TIOCM_DTR
+        assert (~calls[-1][1]) & 0xFF == 0x20
         calls.clear()
         chip = Ch340(-1, 0)
         chip.set_lines(TIOCM_DTR, 0)
