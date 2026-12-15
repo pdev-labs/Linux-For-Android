@@ -79,6 +79,15 @@ tag names, define the order. See the table at the bottom.
 - The relay kept the remainder of a bulk OUT transfer that timed out. It
   used to drop it, so after one slow packet (esptool's sync) every later
   frame never reached the chip.
+- esptool 5.x opens the port with an exclusive `flock()`, and proot answers
+  `EACCES` on the bridged pty, so Lazy-ESP32 (which ships esptool 5.7 in its
+  venv) aborted with "Could not exclusively lock port". The preload now
+  grants `flock`/`F_SETLK` on the bridged node; the real device is already
+  owned by the bridge.
+- A shell that outlived its bridge no longer advertises a phantom
+  `/dev/ttyUSB0`: the shim checks that fd 9 is still open, and the preload
+  stops mapping the node once the descriptor is closed. pyserial now
+  reports "no port" instead of `EBADF` in a stale session.
 - The pyserial shim is staged at `/usr/local/lib/lfa-usb/python` instead of
   `/tmp`: sessions use `--shared-tmp`, so a shim written into the rootfs
   `/tmp` was hidden and esptool fell back to the UART reset sequence.

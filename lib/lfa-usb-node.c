@@ -63,6 +63,7 @@ extern int *__errno_location(void);
 # define LFA_NR_statfs 137
 # define LFA_NR_statfs64 137
 # define LFA_NR_execve 59
+# define LFA_NR_flock 73
 #else
 # if defined(__aarch64__)
 #  define LFA_NR_openat 56
@@ -79,6 +80,7 @@ extern int *__errno_location(void);
 #  define LFA_NR_statfs 43
 #  define LFA_NR_statfs64 43
 #  define LFA_NR_execve 221
+#  define LFA_NR_flock 32
 # else
 #  if defined(__arm__)
 #   define LFA_NR_openat 322
@@ -95,6 +97,7 @@ extern int *__errno_location(void);
 #   define LFA_NR_statfs 99
 #   define LFA_NR_statfs64 266
 #   define LFA_NR_execve 11
+#   define LFA_NR_flock 143
 #  else
 #   if defined(__i386__)
 #    define LFA_NR_openat 295
@@ -111,6 +114,7 @@ extern int *__errno_location(void);
 #    define LFA_NR_statfs 99
 #    define LFA_NR_statfs64 268
 #    define LFA_NR_execve 11
+#    define LFA_NR_flock 143
 #   else
 #    error "lfa-usb-node: unsupported architecture"
 #   endif
@@ -240,7 +244,15 @@ static int lfa_find(const char *path)
     int i;
     if (!path || path[0] != '/') return -1;
     if (!lfa_tty_parsed) lfa_parse_tty();
-    if (lfa_tty_fd >= 0 && lfa_streq(path, lfa_tty_path)) return lfa_tty_fd;
+    if (lfa_tty_fd >= 0 && lfa_streq(path, lfa_tty_path)) {
+        /* A session can outlive its bridge: env still names fd 9 but the
+         * bridge closed it. Fall through to the real open (ENOENT) instead
+         * of dup()ing a closed descriptor and reporting EBADF. */
+        if (syscall(LFA_NR_fcntl, lfa_tty_fd, 1 /* F_GETFD */, 0) >= 0)
+            return lfa_tty_fd;
+        lfa_tty_fd = -1;
+        return -1;
+    }
     if (path[1] != 'd' || path[2] != 'e' || path[3] != 'v') return -1;
     if (lfa_map_count < 0) lfa_parse_map();
     for (i = 0; i < lfa_map_count; i++)
@@ -587,6 +599,35 @@ static void lfa_report_lines(int op, int bits)
     msg[3] = (char)((bits >> 16) & 0xFF);
     msg[4] = (char)((bits >> 24) & 0xFF);
     syscall(LFA_NR_write, lfa_tty_ctl, msg, sizeof(msg));
+}
+
+/* esptool 5.x takes an exclusive flock() on the port. Real devices accept
+ * it; proot refuses it on the bridged pty, which looks like "Permission
+ * denied" and aborts the flash. The bridge already owns the device, so a
+ * lock on our node is a no-op. */
+int flock(int fd, int operation)
+{
+    if (lfa_is_tty_fd(fd) || lfa_is_tty_fd_path(fd))
+        return 0;
+    return (int)syscall(LFA_NR_flock, fd, operation);
+}
+
+/* pyserial/esptool 5.x may take a POSIX record lock (F_SETLK) instead of
+ * flock(); proot reports EACCES on the bridged pty. Treat both as granted
+ * for our node and forward everything else. */
+int fcntl(int fd, int cmd, ...)
+{
+    __builtin_va_list ap;
+    void *arg;
+
+    __builtin_va_start(ap, cmd);
+    arg = __builtin_va_arg(ap, void *);
+    __builtin_va_end(ap);
+
+    if ((cmd == 6 || cmd == 7) &&      /* F_SETLK / F_SETLKW */
+        (lfa_is_tty_fd(fd) || lfa_is_tty_fd_path(fd)))
+        return 0;
+    return (int)syscall(LFA_NR_fcntl, fd, cmd, arg);
 }
 
 int ioctl(int fd, unsigned long request, ...)

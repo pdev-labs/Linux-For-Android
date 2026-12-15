@@ -40,7 +40,17 @@ def _install() -> None:
     # Trust the session marker rather than requiring a visible node.
     if not _port:
         return
-    if not os.path.exists(_port) and not os.environ.get("LFA_USB_TTY"):
+    # A session that outlived its bridge still exports LFA_USB_TTY/PORT but
+    # fd 9 is closed; advertising the port then makes pyserial list a device
+    # that fails with EBADF. An explicit bridge fd decides: if it is gone,
+    # hide the port even when a node happens to exist. Without the fd, a
+    # real node is enough, and the session marker covers the guest where
+    # Android's read-only /dev has no node at all.
+    _fd = os.environ.get("LFA_USB_TTY_FD", "").strip()
+    if _fd:
+        if not _fd.isdigit() or not os.path.exists("/proc/self/fd/%s" % _fd):
+            return
+    elif not os.path.exists(_port) and not os.environ.get("LFA_USB_TTY"):
         return
     try:
         import serial.tools.list_ports as list_ports

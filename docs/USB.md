@@ -455,6 +455,12 @@ lfa usb run -i temp-test-wireless -- esptool flash_id
 board. The shim only adds the bridged node; it never hides real ports, and it
 does nothing when `LFA_USB_PORT` is unset.
 
+esptool 5.x (bundled by Lazy-ESP32 in its venv) opens the port with an
+exclusive `flock()`. proot refuses that on a pty, so the preload grants
+`flock`/`F_SETLK` for the bridged node — the bridge already owns the device.
+A shell that outlived its bridge no longer lists a phantom port either: the
+shim checks that the bridge descriptor is still open.
+
 ### Re-enumeration keeps its descriptors
 
 During a reset a board can come back on a different bus/device number. The

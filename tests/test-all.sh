@@ -3840,6 +3840,13 @@ check "Y23 pyserial shim works without a node" "$T/no-such-node" "$T/y23-shim-no
 grep -q 'LFA_USB_PY_GUEST="/usr/local/lib/lfa-usb/python"' "$REPO/install_linux.sh" \
     && echo staged > "$T/y23-shim-path.log" || echo missing > "$T/y23-shim-path.log"
 check "Y23 pyserial shim staged outside /tmp" 'staged' "$T/y23-shim-path.log"
+# A shell that outlived its bridge still has the env exported; pyserial must
+# not list a port that open() would fail on with EBADF.
+LFA_USB_PORT="$T/fake-tty0" LFA_USB_TTY=/dev/ttyUSB0 LFA_USB_TTY_FD=999 \
+    PYTHONPATH="$T/y23-py:$REPO/lib/python" \
+    python3 -c 'import serial.tools.list_ports as l; print([p.device for p in l.comports()])' \
+    > "$T/y23-shim-dead.log" 2>&1
+check "Y23 pyserial shim hides a dead bridge" '[]' "$T/y23-shim-dead.log"
 
 # The preload must recognise a descriptor esptool opened itself, not only
 # the inherited fd 9; that is what lets DTR/RTS reach the chip.
