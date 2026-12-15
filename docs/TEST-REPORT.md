@@ -99,7 +99,7 @@ tool. The bridge now publishes the pty path and a line-report file instead.
 | Grandchild reattach | plumbing test: a `close_fds=True` grandchild opens the published pty and its RTS report reaches the chip's control request (`[1, 0, 2]`) |
 | Stale session | host test: with the bridge descriptor closed and no pty path, the shim lists no port instead of advertising one that opens with `EBADF` |
 | Stale device cache | observed on the phone: after the board re-enumerated (`001/005` → `001/002`) `lfa usb run` reported no visible device until `lfa usb refresh`; the next session used the new path |
-| Android bridge commands | **host-verified** with fake Termux:API: clipboard get/set/sync, immediate notify, open and share, and guest wrappers that queue requests for `lfa android pump`; a phone run is still pending |
+| Android bridge commands | **phone-verified** on the Vivo (Android 16): `lfa android status` shows the new `open`/`share` capabilities; `notify`, `open` (file and URL) and `share` work; guest clipboard/open/share wrappers queue through `/tmp/lfa-android-outbox` and `lfa android pump` clears them. Clipboard `set` returns 0 but `get` is empty, and direct `termux-clipboard-get` is empty too, so background clipboard reads are blocked by the platform/Termux:API on this device |
 
 ## USB bridge, 2026-11-18
 
