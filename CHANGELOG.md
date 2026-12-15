@@ -87,10 +87,12 @@ tag names, define the order. See the table at the bottom.
   FIFO the bridge selects on), so the CH343 changes rate when the client
   does instead of on the next poll. Bytes already read from USB are dropped
   at the switch.
-- Known limit on the ESP32-S3 board: the esptool stub stalls after ~2 KB of
-  a flash read (`Invalid head of packet`), while `--no-stub` reads, stub
-  writes, `erase-flash` and `flash_id` work. Documented with the workaround
-  in `docs/USB.md`.
+- The USB tty bridge now drains bulk IN with a persistent async URB instead
+  of timed synchronous reads. usbfs cancelled a timed-out bulk read and
+  discarded the partial data, truncating the esptool stub's 4 KB flash
+  frames (`Invalid head of packet`). Stub flash reads now verify from 256 B
+  through 4 MB at 115200/460800/921600, and Lazy-ESP32's option 6 backup
+  reads its 8 MB image without a `--no-stub` workaround.
 - esptool 5.x opens the port with an exclusive `flock()`, and proot answers
   `EACCES` on the bridged pty, so Lazy-ESP32 (which ships esptool 5.7 in its
   venv) aborted with "Could not exclusively lock port". The preload now

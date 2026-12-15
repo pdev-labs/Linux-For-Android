@@ -37,6 +37,7 @@ import select
 import struct
 import sys
 import termios
+import threading
 import time
 import tty
 from typing import Any, Dict, List, Optional, Tuple
@@ -80,6 +81,51 @@ def _ioc(direction: int, kind: int, nr: int, size: int) -> int:
 
 
 USBDEVFS_BULK = _ioc(3, ord("U"), 2, ctypes.sizeof(BulkTransfer))
+
+
+class BulkUrb(ctypes.Structure):
+    """struct usbdevfs_urb (bulk transfer fields only)."""
+
+    _fields_ = [
+        ("type", ctypes.c_ubyte),
+        ("endpoint", ctypes.c_ubyte),
+        ("status", ctypes.c_int),
+        ("flags", ctypes.c_uint),
+        ("buffer", ctypes.c_void_p),
+        ("buffer_length", ctypes.c_int),
+        ("actual_length", ctypes.c_int),
+        ("start_frame", ctypes.c_int),
+        ("number_of_packets", ctypes.c_int),
+        ("error_count", ctypes.c_int),
+        ("signr", ctypes.c_uint),
+        ("usercontext", ctypes.c_void_p),
+    ]
+
+
+USBDEVFS_URB_TYPE_BULK = 3
+USBDEVFS_SUBMITURB = _ioc(2, ord("U"), 10, ctypes.sizeof(BulkUrb))
+USBDEVFS_REAPURB = _ioc(1, ord("U"), 12, ctypes.sizeof(ctypes.c_void_p))
+
+_LIBC = ctypes.CDLL(None, use_errno=True)
+_LIBC.ioctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_void_p]
+_LIBC.ioctl.restype = ctypes.c_int
+
+
+def ioctl_addr(fd: int, request: int, address: int) -> int:
+    """Call ioctl with an explicit buffer address.
+
+    fcntl.ioctl makes a temporary copy of a ctypes buffer, and the kernel
+    remembers the SUBMITURB address until the URB is reaped: the completion
+    was written to the freed copy and our own URB stayed untouched. A raw
+    ioctl keeps the address the kernel stores.
+    """
+    result = _LIBC.ioctl(fd, request, ctypes.c_void_p(address))
+    if result < 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+    return result
+
+
 USBDEVFS_CLAIMINTERFACE = _ioc(2, ord("U"), 15, 4)
 USBDEVFS_RELEASEINTERFACE = _ioc(2, ord("U"), 16, 4)
 USBDEVFS_CLEAR_HALT = _ioc(2, ord("U"), 21, 4)
@@ -490,6 +536,132 @@ def bulk_transfer(fd: int, endpoint: int, data: Any, timeout: int = 100) -> Tupl
     return int(count), bytes(buffer.raw[:max(count, 0)])
 
 
+class BulkIn:
+    """A bulk IN URB that stays submitted for the whole session.
+
+    The synchronous USBDEVFS_BULK ioctl cancels its transfer when the
+    timeout expires and discards whatever it had collected: reading 4 KB
+    with a 20 ms timeout lost ~920 bytes per timeout at 460800, so the
+    esptool stub's 4096-byte flash frame arrived as a 322-byte tail and
+    esptool reported "Invalid head of packet". An async URB has no timeout.
+    It completes on a short packet or a full buffer and is resubmitted at
+    once, so the endpoint is always being drained at whatever rate the
+    chip sends.
+    """
+
+    QUEUE_LIMIT = 131072
+
+    def __init__(self, fd: int, endpoint: int, size: int = 4096) -> None:
+        self.fd = fd
+        self.endpoint = endpoint
+        self.size = size
+        self.buffer = ctypes.create_string_buffer(size)
+        # The kernel writes the completion back into this exact address
+        # after REAPURB, so keep the URB in a plain byte buffer and submit
+        # it through ioctl_addr().
+        self.urb_buf = ctypes.create_string_buffer(ctypes.sizeof(BulkUrb))
+        self.urb = BulkUrb.from_buffer(self.urb_buf)
+        self.lock = threading.Lock()
+        self.chunks: List[bytes] = []
+        self.queued = 0
+        self.failed = False
+        self.notify_r, self.notify_w = os.pipe()
+        os.set_blocking(self.notify_r, False)
+        os.set_blocking(self.notify_w, False)
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self) -> bool:
+        """Submit the first URB; False when the fd is not usbfs."""
+        self.last_error: Optional[OSError] = None
+        if not self._submit():
+            if os.environ.get("LFA_USB_DEBUG"):
+                print("lfa-usb-tty: bulk-in submit failed: %s" % (
+                    self.last_error,), file=sys.stderr, flush=True)
+            os.close(self.notify_r)
+            os.close(self.notify_w)
+            return False
+        self.thread.start()
+        return True
+
+    def _submit(self) -> bool:
+        ctypes.memset(self.urb_buf, 0, ctypes.sizeof(BulkUrb))
+        self.urb.type = USBDEVFS_URB_TYPE_BULK
+        self.urb.endpoint = self.endpoint
+        self.urb.buffer = ctypes.cast(self.buffer, ctypes.c_void_p)
+        self.urb.buffer_length = self.size
+        try:
+            ioctl_addr(self.fd, USBDEVFS_SUBMITURB,
+                       ctypes.addressof(self.urb_buf))
+        except OSError as exc:
+            self.last_error = exc
+            return False
+        return True
+
+    def take(self) -> List[bytes]:
+        with self.lock:
+            chunks = self.chunks
+            self.chunks = []
+            self.queued = 0
+        return chunks
+
+    def _run(self) -> None:                                  # pragma: no cover
+        while True:
+            if self.queued > self.QUEUE_LIMIT:
+                time.sleep(0.005)
+                continue
+            while True:
+                ptr = ctypes.create_string_buffer(
+                    ctypes.sizeof(ctypes.c_void_p))
+                try:
+                    ioctl_addr(self.fd, USBDEVFS_REAPURB,
+                               ctypes.addressof(ptr))
+                except InterruptedError:
+                    continue
+                except OSError as exc:
+                    self.failed = True
+                    if os.environ.get("LFA_USB_DEBUG"):
+                        print("lfa-usb-tty: bulk-in reap failed: %s" % exc,
+                              file=sys.stderr, flush=True)
+                    return
+                break
+            status = self.urb.status
+            if status == 0:
+                if self.urb.actual_length > 0:
+                    data = bytes(self.buffer.raw[:self.urb.actual_length])
+                    if os.environ.get("LFA_USB_DEBUG"):
+                        print("lfa-usb-tty: bulk-in %d %s" % (
+                            len(data), data[:24].hex()),
+                            file=sys.stderr, flush=True)
+                    with self.lock:
+                        self.chunks.append(data)
+                        self.queued += len(data)
+                    try:
+                        os.write(self.notify_w, b"x")
+                    except OSError:
+                        pass
+            elif status in (-errno.ENODEV, -errno.ESHUTDOWN):
+                self.failed = True
+                return
+            else:
+                if os.environ.get("LFA_USB_DEBUG"):
+                    print("lfa-usb-tty: bulk-in urb status %d" % status,
+                          file=sys.stderr, flush=True)
+                if status == -errno.EPIPE:
+                    clear_halt(self.fd, self.endpoint)
+                time.sleep(0.001)
+            if not self._submit():
+                self.failed = True
+                return
+
+
+def clear_halt(fd: int, endpoint: int) -> bool:
+    try:
+        fcntl.ioctl(fd, USBDEVFS_CLEAR_HALT, struct.pack("I", endpoint))
+        return True
+    except OSError:
+        return False
+
+
 def _disconnect_claim(fd: int, interface: int) -> bool:
     """Detach the kernel driver and claim the interface in one step."""
     request = DisconnectClaim(interface, DISCONNECT_CLAIM_EXCEPT_DRIVER,
@@ -779,6 +951,12 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
         os.close(slave)
         os.close(ctl_w)
 
+        clear_halt(fd, ep_in)
+        clear_halt(fd, ep_out)
+        reader = BulkIn(fd, ep_in)
+        if not reader.start():
+            reader = None
+
         print("lfa-usb-tty: %s on %s (bulk %02x/%02x, baud %d)" % (
             kind, node, ep_in, ep_out, baud), file=sys.stderr, flush=True)
         if kind in ("cdc-acm", "ch343"):
@@ -861,6 +1039,7 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
                           file=sys.stderr, flush=True)
             return buf[offset:]
         last_poll = time.monotonic()
+        output_cap = 65536
         status = 0
         done = 0
         try:
@@ -876,7 +1055,10 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
                 waitables = [ctl_r, master]
                 if lines_fd >= 0:
                     waitables.append(lines_fd)
-                ready, _, _ = select.select(waitables, [], [], 0.02)
+                if reader is not None and len(output) < output_cap:
+                    waitables.append(reader.notify_r)
+                wait_timeout = 0.002 if output else 0.02
+                ready, _, _ = select.select(waitables, [], [], wait_timeout)
                 if ctl_r in ready:
                     message = os.read(ctl_r, 64)
                     for offset in range(0, len(message) - 4, 5):
@@ -901,23 +1083,47 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
                     if chunk:
                         pending_usb += chunk
                         pending_usb = flush_usb(pending_usb)
-                try:
-                    # Keep little in flight: a deep backlog is stale the
-                    # moment the client changes baud.
-                    if len(output) < 4096:
-                        count, payload = bulk_transfer(fd, ep_in, 4096, 20)
-                        if count > 0:
+                if reader is not None:
+                    if reader.notify_r in ready:  # only waited on if room
+                        try:
+                            while os.read(reader.notify_r, 4096):
+                                pass
+                        except BlockingIOError:
+                            pass
+                        for payload in reader.take():
                             output += payload
                             if os.environ.get("LFA_USB_DEBUG"):
                                 print("lfa-usb-tty: in %d %s" % (
-                                    count, payload[:24].hex()),
+                                    len(payload), payload[:24].hex()),
                                     file=sys.stderr, flush=True)
-                except OSError as exc:
-                    if os.environ.get("LFA_USB_DEBUG"):
-                        print("lfa-usb-tty: in error %s" % exc,
-                              file=sys.stderr, flush=True)
-                    if exc.errno not in (errno.ETIMEDOUT, errno.EAGAIN):
-                        raise
+                else:
+                    # Fallback for descriptors that are not usbfs (the
+                    # plumbing test's socketpair). Read one 64-byte packet
+                    # per ioctl so a timeout never cancels a partial one.
+                    while len(output) < output_cap:
+                        try:
+                            count, payload = bulk_transfer(fd, ep_in, 64, 20)
+                        except OSError as exc:
+                            if os.environ.get("LFA_USB_DEBUG"):
+                                print("lfa-usb-tty: in error %s" % exc,
+                                      file=sys.stderr, flush=True)
+                            if exc.errno not in (errno.ETIMEDOUT, errno.EAGAIN):
+                                raise
+                            break
+                        if count <= 0:
+                            break
+                        output += payload
+                        if os.environ.get("LFA_USB_DEBUG"):
+                            print("lfa-usb-tty: in %d %s" % (
+                                count, payload[:24].hex()),
+                                file=sys.stderr, flush=True)
+                        try:
+                            written = os.write(master, output)
+                            output = output[written:]
+                        except BlockingIOError:
+                            pass
+                        if output:
+                            break
 
                 # Check every pass: esptool switches the chip's UART and the
                 # host's baud together, so a 200 ms poll left the bridge at

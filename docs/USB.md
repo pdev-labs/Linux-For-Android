@@ -487,25 +487,24 @@ instead of on the next poll. Bytes already read from USB are dropped at a
 switch: esptool flushes the port right after a rate change, and late
 old-rate data would corrupt the next packet.
 
-### Known limit: the esptool stub stalls on large flash reads
+### Stub flash reads
 
-On this board the stub (`esptool` default) stops streaming after about two
-kilobytes when the host reads flash. A 256-byte `read_flash` works at 460800;
-16 KB and 4 MB stall with `Invalid head of packet (0xFF)` (erased-flash data
-arriving without its frame header). The bridge receives only ~1.9 KB of a
-16 KB read and then nothing, so the bytes are never sent.
+The bridge keeps an async bulk-IN URB outstanding for the whole session, so
+the CH343 is drained continuously at whatever rate the chip sends. The old
+loop used synchronous `USBDEVFS_BULK` reads with a 20 ms timeout; usbfs
+cancels a timed-out bulk transfer and discards the bytes it had collected.
+The esptool stub's 4 KB flash frames therefore arrived truncated and esptool
+reported `Invalid head of packet`. The async URB has no timeout and is
+resubmitted as soon as each completion is reaped.
 
-The ROM path works: `esptool --no-stub read_flash 0x0 0x4000 …` and
-`--no-stub read-flash 0x0 0x4000 …` both read and verify. Stub *writes*,
-`erase-flash`, and `flash_id` also work. Until the stall is understood, read
-flash with `--no-stub`:
-
-```sh
-esptool --no-stub --port /dev/ttyUSB0 read-flash 0x0 0x4000 backup.bin
-```
-
-Lazy-ESP32's backup (option 6) uses the stub and therefore fails on this
-board; its flash and erase paths are unaffected.
+Stub `read_flash`/`read-flash` now reads 256 B, 4 KB, and 16 KB with the same
+SHA-256 as `--no-stub` at 115200, 460800, and 921600 baud, and 4 MB reads
+produce the same SHA-256 at all three rates. Lazy-ESP32's backup (option 6)
+reads its 8 MB image through the stub and verifies against those hashes (its
+flash-size check picks 8 MB because esptool prints `Embedded PSRAM 8MB`); no
+`--no-stub` workaround is needed. (The ROM loader still works for reads
+below `0x200000`; on this 16 MB board esptool 4.7's no-stub read stops there
+with a ROM CRC error.)
 
 ### Re-enumeration keeps its descriptors
 
