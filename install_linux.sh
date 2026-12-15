@@ -4183,6 +4183,11 @@ lfa_usb_stage_pyshim() {  # $1 = rootfs: pyserial sees /dev/ttyUSB0
     mkdir -p "$_dst" 2>/dev/null || return 1
     cp -f "$LFA_USB_PY_SRC" "$_dst/sitecustomize.py" 2>/dev/null || return 1
     chmod 644 "$_dst/sitecustomize.py" 2>/dev/null || true
+    # The bridge publishes its pty path and a line-report file here so a
+    # process that dropped the session descriptors (Python subprocess closes
+    # every fd above 2) can still reach the port; keep it writable.
+    mkdir -p "$_dst/../run" 2>/dev/null || true
+    chmod 1777 "$_dst/../run" 2>/dev/null || true
 }
 
 lfa_usb_prepare_nodes() {  # $1 rootfs, $2 bus, $3 dev, $4 tty(0/1)

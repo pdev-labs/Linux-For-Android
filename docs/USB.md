@@ -461,6 +461,42 @@ exclusive `flock()`. proot refuses that on a pty, so the preload grants
 A shell that outlived its bridge no longer lists a phantom port either: the
 shim checks that the bridge descriptor is still open.
 
+### Tools a shell runs lose the device descriptor
+
+Python's `subprocess` closes every descriptor above 2 unless it is told not
+to, so a menu that shells out to `esptool` (Lazy-ESP32 does, with
+`shell=True`) starts that tool without the session's fd 9. The port would
+list and then fail to open, or vanish entirely.
+
+The bridge therefore publishes two paths, both inherited through the
+environment and both independent of descriptors:
+
+| Variable | Value | Purpose |
+| --- | --- | --- |
+| `LFA_USB_PTY` | `/dev/pts/N` | the pty behind `/dev/ttyUSB0`; the preload opens it again when fd 9 is gone |
+| `LFA_USB_LINES` | `…/run/lines-<pid>` | append-only DTR/RTS log used when the control pipe is gone |
+
+The preload reattaches on the next `open("/dev/ttyUSB0")`, recognises the
+resulting descriptor by its link target, and the bridge drains the line file
+on every loop pass. A grandchild can open the port, change DTR/RTS, and reset
+the chip exactly like the session shell.
+
+Baud changes are sampled every 20 ms instead of every 200 ms: esptool switches
+the chip's UART and the host rate together, and a slow poll left the bridge at
+the old rate while the tool already talked at the new one. Bytes already read
+from USB are dropped at a switch for the same reason — esptool flushes the
+port, so late old-rate data corrupts the next packet.
+
+Verified on hardware: `esptool flash_id` and a 256-byte read at 115200,
+230400, 460800 and 921600, and `flash-id` five times in a row at 460800 with
+both esptool 4.7 and 5.7. Larger reads at high baud are **not** verified. A
+4 MB read at 460800 inside Lazy-ESP32 failed before the two fixes above, and
+an 8 KB read still failed 3/3 in one session afterwards; the USB permission
+expired at that point, so the case could not be retested. Until it passes,
+`lfa usb flash` and `lfa usb run` at the default 115200 are the supported
+paths, and a failing high-baud backup should be retried with
+`esptool --baud 115200 read-flash …`.
+
 ### Re-enumeration keeps its descriptors
 
 During a reset a board can come back on a different bus/device number. The

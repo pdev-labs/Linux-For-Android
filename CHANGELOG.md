@@ -79,6 +79,14 @@ tag names, define the order. See the table at the bottom.
 - The relay kept the remainder of a bulk OUT transfer that timed out. It
   used to drop it, so after one slow packet (esptool's sync) every later
   frame never reached the chip.
+- A tool that a session shell spawns (`subprocess` closes every fd above 2,
+  so Lazy-ESP32's `shell=True` esptool ran without the port) now reattaches
+  through the pty path the bridge publishes; DTR/RTS reports fall back to an
+  append-only line file when the control pipe is gone.
+- Baud changes are sampled every 20 ms instead of 200 ms, and bytes already
+  read from USB are dropped at the switch, so `esptool flash_id` and short
+  reads work at 230400, 460800 and 921600. Large reads at those rates are
+  still unverified.
 - esptool 5.x opens the port with an exclusive `flock()`, and proot answers
   `EACCES` on the bridged pty, so Lazy-ESP32 (which ships esptool 5.7 in its
   venv) aborted with "Could not exclusively lock port". The preload now

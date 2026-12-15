@@ -1,6 +1,6 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=1366 FAIL=0`.
+> Current development suite: `PASS=1370 FAIL=0`.
 
 ## adb control, 2026-12-10
 
@@ -11,7 +11,7 @@ real device; do not claim them before that run.
 
 | Check | Result |
 |---|---|
-| Host suite (`./tests/test-all.sh`) | `PASS=1366 FAIL=0` |
+| Host suite (`./tests/test-all.sh`) | `PASS=1370 FAIL=0` |
 | Pairing | six-digit code accepted; invalid port and code rejected with exit 2 |
 | Saved state | host, connect port, serial, and flags in `~/.config/lfa/adb.conf`, mode 0600 in a 0700 directory; code never written |
 | Connect/reconnect | saved port works twice; reconnect after the device file disappears; mDNS fallback |
@@ -46,7 +46,7 @@ its precedence are exercised without hardware.
 
 | Check | Result |
 |---|---|
-| Host suite (`./tests/test-all.sh`) | `PASS=1366 FAIL=0` |
+| Host suite (`./tests/test-all.sh`) | `PASS=1370 FAIL=0` |
 | Detection | each fixture is classified as `serial`, `storage`, `libusb`, `adb`, `unsupported`, or `unknown`; `--json` carries `kind`, `reason`, `suggest`, and `verified` |
 | Precedence | adb interface before storage; mass storage before CDC; vendor UART table before raw CDC; composite storage+CDC reported as storage |
 | Honesty | unknown vendor without interfaces stays `unknown` and asks for `lfa usb scan`; `--no-scan` never claims a descriptor; `verified` is false without an interface list |
@@ -78,6 +78,23 @@ checks exercise real bulk transfers and real control requests.
 | Native-USB reset | **not possible on this board**: on `303a:1001` neither `--before usb_reset`, nor `lfa usb boot`, nor a 1200-baud touch (with DTR asserted or released) moves the ROM loader; the same reset works on the CH343 port |
 | Relay remainder | plumbing test fails a bulk OUT once; the relay retries the unsent bytes instead of dropping the frame (regression for esptool's sync being written once and lost) |
 | Re-enumeration | after a manual reset the device moves to a new `/dev/bus/usb` path (`001/005` → `001/008`) and Android asks for permission again; classification still resolves from the VID:PID cache |
+
+## Lazy-ESP32 compatibility, 2026-12-15
+
+Lazy-ESP32 runs in the `ubuntu` container with its own esptool 5.7 in a venv
+and shells out to it with `subprocess`. Python's `subprocess` closes every
+descriptor above 2, so the session's fd 9 and control pipe never reach that
+tool. The bridge now publishes the pty path and a line-report file instead.
+
+| Check | Result |
+| --- | --- |
+| Nested tool, no inherited fd | **verified on the phone** in `temp-test-wireless`: `python3 -c 'subprocess.run(["esptool", …])'` detected the ESP32-S3, uploaded the stub, read the 16 MB flash and printed `Hard resetting via RTS pin` |
+| Lazy-ESP32 esptool 5.7 | **verified**: `lfa usb run -i ubuntu -- .venv/bin/python3 -m esptool … flash-id` reads the flash info and hard-resets; esptool 5.x's exclusive `flock()` no longer aborts with `Permission denied` |
+| Baud matrix, `flash_id` and a 256-byte read | **verified** at 115200, 230400, 460800 and 921600 after the baud poll moved from 200 ms to 20 ms; 5/5 `flash-id` at 460800 with esptool 4.7 and 5/5 with 5.7 |
+| Lazy-ESP32 4 MB backup (option 6) | **not verified**: it failed before the baud and late-buffer fixes, and an 8 KB read at 460800 still failed 3/3 in one session afterwards. Android's USB permission expired at that point, so the retest needs one tap and has not happened |
+| Grandchild reattach | plumbing test: a `close_fds=True` grandchild opens the published pty and its RTS report reaches the chip's control request (`[1, 0, 2]`) |
+| Stale session | host test: with the bridge descriptor closed and no pty path, the shim lists no port instead of advertising one that opens with `EBADF` |
+| Stale device cache | observed on the phone: after the board re-enumerated (`001/005` → `001/002`) `lfa usb run` reported no visible device until `lfa usb refresh`; the next session used the new path |
 
 ## USB bridge, 2026-11-18
 

@@ -76,9 +76,22 @@ report = {
 }
 
 
-CHILD = """\
+GRANDCHILD = """\
 import os, struct, sys
-node = sys.argv[1]
+node, result = sys.argv[1], sys.argv[2]
+# No fd 9 and no control pipe here: subprocess close_fds() drops exactly what
+# a menu that shells out to esptool loses. The pty path is the way back.
+with open(node, "wb", buffering=0) as fh:
+    fh.write(b".")
+with open(os.environ["LFA_USB_LINES"], "ab", buffering=0) as fh:
+    fh.write(b"s" + struct.pack("<i", 4))
+with open(result, "w", encoding="utf-8") as fh:
+    fh.write(os.environ.get("LFA_USB_PTY", "") + chr(10))
+"""
+
+CHILD = """\
+import os, struct, subprocess, sys
+node, result = sys.argv[1], sys.argv[2]
 with open(node, "wb", buffering=0) as fh:
     fh.write(b"ping")
 with open(node, "rb", buffering=0) as fh:
@@ -91,6 +104,12 @@ if data != b"ping":
 ctl = int(os.environ["LFA_USB_TTY_CTL"])
 os.write(ctl, b"s" + struct.pack("<i", 2))
 os.write(ctl, b"c" + struct.pack("<i", 2))
+# A grandchild without the session descriptors must still reach the port and
+# report RTS through the line file.
+raised = subprocess.run([sys.executable, "-c", sys.argv[3], node, result],
+                        close_fds=True)
+if raised.returncode != 0:
+    sys.exit(raised.returncode)
 """
 
 
@@ -100,7 +119,8 @@ def main() -> int:
         child = os.path.join(tmp, "child.py")
         with open(child, "w", encoding="utf-8") as fh:
             fh.write(CHILD)
-        command = [sys.executable, child, node]
+        result = os.path.join(tmp, "reattach.txt")
+        command = [sys.executable, child, node, result, GRANDCHILD]
         signal.alarm(30)
         rc = tty.serve(3, report, node, 115200, command)
         signal.alarm(0)
@@ -108,8 +128,16 @@ def main() -> int:
             print("plumbing: bridge exited %d" % rc, file=sys.stderr)
             return 1
         line_states = [value for request, value in controls if request == 0x22]
-        if line_states != [1, 0]:
+        # DTR set, DTR clear from the control pipe, then RTS from the
+        # grandchild's line-file report.
+        if line_states != [1, 0, 2]:
             print("plumbing: line control not forwarded: %r" % (controls,),
+                  file=sys.stderr)
+            return 1
+        with open(result, encoding="utf-8") as fh:
+            pty = fh.read().strip()
+        if not pty.startswith("/dev/pts/"):
+            print("plumbing: grandchild had no usable pty path: %r" % (pty,),
                   file=sys.stderr)
             return 1
     print("plumbing: ok")

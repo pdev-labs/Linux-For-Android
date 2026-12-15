@@ -47,9 +47,14 @@ def _install() -> None:
     # real node is enough, and the session marker covers the guest where
     # Android's read-only /dev has no node at all.
     _fd = os.environ.get("LFA_USB_TTY_FD", "").strip()
-    if _fd:
-        if not _fd.isdigit() or not os.path.exists("/proc/self/fd/%s" % _fd):
-            return
+    _pty = os.environ.get("LFA_USB_PTY", "").strip()
+    if _fd and _fd.isdigit() and os.path.exists("/proc/self/fd/%s" % _fd):
+        pass                     # the inherited session descriptor
+    elif _pty and os.path.exists(_pty):
+        pass                     # a grandchild that dropped fd 9; the
+                                 # preload reattaches through the pty path
+    elif _fd:
+        return                   # names only a dead descriptor: stale shell
     elif not os.path.exists(_port) and not os.environ.get("LFA_USB_TTY"):
         return
     try:

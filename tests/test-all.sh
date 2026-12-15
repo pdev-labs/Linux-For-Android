@@ -2100,7 +2100,7 @@ fi
     || { fail=$((fail+1)); echo "FAIL: Y11 preload did not forward DTR/RTS to the bridge"; }
 python3 "$UROOT/usr/local/libexec/lfa-usb-tty.py" --selftest > "$T/y11-tty-self.log" 2>&1
 check "Y11 tty selftest" 'selftest: ok' "$T/y11-tty-self.log"
-timeout 60 python3 "$REPO/tests/usb-tty-plumbing.py" > "$T/y11-tty-plumb.log" 2>&1; rc=$?
+LFA_USB_RUN_DIR="$T/run" timeout 60 python3 "$REPO/tests/usb-tty-plumbing.py" > "$T/y11-tty-plumb.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y11 tty plumbing exit $rc"; }
 check "Y11 tty plumbing relay" 'plumbing: ok' "$T/y11-tty-plumb.log"
 
@@ -3847,6 +3847,23 @@ LFA_USB_PORT="$T/fake-tty0" LFA_USB_TTY=/dev/ttyUSB0 LFA_USB_TTY_FD=999 \
     python3 -c 'import serial.tools.list_ports as l; print([p.device for p in l.comports()])' \
     > "$T/y23-shim-dead.log" 2>&1
 check "Y23 pyserial shim hides a dead bridge" '[]' "$T/y23-shim-dead.log"
+# ...but a descendant that still has the session's pty path can reach the
+# port again, which is how Lazy-ESP32's shell-out to esptool survives
+# Python's close_fds().
+: > "$T/fake-pty"
+LFA_USB_PORT="$T/fake-tty0" LFA_USB_TTY=/dev/ttyUSB0 LFA_USB_TTY_FD=999 \
+    LFA_USB_PTY="$T/fake-pty" \
+    PYTHONPATH="$T/y23-py:$REPO/lib/python" \
+    python3 -c 'import serial.tools.list_ports as l; print([p.device for p in l.comports()])' \
+    > "$T/y23-shim-reattach.log" 2>&1
+check "Y23 pyserial shim follows the pty path" "$T/fake-tty0" "$T/y23-shim-reattach.log"
+# The bridge must publish those paths, and the preload must use them.
+grep -qF 'LFA_USB_PTY' "$REPO/lib/lfa-usb-tty.py" \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 bridge does not publish the pty path"; }
+grep -qF 'lfa_reattach' "$REPO/lib/lfa-usb-node.c" \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 preload cannot reattach to the pty"; }
+grep -qF 'LFA_USB_LINES' "$REPO/lib/lfa-usb-tty.py" \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 bridge does not drain line reports"; }
 
 # The preload must recognise a descriptor esptool opened itself, not only
 # the inherited fd 9; that is what lets DTR/RTS reach the chip.

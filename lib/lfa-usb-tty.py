@@ -609,6 +609,26 @@ def make_pty() -> Tuple[int, int]:
     return master, slave
 
 
+def run_dir() -> str:
+    """Directory the bridge and every session process can both write.
+
+    A descendant that drops the session descriptors (Python's subprocess
+    closes every fd above 2, so Lazy-ESP32's shell-out loses the pty) reaches
+    the port again through the files published here.
+    """
+    for candidate in (os.environ.get("LFA_USB_RUN_DIR"),
+                      "/usr/local/lib/lfa-usb/run", "/tmp/lfa-usb"):
+        if not candidate:
+            continue
+        try:
+            os.makedirs(candidate, mode=0o1777, exist_ok=True)
+            if os.access(candidate, os.W_OK):
+                return candidate
+        except OSError:
+            continue
+    return ""
+
+
 def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
           command: List[str], action: str = "none") -> int:
     kind, interface, _ = pick_bridge(result)
@@ -676,6 +696,8 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
 
         master, slave = make_pty()
         node_created = False
+        lines_path = ""
+        lines_fd = -1
         try:
             if not os.path.lexists(node):
                 os.symlink(os.ttyname(slave), node)
@@ -686,6 +708,26 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
         ctl_r, ctl_w = os.pipe()
         os.set_inheritable(ctl_w, True)
         os.set_inheritable(slave, True)
+
+        # Published session facts. The descriptors above die with the first
+        # close_fds() exec; these paths do not, so a grandchild can open the
+        # pty itself and report DTR/RTS by appending to the line file.
+        try:
+            pty_name = os.ttyname(slave)
+        except OSError:
+            pty_name = ""
+        _run = run_dir()
+        lines_path = os.path.join(_run, "lines-%d" % os.getpid()) if _run else ""
+        if lines_path:
+            try:
+                os.unlink(lines_path)
+            except OSError:
+                pass
+            try:
+                lines_fd = os.open(lines_path, os.O_RDONLY | os.O_CREAT
+                                   | os.O_CLOEXEC, 0o666)
+            except OSError:
+                lines_fd = -1
 
         child = os.fork()
         if child == 0:                                       # pragma: no cover
@@ -707,6 +749,12 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
                 environment["LFA_USB_TTY"] = node
                 environment["LFA_USB_TTY_FD"] = "9"
                 environment["LFA_USB_TTY_CTL"] = str(ctl_fd)
+                if pty_name:
+                    environment["LFA_USB_PTY"] = pty_name
+                if lines_path:
+                    environment["LFA_USB_LINES"] = lines_path
+                if _run:
+                    environment["LFA_USB_RUN_DIR"] = _run
                 # The pyserial shim advertises the node and its real USB
                 # identity, so esptool picks the USB-JTAG reset on S2/S3/C3.
                 environment["LFA_USB_PORT"] = node
@@ -734,6 +782,41 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
         output = b""
         pending_usb = b""
         last_baud = read_baud(master)
+
+        def apply_line(op: bytes, bits: int) -> None:
+            if os.environ.get("LFA_USB_DEBUG"):
+                print("lfa-usb-tty: line op %s bits 0x%x" % (
+                    op.decode(errors="replace"), bits),
+                    file=sys.stderr, flush=True)
+            if bridge is None:
+                return
+            if op == b"s":
+                bridge.set_lines(bits, 0)
+            elif op == b"c":
+                bridge.set_lines(0, bits)
+            elif op == b"m":
+                bridge.set_lines(bits, ~bits & (TIOCM_DTR | TIOCM_RTS))
+
+        # Line reports from descendants that lost the control pipe append to
+        # a file instead; drain whatever they wrote since the last pass.
+        lines_off = 0
+
+        def pump_lines() -> None:
+            nonlocal lines_off
+            if lines_fd < 0:
+                return
+            try:
+                size = os.fstat(lines_fd).st_size
+                if size <= lines_off:
+                    return
+                chunk = os.pread(lines_fd, size - lines_off, lines_off)
+            except OSError:
+                return
+            lines_off += len(chunk)
+            for start in range(0, len(chunk) - 4, 5):
+                record = chunk[start:start + 5]
+                apply_line(record[:1],
+                           struct.unpack("<i", record[1:5])[0])
 
         def flush_usb(buf: bytes) -> bytes:
             """Write buf to the device, returning whatever it did not take.
@@ -776,19 +859,10 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
                 if ctl_r in ready:
                     message = os.read(ctl_r, 64)
                     for offset in range(0, len(message) - 4, 5):
-                        op = message[offset:offset + 1]
-                        bits = struct.unpack("<i", message[offset + 1:offset + 5])[0]
-                        if os.environ.get("LFA_USB_DEBUG"):
-                            print("lfa-usb-tty: line op %s bits 0x%x" % (
-                                op.decode(errors="replace"), bits),
-                                file=sys.stderr, flush=True)
-                        if bridge is not None:
-                            if op == b"s":
-                                bridge.set_lines(bits, 0)
-                            elif op == b"c":
-                                bridge.set_lines(0, bits)
-                            elif op == b"m":
-                                bridge.set_lines(bits, ~bits & (TIOCM_DTR | TIOCM_RTS))
+                        record = message[offset:offset + 5]
+                        apply_line(record[:1],
+                                   struct.unpack("<i", record[1:5])[0])
+                pump_lines()
                 if master in ready and not output:
                     try:
                         chunk = os.read(master, 4096)
@@ -806,7 +880,9 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
                         pending_usb += chunk
                         pending_usb = flush_usb(pending_usb)
                 try:
-                    if len(output) < 65536:
+                    # Keep little in flight: a deep backlog is stale the
+                    # moment the client changes baud.
+                    if len(output) < 4096:
                         count, payload = bulk_transfer(fd, ep_in, 4096, 20)
                         if count > 0:
                             output += payload
@@ -821,14 +897,26 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
                     if exc.errno not in (errno.ETIMEDOUT, errno.EAGAIN):
                         raise
 
+                # Check every pass: esptool switches the chip's UART and the
+                # host's baud together, so a 200 ms poll left the bridge at
+                # the old rate while esptool already talked at the new one.
                 now = time.monotonic()
-                if now - last_poll > 0.2:
+                if now - last_poll > 0.02:
                     last_poll = now
                     wanted = read_baud(master)
                     if wanted and wanted != last_baud:
                         last_baud = wanted
+                        # Bytes we already pulled off USB were sampled at the
+                        # old rate and esptool flushes the port right after a
+                        # rate change; delivering them late corrupts the next
+                        # packet ("Invalid head of packet").
+                        output = b""
+                        pending_usb = b""
                         if bridge is not None:
                             bridge.set_baud(wanted)
+                            if os.environ.get("LFA_USB_DEBUG"):
+                                print("lfa-usb-tty: baud %d" % wanted,
+                                      file=sys.stderr, flush=True)
 
                 done, status = os.waitpid(child, os.WNOHANG)
                 if done:
@@ -840,6 +928,13 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
         finally:
             os.close(master)
             os.close(ctl_r)
+            if lines_fd >= 0:
+                os.close(lines_fd)
+            if lines_path:
+                try:
+                    os.unlink(lines_path)
+                except OSError:
+                    pass
             for _if in claimed:
                 release(fd, _if)
             for _if in detached:

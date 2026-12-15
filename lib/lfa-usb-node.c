@@ -27,6 +27,11 @@
  *   LFA_USB_TTY="/dev/ttyUSB0"          serial node name
  *   LFA_USB_TTY_FD=9                    inherited pty slave descriptor
  *   LFA_USB_TTY_CTL=10                  pipe for DTR/RTS reports
+ *   LFA_USB_PTY="/dev/pts/7"            pty behind the node, for when a
+ *                                       descendant lost fd 9 (subprocess
+ *                                       closes every fd above 2)
+ *   LFA_USB_LINES=<path>                append-only DTR/RTS log used when
+ *                                       the control pipe is gone
  */
 
 typedef unsigned long lfa_size_t;
@@ -36,7 +41,12 @@ extern long syscall(long number, ...);
 extern int *__errno_location(void);
 
 #define LFA_AT_FDCWD (-100)
+#define LFA_O_WRONLY 01
+#define LFA_O_RDWR 02
 #define LFA_O_CREAT 0100
+#define LFA_O_NOCTTY 0400
+#define LFA_O_APPEND 02000
+#define LFA_O_NONBLOCK 04000
 #define LFA_O_CLOEXEC 02000000
 #define LFA_EBADF 9
 #define LFA_SYSFS_MAGIC 0x62656572L
@@ -132,6 +142,8 @@ static int lfa_map_count = -1;
 static int lfa_tty_fd = -1;
 static int lfa_tty_ctl = -1;
 static char lfa_tty_path[LFA_PATH_MAX];
+static char lfa_pty_path[LFA_PATH_MAX];
+static char lfa_lines_path[LFA_PATH_MAX];
 static int lfa_tty_parsed;
 static int lfa_tty_dups[64];
 static int lfa_tty_dup_count;
@@ -217,26 +229,50 @@ static void lfa_parse_map(void)
     }
 }
 
+static void lfa_copy_path(char *dst, const char *src)
+{
+    lfa_size_t i = 0;
+    dst[0] = 0;
+    if (!src || src[0] != '/') return;
+    while (src[i] && i < LFA_PATH_MAX - 1) {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = 0;
+}
+
 static void lfa_parse_tty(void)
 {
-    const char *path;
     lfa_tty_parsed = 1;
     lfa_tty_fd = -1;
     lfa_tty_ctl = -1;
     lfa_tty_path[0] = 0;
+    lfa_pty_path[0] = 0;
+    lfa_lines_path[0] = 0;
 
-    path = lfa_getenv("LFA_USB_TTY");
-    if (!path || path[0] != '/') return;
-    {
-        lfa_size_t i = 0;
-        while (path[i] && i < LFA_PATH_MAX - 1) {
-            lfa_tty_path[i] = path[i];
-            i++;
-        }
-        lfa_tty_path[i] = 0;
-    }
+    lfa_copy_path(lfa_tty_path, lfa_getenv("LFA_USB_TTY"));
+    if (!lfa_tty_path[0]) return;
     if (!lfa_atoi(lfa_getenv("LFA_USB_TTY_FD"), &lfa_tty_fd)) lfa_tty_fd = -1;
     if (!lfa_atoi(lfa_getenv("LFA_USB_TTY_CTL"), &lfa_tty_ctl)) lfa_tty_ctl = -1;
+    lfa_copy_path(lfa_pty_path, lfa_getenv("LFA_USB_PTY"));
+    lfa_copy_path(lfa_lines_path, lfa_getenv("LFA_USB_LINES"));
+}
+
+static void lfa_tty_remember(int fd);
+
+/* Python's subprocess closes every descriptor above 2, so a tool that the
+ * session shell shells out to (Lazy-ESP32 runs esptool that way) never sees
+ * fd 9. The pty outlives the descriptor: open it again by path. */
+static int lfa_reattach(void)
+{
+    long fd;
+    if (!lfa_pty_path[0]) return -1;
+    fd = syscall(LFA_NR_openat, LFA_AT_FDCWD, lfa_pty_path,
+                 LFA_O_RDWR | LFA_O_NOCTTY | LFA_O_NONBLOCK, 0);
+    if (fd < 0) return -1;
+    lfa_tty_fd = (int)fd;
+    lfa_tty_remember((int)fd);
+    return (int)fd;
 }
 
 static int lfa_find(const char *path)
@@ -246,12 +282,16 @@ static int lfa_find(const char *path)
     if (!lfa_tty_parsed) lfa_parse_tty();
     if (lfa_tty_fd >= 0 && lfa_streq(path, lfa_tty_path)) {
         /* A session can outlive its bridge: env still names fd 9 but the
-         * bridge closed it. Fall through to the real open (ENOENT) instead
-         * of dup()ing a closed descriptor and reporting EBADF. */
+         * bridge closed it. Fall back to the pty path, then to the real
+         * open (ENOENT) instead of dup()ing a closed descriptor (EBADF). */
         if (syscall(LFA_NR_fcntl, lfa_tty_fd, 1 /* F_GETFD */, 0) >= 0)
             return lfa_tty_fd;
         lfa_tty_fd = -1;
-        return -1;
+        return lfa_reattach();
+    }
+    if (lfa_pty_path[0] && lfa_streq(path, lfa_pty_path)) {
+        int fd = lfa_reattach();
+        return fd;
     }
     if (path[1] != 'd' || path[2] != 'e' || path[3] != 'v') return -1;
     if (lfa_map_count < 0) lfa_parse_map();
@@ -338,6 +378,10 @@ static int lfa_is_tty_fd_path(int fd)
     lfa_fd_link(fd, link, sizeof(link));
     if (link[0] == 0) return 0;
     if (lfa_streq(link, lfa_tty_path)) {
+        lfa_tty_remember(fd);
+        return 1;
+    }
+    if (lfa_pty_path[0] && lfa_streq(link, lfa_pty_path)) {
         lfa_tty_remember(fd);
         return 1;
     }
@@ -592,13 +636,25 @@ void *udev_monitor_unref(void *mon) { (void)mon; return 0; }
 static void lfa_report_lines(int op, int bits)
 {
     char msg[5];
-    if (lfa_tty_ctl < 0) return;
+    long fd;
     msg[0] = (char)op;
     msg[1] = (char)(bits & 0xFF);
     msg[2] = (char)((bits >> 8) & 0xFF);
     msg[3] = (char)((bits >> 16) & 0xFF);
     msg[4] = (char)((bits >> 24) & 0xFF);
-    syscall(LFA_NR_write, lfa_tty_ctl, msg, sizeof(msg));
+    if (lfa_tty_ctl >= 0 &&
+        syscall(LFA_NR_fcntl, lfa_tty_ctl, 1 /* F_GETFD */, 0) >= 0) {
+        syscall(LFA_NR_write, lfa_tty_ctl, msg, sizeof(msg));
+        return;
+    }
+    /* The bridge reads this file every loop pass, so a process without the
+     * control pipe still drives DTR/RTS (esptool's reset). */
+    if (!lfa_lines_path[0]) return;
+    fd = syscall(LFA_NR_openat, LFA_AT_FDCWD, lfa_lines_path,
+                 LFA_O_WRONLY | LFA_O_CREAT | LFA_O_APPEND, 0666);
+    if (fd < 0) return;
+    syscall(LFA_NR_write, (int)fd, msg, sizeof(msg));
+    syscall(LFA_NR_close, (int)fd);
 }
 
 /* esptool 5.x takes an exclusive flock() on the port. Real devices accept
