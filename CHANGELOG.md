@@ -56,6 +56,11 @@ tag names, define the order. See the table at the bottom.
   `[kind]` tag and JSON `kind`/`reason` fields. A `USB_DEVICE_<vid>:<pid>`
   override wins over every heuristic. Espressif's own USB (`303a:1001`) is
   reported as `serial (Espressif USB-JTAG serial)`.
+- `lfa usb boards` lists microcontroller profiles, and `lfa usb backup`
+  reads ESP32/ESP8266 flash through the tty bridge, auto-detects the size
+  with `esptool flash-id`, and prints a SHA-256 receipt. `--board` selects
+  the default baud, `--size`/`--offset` allow partial or full dumps, and
+  `--install` installs esptool only.
 - `lfa usb boot` and `lfa usb reset` drive the board's EN/IO0 lines through
   DTR/RTS, and `lfa usb flash` selects `--before usb_reset` for Espressif's
   native USB (`303a:*`). On the CH343 this is verified end-to-end on the

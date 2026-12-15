@@ -3064,6 +3064,8 @@ Usage: lfa usb <command> [options]
   enable | en [-i NAME]    install helpers, preload, tty bridge, auto mode
   disable | dis [-i NAME]  remove those guest helpers
   attach [DEV] [-- CMD...] open a guest session with /dev/bus/usb/BBB/DDD
+  backup [opts]           read flash, auto-detect size and print SHA-256
+  boards                  list microcontroller profiles
                            (short: at)
   tty [DEV] [-- CMD...]    open a session with /dev/ttyUSB0 (serial bridge)
                            (short: t)
@@ -5535,6 +5537,124 @@ board has no auto-reset circuit, hold BOOT, tap EN, release BOOT, then pass
 --no-boot. Use `lfa usb boot`/`lfa usb reset` to drive the lines by hand.
 FLASHHELP
 }
+lfa_usb_boards() {
+    cat <<'BOARDS'
+Supported microcontroller profiles:
+
+  PROFILE    TOOL        OPERATIONS
+  esp32      esptool     probe, read/backup, write/flash, erase
+  esp32s3    esptool     probe, read/backup, write/flash, erase
+  esp32s2    esptool     probe, read/backup, write/flash, erase
+  esp32c3    esptool     probe, read/backup, write/flash, erase
+  esp32c6    esptool     probe, read/backup, write/flash, erase
+  esp8266    esptool     probe, read/backup, write/flash, erase
+
+The ESP profiles use esptool over the bridged /dev/ttyUSB0. `lfa usb flash`
+accepts any esptool command; `lfa usb backup` adds size detection and a
+SHA-256 after the read.
+
+Planned: AVR (avrdude), STM32 (stm32flash), RP2040 (picotool/BOOTSEL).
+BOARDS
+}
+
+lfa_usb_backup_usage() {
+    cat <<'BACKUPHELP'
+Usage: lfa usb backup [--device DEV] [--instance NAME] [--board PROFILE]
+                      [--baud N] [--offset ADDR] [--size BYTES] [--out FILE]
+                      [--install]
+
+Read the board's flash through the tty bridge and print its SHA-256.
+
+  --board PROFILE   esp32, esp32s3, esp32s2, esp32c3, esp32c6, esp8266
+                    (sets the default baud; default profile: esp32)
+  --baud N          bridge and esptool baud (default 460800; esp8266: 115200)
+  --offset ADDR     flash offset (default 0x0)
+  --size BYTES      read size; default: detect with esptool flash-id
+  --out FILE        guest output path
+                    (default: /sdcard/Download/lfa-backup-YYYYMMDD-HHMMSS.bin)
+  --install         install esptool in the guest first
+  --device DEV      pick the Android device (default: the only one)
+  --instance NAME   guest distribution to use
+
+Examples:
+  lfa usb backup --install
+  lfa usb backup --device 001/002
+  lfa usb backup --board esp32s3 --baud 460800
+  lfa usb backup --size 0x400000 --out /sdcard/Download/app.bin
+
+A full 16 MB dump at 460800 takes several minutes. Keep the phone connected
+and use the same CH343/CP210x serial port as `lfa usb flash`.
+BACKUPHELP
+}
+
+lfa_usb_backup() {
+    local _install=0 _baud="" _inst="" _dev="" _out="" _offset="0x0" _size=""
+    local _board="esp32" _rc=0 _wrapper_host _wrapper_guest
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --install) _install=1; shift ;;
+            -b|--baud) _baud="${2:-}"; shift 2 ;;
+            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -d|--device) _dev="${2:-}"; shift 2 ;;
+            -o|--out) _out="${2:-}"; shift 2 ;;
+            --offset) _offset="${2:-}"; shift 2 ;;
+            --size) _size="${2:-}"; shift 2 ;;
+            --board) _board="${2:-}"; shift 2 ;;
+            -h|--help) lfa_usb_backup_usage; return 0 ;;
+            *) echo "[!] Unknown backup option: $1" >&2; lfa_usb_backup_usage >&2; return 2 ;;
+        esac
+    done
+    case "$_board" in
+        esp32|esp32s3|esp32s2|esp32c3|esp32c6) [ -n "$_baud" ] || _baud=460800 ;;
+        esp8266) [ -n "$_baud" ] || _baud=115200 ;;
+        *) echo "[!] Unknown board profile: $_board (see: lfa usb boards)" >&2; return 2 ;;
+    esac
+    case "$_baud" in ''|*[!0-9]*) echo "[!] --baud must be a number." >&2; return 2 ;; esac
+    if [ "$_install" = "1" ]; then
+        lfa_usb_install_esptool "$_inst" || return 1
+        [ -n "$_out" ] || { echo "[*] esptool is ready; pass --out to start a backup."; return 0; }
+    fi
+    [ -n "$_out" ] || _out="/sdcard/Download/lfa-backup-$(date +%Y%m%d-%H%M%S).bin"
+    mkdir -p "$LFA_USB_BRIDGE" 2>/dev/null || true
+    _wrapper_host="$LFA_USB_BRIDGE/backup-$$.sh"
+    _wrapper_guest="/tmp/lfa-usb/backup-$$.sh"
+    {
+        printf '#!/bin/bash\n'
+        printf 'set -e\n'
+        printf 'if command -v esptool.py >/dev/null 2>&1; then _esptool=esptool.py\n'
+        printf 'elif command -v esptool >/dev/null 2>&1; then _esptool=esptool\n'
+        printf 'else\n'
+        printf '    echo "lfa: esptool is not installed in the guest." >&2\n'
+        printf '    echo "     Run in Termux: lfa usb backup --install" >&2\n'
+        printf '    exit 1\n'
+        printf 'fi\n'
+        printf 'case "$("$_esptool" version 2>/dev/null | head -n1)" in\n'
+        printf '    *v5*|*" 5."*) _sep=- ;;\n'
+        printf '    *) _sep=_ ;;\n'
+        printf 'esac\n'
+        printf '_baud=%s\n' "$_baud"
+        printf 'offset="${1:-0x0}"\n'
+        printf 'size="${2:-}"\n'
+        printf 'out="${3:?output path}"\n'
+        printf 'if [ -z "$size" ]; then\n'
+        printf '    _id="$("$_esptool" --port /dev/ttyUSB0 --baud "$_baud" "flash${_sep}id" 2>&1)" || { printf "%%s\\n" "$_id" >&2; exit 1; }\n'
+        printf '    _mb="$(printf "%%s\\n" "$_id" | sed -n "s/.*Detected flash size:[[:space:]]*\\([0-9][0-9]*\\)MB.*/\\1/p" | head -n1)"\n'
+        printf '    [ -n "$_mb" ] || { echo "lfa: could not detect flash size; pass --size" >&2; exit 1; }\n'
+        printf '    size="$(printf "0x%%x" "$((_mb * 1024 * 1024))")"\n'
+        printf 'fi\n'
+        printf '"$_esptool" --port /dev/ttyUSB0 --baud "$_baud" "read${_sep}flash" "$offset" "$size" "$out"\n'
+        printf 'sha256sum "$out"\n'
+    } > "$_wrapper_host" 2>/dev/null || return 1
+    chmod 700 "$_wrapper_host" 2>/dev/null || true
+
+    local -a _tty_args=(--baud "$_baud")
+    [ -n "$_inst" ] && _tty_args+=(-i "$_inst")
+    [ -n "$_dev" ] && _tty_args+=("--device" "$_dev")
+    lfa_usb_tty "${_tty_args[@]}" -- /bin/bash "$_wrapper_guest" "$_offset" "$_size" "$_out" || _rc=$?
+    rm -f "$_wrapper_host" 2>/dev/null || true
+    return "$_rc"
+}
+
 lfa_usb_reset_action() {  # $1 = boot|reset, rest are lfa_usb_tty options
     local _what="${1:-}"
     [ $# -gt 0 ] && shift || true
@@ -5562,6 +5682,8 @@ lfa_cli_usb() {
         t) _sub="tty" ;;
         x) _sub="exec" ;;
         fl) _sub=flash ;;
+        bk) _sub=backup ;;
+        boards|profiles) _sub=boards ;;
         boot|b) _sub=boot ;;
         rst) _sub=reset ;;
         bt) _sub=bot ;;
@@ -5594,6 +5716,8 @@ lfa_cli_usb() {
         attach|shell) lfa_usb_attach "$@" ;;
         tty|serial) lfa_usb_tty "$@" ;;
         flash) lfa_usb_flash "$@" ;;
+        backup) lfa_usb_backup "$@" ;;
+        boards) lfa_usb_boards "$@" ;;
         boot) lfa_usb_boot "$@" ;;
         reset) lfa_usb_reset "$@" ;;
         help|-h|--help) lfa_usb_usage ;;

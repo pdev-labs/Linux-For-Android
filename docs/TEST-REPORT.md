@@ -1,6 +1,6 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=1370 FAIL=0`.
+> Current development suite: `PASS=1389 FAIL=0`.
 
 ## adb control, 2026-12-10
 
@@ -99,6 +99,7 @@ tool. The bridge now publishes the pty path and a line-report file instead.
 | Grandchild reattach | plumbing test: a `close_fds=True` grandchild opens the published pty and its RTS report reaches the chip's control request (`[1, 0, 2]`) |
 | Stale session | host test: with the bridge descriptor closed and no pty path, the shim lists no port instead of advertising one that opens with `EBADF` |
 | Stale device cache | observed on the phone: after the board re-enumerated (`001/005` → `001/002`) `lfa usb run` reported no visible device until `lfa usb refresh`; the next session used the new path |
+| USB backup profiles | **host-verified**: `lfa usb boards`, board-specific default baud, `--size`/auto size detection, `read-flash` wrapper, and SHA-256 receipt; a phone run is pending |
 
 ## USB bridge, 2026-11-18
 

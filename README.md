@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1370` checks with 0 failures. The same suite runs on the
+> The test suite runs `1389` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -536,7 +536,7 @@ is accepted.
 | `lfa compat` (`cx`) | list, explain, enable, or disable compatibility shims |
 | `lfa android` | check, install, test, and enable the Termux:API bridge |
 | `lfa adb` | wireless pairing, wired USB OTG through `termux-usb`, and real adb in Termux or the guest |
-| `lfa usb` | detect, run, list, scan, attach, tty, flash, and exec real USB devices through Termux:API |
+| `lfa usb` | detect, run, list, scan, attach, tty, flash, backup, and exec real USB devices through Termux:API |
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
@@ -665,16 +665,19 @@ lfa usb enable -i ubuntu        # helpers, libusb preload, tty bridge
 lfa usb attach -i ubuntu        # shell with /dev/bus/usb/001/002 + sysfs
 lfa usb attach 001/002 -- lsusb -v
 lfa usb tty -i ubuntu           # shell with /dev/ttyUSB0
+lfa usb boards                  # supported microcontroller profiles
 lfa usb flash --install         # one-time: esptool in the guest
 lfa usb flash probe
 lfa usb flash write 0x0 /sdcard/firmware.bin
+lfa usb backup                  # read flash, detect size, print SHA-256
+lfa usb backup --board esp32s3 --out /sdcard/Download/backup.bin
 lfa usb watch --interval 5      # poll for hotplug
 lfa usb exec 001/002 -- lfa-usb desc
 ```
 
 Short forms work for the uncluttered ones: `lfa usb ls`, `sc`, `rf`, `en`,
-`dis`, `at`, `t`, `x`, `fl`, `bt`, `blk`. `status` and `storage` stay spelled
-out because `st` fits both.
+`dis`, `at`, `t`, `x`, `fl`, `bk`, `boards`, `bt`, `blk`. `status` and
+`storage` stay spelled out because `st` fits both.
 
 `attach` maps the real usbfs descriptor onto `/dev/bus/usb/BBB/DDD` with a
 small preload and binds a sysfs tree built from the real descriptors, so
@@ -2045,7 +2048,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1370 FAIL=0
+./tests/test-all.sh   # expect: PASS=1389 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

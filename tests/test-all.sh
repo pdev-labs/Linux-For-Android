@@ -1675,6 +1675,9 @@ case " $* " in
             for _f in "$PREFIX/tmp/lfa-usb"/esptool-*.sh; do
                 [ -f "$_f" ] && cp "$_f" "$HOME/last-esptool.sh" || true
             done
+            for _f in "$PREFIX/tmp/lfa-usb"/backup-*.sh; do
+                [ -f "$_f" ] && cp "$_f" "$HOME/last-backup.sh" || true
+            done
             cb=""; prev=""
             for a in "$@"; do
                 [ "$prev" = "-e" ] && cb="$a"
@@ -2278,6 +2281,34 @@ check "Y11 flash wrapper args" '0x0 /sdcard/app.bin' "$T/home/last-run.sh"
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y11 flash late baud exit $rc"; }
 check "Y11 flash late baud in bridge" '--baud 460800' "$T/home/last-run.sh"
 check "Y11 flash late baud in esptool" '--baud 460800' "$T/home/last-esptool.sh"
+
+# Backup profiles: auto size detection, explicit size, and SHA-256 output.
+"$LFA" usb boards > "$T/y11-boards.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y11 boards exit $rc"; }
+check "Y11 boards esp32" 'esp32' "$T/y11-boards.log"
+check "Y11 boards esptool" 'esptool' "$T/y11-boards.log"
+check "Y11 boards planned" 'Planned: AVR' "$T/y11-boards.log"
+"$LFA" usb backup --help > "$T/y11-backup-help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y11 backup help exit $rc"; }
+check "Y11 backup help size" 'detect with esptool flash-id' "$T/y11-backup-help.log"
+check "Y11 backup help hash" 'SHA-256' "$T/y11-backup-help.log"
+rm -f "$HOME/last-backup.sh" "$HOME/last-run.sh"
+"$LFA" usb backup --device 001/002 --size 0x400000 --out /sdcard/Download/test.bin     > "$T/y11-backup.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y11 backup exit $rc"; }
+check "Y11 backup wrapper read" 'read${_sep}flash' "$HOME/last-backup.sh"
+check "Y11 backup wrapper size" '0x400000' "$HOME/last-run.sh"
+check "Y11 backup wrapper hash" 'sha256sum' "$HOME/last-backup.sh"
+check "Y11 backup wrapper detect" 'Detected flash size' "$HOME/last-backup.sh"
+check "Y11 backup baud default" '_baud=460800' "$HOME/last-backup.sh"
+"$LFA" usb backup --device 001/002 --board esp8266 > "$T/y11-backup-8266.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y11 backup esp8266 exit $rc"; }
+check "Y11 backup esp8266 baud" '_baud=115200' "$HOME/last-backup.sh"
+"$LFA" usb backup --board nope > "$T/y11-backup-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y11 backup bad board exit $rc"; }
+check "Y11 backup bad board" 'Unknown board profile' "$T/y11-backup-bad.log"
+"$LFA" usb backup --install > "$T/y11-backup-install.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y11 backup install exit $rc"; }
+check "Y11 backup install" 'Installing esptool in debian' "$T/y11-backup-install.log"
 
 echo "===== Y11b: USB documentation ====="
 [ -s "$REPO/docs/USB.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y11b USB guide missing"; }

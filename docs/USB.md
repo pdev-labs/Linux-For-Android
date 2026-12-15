@@ -87,6 +87,9 @@ lfa usb tty -i ubuntu               # shell with /dev/ttyUSB0
 lfa usb flash --install
 lfa usb flash probe
 lfa usb flash write 0x0 /sdcard/firmware.bin
+
+# 7. Backup: detect the flash size and keep a SHA-256 receipt.
+lfa usb backup --board esp32s3 --out /sdcard/Download/backup.bin
 ```
 
 `lfa usb attach` prints what it mapped, then runs your command (or a login
@@ -225,6 +228,8 @@ lfa usb tty | t [DEV] [-- CMD...]
                                  session with /dev/ttyUSB0
 lfa usb exec | x DEV -- CMD      raw descriptor only (no preload, no node)
 lfa usb flash | fl [--install]   run esptool in the guest through the tty bridge
+lfa usb backup | bk [opts]       read flash, auto-detect size, print SHA-256
+lfa usb boards | profiles        list supported microcontroller profiles
 lfa usb bot | bt [--probe]       read the card's sectors over USB (no block node)
 lfa usb block | blk              show why raw block access needs root
 ```
@@ -340,6 +345,24 @@ The friendly verbs are translated to whichever esptool is installed
 (`write` → `write_flash` on v4 and `write-flash` on v5, and the same for
 `probe`/`verify`/`erase`/`read`). Any exact esptool command also works
 unchanged.
+
+`lfa usb backup` runs `esptool flash-id` first (unless `--size` is given),
+converts the detected size to a byte count, reads the flash, and prints the
+result of `sha256sum`:
+
+```bash
+lfa usb boards
+lfa usb backup --board esp32s3
+lfa usb backup --board esp8266 --out /sdcard/Download/esp8266.bin
+lfa usb backup --size 0x400000 --out /sdcard/Download/app.bin
+lfa usb backup --install          # install esptool only
+```
+
+`--board` selects the default baud (`460800` for ESP32-family profiles,
+`115200` for ESP8266); `--baud` overrides it. The default output path is
+`/sdcard/Download/lfa-backup-YYYYMMDD-HHMMSS.bin`. A full 16 MB dump takes
+several minutes at 460800; keep the device connected. The backup is raw flash
+from `0x0` unless `--offset` is given.
 
 ### When a chip is busy
 
