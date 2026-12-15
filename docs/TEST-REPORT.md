@@ -1,6 +1,6 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=1346 FAIL=0`.
+> Current development suite: `PASS=1365 FAIL=0`.
 
 ## adb control, 2026-12-10
 
@@ -11,7 +11,7 @@ real device; do not claim them before that run.
 
 | Check | Result |
 |---|---|
-| Host suite (`./tests/test-all.sh`) | `PASS=1346 FAIL=0` |
+| Host suite (`./tests/test-all.sh`) | `PASS=1365 FAIL=0` |
 | Pairing | six-digit code accepted; invalid port and code rejected with exit 2 |
 | Saved state | host, connect port, serial, and flags in `~/.config/lfa/adb.conf`, mode 0600 in a 0700 directory; code never written |
 | Connect/reconnect | saved port works twice; reconnect after the device file disappears; mDNS fallback |
@@ -46,7 +46,7 @@ its precedence are exercised without hardware.
 
 | Check | Result |
 |---|---|
-| Host suite (`./tests/test-all.sh`) | `PASS=1346 FAIL=0` |
+| Host suite (`./tests/test-all.sh`) | `PASS=1365 FAIL=0` |
 | Detection | each fixture is classified as `serial`, `storage`, `libusb`, `adb`, `unsupported`, or `unknown`; `--json` carries `kind`, `reason`, `suggest`, and `verified` |
 | Precedence | adb interface before storage; mass storage before CDC; vendor UART table before raw CDC; composite storage+CDC reported as storage |
 | Honesty | unknown vendor without interfaces stays `unknown` and asks for `lfa usb scan`; `--no-scan` never claims a descriptor; `verified` is false without an interface list |
@@ -62,6 +62,21 @@ its precedence are exercised without hardware.
 | Preload composition | the bridge and USB shims both interpose `open()`; the bridge shim calls the weak `lfa_usb_open()` hook. Without it, `stty`/`head` failed with `No such file or directory` while `bash`'s redirection worked |
 | ESP32-S3 native USB | **verified** on the Vivo with an ESP32-S3 (QFN56 rev v0.2, 8 MB PSRAM, 16 MB flash): the `USB` port enumerates as `303a:1001`, the tty bridge claims its CDC interface, and esptool 4.7.0 detects the chip, reads the MAC, and reports the flash size in both stub and `--no-stub` modes |
 | ESP32-S3 flash | **verified**: `lfa usb flash` wrote an Arduino sketch built for `esp32:esp32:esp32s3` (bootloader at `0x0`, partition table at `0x8000`, app at `0x10000`) with `--no-stub write_flash`; esptool verified the hash of all three regions and the sketch ran after a reset |
+
+## USB reset, pyserial shim, and VID:PID cache, 2026-12-14
+
+Hardware run on the same Vivo phone with the CH343 (`1a86:55d3`) and the
+ESP32-S3 native USB (`303a:1001`). The bridge is the pty relay, so these
+checks exercise real bulk transfers and real control requests.
+
+| Check | Result |
+| --- | --- |
+| pyserial shim delivery | **verified**: staged at `/usr/local/lib/lfa-usb/python` (rootfs `/tmp` was hidden by `--shared-tmp`); esptool 4.7.0 stops printing `Failed to get PID of a device on /dev/ttyUSB0` and selects the USB-JTAG reset from the advertised `303a:1001` |
+| Shim without a node | host test: the shim advertises the bridged port when the session sets `LFA_USB_TTY`, even if Android's read-only `/dev` has no node |
+| CH343 line control | WCH `MODEM_CTRL` (`0xA4`) with the inverted `TIOCM` mask; the request is accepted on the phone. The bench board still does not reset: it has no EN/IO0 auto-reset transistors |
+| Native-USB reset | **not possible on this board**: neither `--before usb_reset` (esptool's `USBJTAGSerialReset`), nor `lfa usb boot`, nor a 1200-baud touch moves the ROM loader; BOOT+EN remains necessary |
+| Relay remainder | plumbing test fails a bulk OUT once; the relay retries the unsent bytes instead of dropping the frame (regression for esptool's sync being written once and lost) |
+| Re-enumeration | after a manual reset the device moves to a new `/dev/bus/usb` path (`001/005` → `001/008`) and Android asks for permission again; classification still resolves from the VID:PID cache |
 
 ## USB bridge, 2026-11-18
 

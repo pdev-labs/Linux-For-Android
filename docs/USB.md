@@ -365,6 +365,90 @@ The CH343 (`1a86:55d3`) is the usual CDC-ACM case: interfaces `02/02/01` and
 `0a/00/00`, which `cdc_acm` may own. On the Vivo test phone the wrapped
 request detaches it without root.
 
+### Automatic reset and boot mode
+
+The bridge owns the device, so it also owns DTR/RTS. Those two lines are
+what an ESP32 board uses for reset (EN) and boot selection (IO0):
+
+| line | pin | download mode |
+| --- | --- | --- |
+| RTS | EN | low = chip held in reset |
+| DTR | IO0 | low at release = ROM loader |
+
+Two commands drive them directly and then exit:
+
+```sh
+lfa usb boot            # EN low, IO0 low, release: the ROM loader waits
+lfa usb reset           # EN low, IO0 high, release: the app runs
+```
+
+`lfa usb flash` does not need them when the board actually wires those
+lines: the same forwarding means esptool's own DTR/RTS reset reaches the
+chip, so it enters the bootloader and starts the new firmware without a
+button press. A device on Espressif's own USB (`303a:*`) is handed
+`--before usb_reset`, which selects the USB-JTAG sequence. `--no-boot` and
+`--no-reset` pass `--before no_reset` / `--after no_reset` for boards that
+are already in the bootloader or should stay there.
+
+What the pins mean depends on the silicon, and not every board connects
+them:
+
+| port | line control | resets the chip? |
+| --- | --- | --- |
+| CH340/CH343/CP210x/FTDI UART | vendor request + CDC line state | only if the board has the EN/IO0 auto-reset transistors |
+| ESP32-S2/S3/C3 native USB (`303a:*`) | CDC only | not on the tested S3: the ROM ignores it |
+
+The CH343 bridge sends WCH's `MODEM_CTRL` request with the inverted
+`TIOCM_DTR`/`TIOCM_RTS` mask, which is what the Linux `ch34x` drivers use;
+plain CDC `SET_CONTROL_LINE_STATE` is accepted but never reaches the pins.
+Even so, the ESP32-S3 devkit on the test bench did not reset on either
+port: the native port ignores line state, and the UART side has no
+auto-reset circuit. On such a board, hold **BOOT** and tap **EN** once, then
+flash with no reset:
+
+```sh
+lfa usb flash -i INSTANCE -- --before no_reset write_flash ...
+```
+
+Android also shows a fresh "Allow access to USB device" dialog whenever the
+reset re-enumerates the device on a new `/dev/bus/usb` path, so a manual
+reset costs one tap. Firmware that implements the 1200-baud touch (the
+Arduino `USBCDC` class) can reboot itself into the ROM loader, which is the
+only button-free path on native USB today.
+
+This is also why the pty client can reset at all: the session preload
+intercepts `TIOCMSET`/`TIOCMBIS`/`TIOCMBIC` and forwards the line state to
+the bridge. The preload recognises any descriptor that points at
+`/dev/ttyUSB0`, not only the descriptor it inherited, because tools such as
+esptool open the node themselves. Without that, esptool's reset sequence
+disappears into the pty and the chip only ever resets when a finger presses
+EN.
+
+### Running unmodified tools
+
+Some tools insist on discovering a port instead of accepting a path.
+`lfa usb run` bridges the device and puts a small `sitecustomize.py` on
+`PYTHONPATH`, which appends the node to
+`serial.tools.list_ports.comports()`. pyserial-based programs therefore see
+`/dev/ttyUSB0` as if a kernel driver had created it:
+
+```sh
+lfa usb run -i temp-test-wireless --boot -- python3 lazy_esp.py flash app.bin
+lfa usb run -i temp-test-wireless -- esptool flash_id
+```
+
+`--boot` puts the chip in download mode first, so tools that begin with
+`esptool flash-id` detect the real chip instead of falling back to a generic
+board. The shim only adds the bridged node; it never hides real ports, and it
+does nothing when `LFA_USB_PORT` is unset.
+
+### Re-enumeration keeps its descriptors
+
+During a reset a board can come back on a different bus/device number. The
+descriptor cache is therefore also searched by VID:PID when the exact path
+has no cached interfaces, so a re-plugged device is classified from its real
+descriptors instead of showing up as "unknown" until the next scan.
+
 ### ESP32-S3 native USB
 
 ESP32-S3 devkits usually have two USB-C ports: one labelled `UART` behind a

@@ -3073,6 +3073,10 @@ Usage: lfa usb <command> [options]
                            (short: x)
   flash | fl [--install] ARGS
                            flash ESP32/ESP8266 with esptool in the guest
+  boot [DEV]               put an ESP32 in download mode over USB (no buttons)
+  reset | rst [DEV]        reset an ESP32 and run the installed firmware
+  run ... --boot -- CMD    serial: boot first, then run CMD with the
+                           pyserial shim so esptool/Lazy-ESP32 auto-detect
   auto | au on|off|status  opt-in: classify at session start
   help | -h                show this help
 
@@ -4089,6 +4093,8 @@ LFA_USB_TTY_SRC="$LFA_DIR/lib/lfa-usb-tty.py"
 LFA_USB_BUILD="$LFA_USB_CACHE/build"
 LFA_USB_SHIM_GUEST="/usr/local/lib/lfa-usb-node.so"
 LFA_USB_TTY_GUEST="/usr/local/libexec/lfa-usb-tty.py"
+LFA_USB_PY_GUEST="/usr/local/lib/lfa-usb/python"
+LFA_USB_PY_SRC="$LFA_DIR/lib/python/sitecustomize.py"
 
 lfa_usb_elf_arch() {  # $1 = rootfs; prints aarch64, arm, x86_64, i386, unknown
     local _root="$1" _elf _class _lo _hi _mach
@@ -4169,6 +4175,14 @@ lfa_usb_stage_tty() {  # $1 = rootfs
     mkdir -p "$(dirname "$_dst")" 2>/dev/null || return 1
     cp -f "$LFA_USB_TTY_SRC" "$_dst" 2>/dev/null || return 1
     chmod 755 "$_dst" 2>/dev/null || true
+}
+
+lfa_usb_stage_pyshim() {  # $1 = rootfs: pyserial sees /dev/ttyUSB0
+    local _dst="$1$LFA_USB_PY_GUEST"
+    [ -f "$LFA_USB_PY_SRC" ] || return 0
+    mkdir -p "$_dst" 2>/dev/null || return 1
+    cp -f "$LFA_USB_PY_SRC" "$_dst/sitecustomize.py" 2>/dev/null || return 1
+    chmod 644 "$_dst/sitecustomize.py" 2>/dev/null || true
 }
 
 lfa_usb_prepare_nodes() {  # $1 rootfs, $2 bus, $3 dev, $4 tty(0/1)
@@ -5184,6 +5198,7 @@ lfa_usb_attach() {
 
 lfa_usb_tty() {
     local _inst="" _user="" _root _id _dev="" _cwd="" _perm=1 _baud=115200 _rc=0
+    local _action="none"
     local _devbind="" _fd=""
     local _bd _bus _devn _shim _preload="" _script_host _script_guest
     local -a _cmd=()
@@ -5195,6 +5210,7 @@ lfa_usb_tty() {
             -C|--cwd) _cwd="${2:-}"; shift 2 ;;
             -d|--device) _dev="${2:-}"; shift 2 ;;
             -b|--baud) _baud="${2:-}"; shift 2 ;;
+            --action) _action="${2:-}"; shift 2 ;;
             --no-permission) _perm=0; shift ;;
             -h|--help) lfa_usb_usage; return 0 ;;
             --) shift; break ;;
@@ -5215,6 +5231,7 @@ lfa_usb_tty() {
             -C|--cwd) _cwd="${2:-}"; shift 2 ;;
             -d|--device) _dev="${2:-}"; shift 2 ;;
             -b|--baud) _baud="${2:-}"; shift 2 ;;
+            --action) _action="${2:-}"; shift 2 ;;
             --no-permission) _perm=0; shift ;;
             -h|--help) lfa_usb_usage; return 0 ;;
             --) shift; break ;;
@@ -5223,6 +5240,10 @@ lfa_usb_tty() {
         esac
     done
     _cmd=("$@")
+    case "$_action" in
+        none|boot|reset) ;;
+        *) echo "[!] --action must be boot or reset." >&2; return 2 ;;
+    esac
     # A session wrapper already owns a descriptor from the outer termux-usb
     # call. Reuse it instead of prompting for permission a second time.
     _fd="${LFA_USB_TTY_FD:-${TERMUX_USB_FD:-}}"
@@ -5281,6 +5302,7 @@ lfa_usb_tty() {
         echo "[!] lib/lfa-usb-tty.py is missing; reinstall Linux-for-Android." >&2
         return 1
     }
+    lfa_usb_stage_pyshim "$_root" 2>/dev/null || true
     _shim="$(lfa_usb_build_shim "$_root" 2>/dev/null || true)"
     if [ -n "$_shim" ] && lfa_usb_stage_shim "$_root" "$_shim"; then
         _preload="$LFA_USB_SHIM_GUEST"
@@ -5302,15 +5324,29 @@ lfa_usb_tty() {
         # proot-distro v5 drops LD_PRELOAD from the environment; set it in
         # the guest so the tty node map and DTR/RTS forwarding work.
         [ -n "$_preload" ] && printf 'export LD_PRELOAD=%q\n' "$_preload"
+        # pyserial tools (esptool, Lazy-ESP32, PlatformIO) discover ports
+        # through this shim; the bridge adds LFA_USB_PORT/VIDPID per session.
+        printf 'PYTHONPATH=%q${PYTHONPATH:+:$PYTHONPATH}\n' "$LFA_USB_PY_GUEST"
+        printf 'export PYTHONPATH\n'
+        [ -n "${LFA_USB_DEBUG:-}" ] && \
+            printf 'export LFA_USB_DEBUG=%q\n' "$LFA_USB_DEBUG"
+        [ -n "${LFA_USB_FORCE_CDC:-}" ] && \
+            printf 'export LFA_USB_FORCE_CDC=%q\n' "$LFA_USB_FORCE_CDC"
+        [ -n "${LFA_USB_CH343_CDC:-}" ] && \
+            printf 'export LFA_USB_CH343_CDC=%q\n' "$LFA_USB_CH343_CDC"
         lfa_usb_fd_prelude
-        printf 'exec python3 %q --fd "$TERMUX_USB_FD" --node /dev/ttyUSB0 --baud %q --' \
-            "$LFA_USB_TTY_GUEST" "$_baud"
+        printf 'exec python3 %q --fd "$TERMUX_USB_FD" --node /dev/ttyUSB0 --baud %q --action %q --' \
+            "$LFA_USB_TTY_GUEST" "$_baud" "$_action"
         [ ${#_cmd[@]} -gt 0 ] && printf ' %q' "${_cmd[@]}"
         printf '\n'
     } > "$_script_host" 2>/dev/null || return 1
     chmod 700 "$_script_host" 2>/dev/null || true
 
-    echo "[*] USB serial session for $_id"
+    if [ "$_action" != "none" ]; then
+        echo "[*] ESP32 $_action: driving EN/IO0 through DTR/RTS"
+    else
+        echo "[*] USB serial session for $_id"
+    fi
     echo "    device: $_dev"
     echo "    node:   /dev/ttyUSB0 (pty bridged to the real bulk endpoints)"
     echo "    baud:   $_baud"
@@ -5344,11 +5380,14 @@ lfa_usb_tty() {
 
 lfa_usb_flash() {
     local _install=0 _baud=115200 _inst="" _dev="" _rc=0 _i=0 _a
-    local _wrapper_host _wrapper_guest _port_seen=0
+    local _wrapper_host _wrapper_guest _port_seen=0 _boot=1 _reset=1
+    local _usb_reset="" _clsdev="" _before_seen=0 _after_seen=0
     local -a _args=() _tty_args=() _fwd=()
     while [ $# -gt 0 ]; do
         case "$1" in
             --install) _install=1; shift ;;
+            --no-boot) _boot=0; shift ;;
+            --no-reset) _reset=0; shift ;;
             -b|--baud) _baud="${2:-}"; shift 2 ;;
             -i|--instance) _inst="${2:-}"; shift 2 ;;
             -d|--device) _dev="${2:-}"; shift 2 ;;
@@ -5376,6 +5415,8 @@ lfa_usb_flash() {
             --port|-p|--port=*) _port_seen=1; _fwd+=("$_a") ;;
             --baud) _baud="${_args[$((_i + 1))]:-$_baud}"; _i=$((_i + 1)) ;;
             --baud=*) _baud="${_a#--baud=}" ;;
+            --before|--before=*) _before_seen=1; _fwd+=("$_a") ;;
+            --after|--after=*) _after_seen=1; _fwd+=("$_a") ;;
             *) _fwd+=("$_a") ;;
         esac
         _i=$((_i + 1))
@@ -5385,6 +5426,19 @@ lfa_usb_flash() {
     if [ ${#_args[@]} -eq 0 ]; then
         lfa_usb_flash_usage
         return 1
+    fi
+    # ESP32-S2/S3/C3 native USB needs esptool's USB-JTAG reset; the UART
+    # sequence would release IO0 high and boot the app instead.
+    _usb_reset=""
+    if declare -F lfa_usb_classify >/dev/null 2>&1; then
+        _clsdev="$_dev"
+        [ -n "$_clsdev" ] || _clsdev="$(lfa_usb_default_dev 2>/dev/null || true)"
+        if [ -n "$_clsdev" ]; then
+            lfa_usb_classify "$_clsdev" 2>/dev/null || true
+            case "${USB_VIDPID:-}" in
+                303a:*) _usb_reset=1 ;;
+            esac
+        fi
     fi
     mkdir -p "$LFA_USB_BRIDGE" 2>/dev/null || true
     _wrapper_host="$LFA_USB_BRIDGE/esptool-$$.sh"
@@ -5416,6 +5470,16 @@ lfa_usb_flash() {
         if [ "$_port_seen" = 0 ]; then
             printf ' --port /dev/ttyUSB0 --baud %q' "$_baud"
         fi
+        if [ "$_before_seen" = 0 ]; then
+            if [ "$_boot" = 0 ]; then
+                printf ' --before no_reset'
+            elif [ -n "$_usb_reset" ]; then
+                printf ' --before usb_reset'
+            fi
+        fi
+        if [ "$_after_seen" = 0 ] && [ "$_reset" = 0 ]; then
+            printf ' --after no_reset'
+        fi
         printf ' "$@"\n'
     } > "$_wrapper_host" 2>/dev/null || return 1
     chmod 700 "$_wrapper_host" 2>/dev/null || true
@@ -5423,6 +5487,9 @@ lfa_usb_flash() {
     _tty_args=(--baud "$_baud")
     [ -n "$_inst" ] && _tty_args+=(-i "$_inst")
     [ -n "$_dev" ] && _tty_args+=(--device "$_dev")
+    # esptool's own DTR/RTS reset now reaches the chip: the session preload
+    # forwards the line requests to the bridge. So the default flow needs no
+    # extra reset pass, and the app starts after a successful write.
     lfa_usb_tty "${_tty_args[@]}" -- /bin/bash "$_wrapper_guest" "${_args[@]}" || _rc=$?
     rm -f "$_wrapper_host" 2>/dev/null || true
     return "$_rc"
@@ -5437,6 +5504,10 @@ The USB endpoints are bridged to /dev/ttyUSB0, so this runs esptool inside
 the distribution, exactly like on a desktop Linux machine.
 
   --install           install esptool inside the guest with pip
+  --no-boot           the chip is already in the bootloader: add
+                      --before no_reset
+  --no-reset          leave the chip in the bootloader after flashing:
+                      add --after no_reset
   --device DEV        pick the Android device (default: the only one)
   --baud N            baud rate for the bridge and esptool (default 115200)
   probe               read the chip ID (esptool flash_id)
@@ -5453,10 +5524,25 @@ Examples:
 Firmware paths are guest paths. /sdcard is shared with the guest, so it is
 the easiest place to keep a .bin file.
 
-If the board does not reset automatically, hold BOOT while plugging it in;
-esptool still synchronises and flashes.
+The bridge forwards DTR/RTS to the chip, so esptool resets the board and
+starts the new firmware on its own: BOOT/EN are normally not needed. If the
+board has no auto-reset circuit, hold BOOT, tap EN, release BOOT, then pass
+--no-boot. Use `lfa usb boot`/`lfa usb reset` to drive the lines by hand.
 FLASHHELP
 }
+lfa_usb_reset_action() {  # $1 = boot|reset, rest are lfa_usb_tty options
+    local _what="${1:-}"
+    [ $# -gt 0 ] && shift || true
+    case "$_what" in
+        boot|reset) ;;
+        *) echo "[!] unknown reset action: $_what" >&2; return 2 ;;
+    esac
+    lfa_usb_tty --action "$_what" "$@"
+}
+
+lfa_usb_boot() { lfa_usb_reset_action boot "$@"; }
+lfa_usb_reset() { lfa_usb_reset_action reset "$@"; }
+
 lfa_cli_usb() {
     local _sub="${1:-status}"
     [ $# -gt 0 ] && shift || true
@@ -5471,6 +5557,8 @@ lfa_cli_usb() {
         t) _sub="tty" ;;
         x) _sub="exec" ;;
         fl) _sub=flash ;;
+        boot|b) _sub=boot ;;
+        rst) _sub=reset ;;
         bt) _sub=bot ;;
         blk) _sub=block ;;
         au) _sub=auto ;;
@@ -5501,6 +5589,8 @@ lfa_cli_usb() {
         attach|shell) lfa_usb_attach "$@" ;;
         tty|serial) lfa_usb_tty "$@" ;;
         flash) lfa_usb_flash "$@" ;;
+        boot) lfa_usb_boot "$@" ;;
+        reset) lfa_usb_reset "$@" ;;
         help|-h|--help) lfa_usb_usage ;;
         *) echo "Unknown usb command: $_sub" >&2; lfa_usb_usage >&2; return 2 ;;
     esac

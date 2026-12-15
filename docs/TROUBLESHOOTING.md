@@ -1852,6 +1852,37 @@ if your kernel refuses, use a CH340/CP210x/FTDI adapter or root the phone to
 unbind `cdc_acm`. Mass storage is similar: Android mounts it, so read the
 mounted files instead of claiming it.
 
+**`esptool` says `Failed to get PID of a device on /dev/ttyUSB0`.** The node
+is a pty, so esptool cannot normally read a USB identity and falls back to its
+classic UART reset. The session ships a `sitecustomize.py` shim that
+advertises the bridged port with its real VID:PID, which is what makes
+esptool pick the USB-JTAG reset on `303a:*`. If the message appears, check
+that the shim was staged (`ls /usr/local/lib/lfa-usb/python` inside the
+guest) and that `PYTHONPATH` names it (`echo $PYTHONPATH`).
+
+**`lfa usb boot` prints `boot sequence sent` but the chip still waits for a
+finger.** The request reached the bridge, not necessarily the pins. Boards
+without EN/IO0 auto-reset transistors (and the ESP32-S3's own USB port, whose
+ROM loader ignores CDC line state) cannot be reset this way. Hold BOOT, tap
+EN, then flash with `--before no_reset`:
+
+```sh
+lfa usb flash -i INSTANCE -- --before no_reset --no-stub write_flash ...
+```
+
+Android also asks for USB permission again after that reset because the
+device re-enumerates on a new bus/device path. If `lfa usb boot` says
+`unknown bridge chip`, the descriptor has no CDC or UART interface: run
+`lfa usb scan` and check `lfa usb detect`.
+
+**A flash dies with `The chip stopped responding` or `Unable to verify flash
+chip connection`.** Debian's esptool 4.7.0 leaves the chip in its flasher
+stub after such a failure and then reports `Stub is already running` on the
+next run. Recover with BOOT+EN (or `lfa usb boot`), then flash with
+`lfa usb flash -- --no-stub write_flash ...` or use the ROM loader's split
+images. The bridge is not at fault here: the ROM mode writes and verifies
+the same regions.
+
 **`esptool` never syncs on an ESP32-S3.** Use the board's native **USB**
 port, not the `UART` port. The S3 USB-JTAG enumerates as `303a:1001`, and the
 same tty bridge drives it; the UART port's CH343 can enumerate yet deliver

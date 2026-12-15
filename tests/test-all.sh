@@ -3567,7 +3567,7 @@ case " $* " in
               echo "  -e command   execute the specified command"; exit 0 ;;
 esac
 if [ "${1:-}" = "-l" ]; then
-    printf '%s\n' "${USB23_LIST:-[\"/dev/bus/usb/001/002\",\"/dev/bus/usb/001/003\",\"/dev/bus/usb/001/004\",\"/dev/bus/usb/002/006\",\"/dev/bus/usb/002/007\",\"/dev/bus/usb/003/008\",\"/dev/bus/usb/003/009\",\"/dev/bus/usb/004/010\",\"/dev/bus/usb/004/011\",\"/dev/bus/usb/005/012\",\"/dev/bus/usb/005/013\"]}"
+    printf '%s\n' "${USB23_LIST:-[\"/dev/bus/usb/001/002\",\"/dev/bus/usb/001/003\",\"/dev/bus/usb/001/004\",\"/dev/bus/usb/002/006\",\"/dev/bus/usb/002/007\",\"/dev/bus/usb/003/008\",\"/dev/bus/usb/003/009\",\"/dev/bus/usb/004/010\",\"/dev/bus/usb/004/011\",\"/dev/bus/usb/005/012\",\"/dev/bus/usb/005/013\",\"/dev/bus/usb/006/014\"]}"
     exit 0
 fi
 if [ "${USB23_FAIL:-}" = "1" ]; then
@@ -3607,6 +3607,7 @@ usb23_row 004 010 1234 5678 ff 00 00 Acme Widget Q '' ''
 usb23_row 004 011 046d 0a44 01 01 00 Logitech Headset H ''
 usb23_row 005 012 05ac 12a8 08 06 50 Apple Composite A1 '0:08:06:50:2;1:02:02:01:2'
 usb23_row 005 013 1a86 7523 ff 00 00 WCH CH340 7523 ''
+usb23_row 006 014 303a 1001 02 02 01 Espressif "USB JTAG/serial debug unit" MAC '0:02:02:01:2;1:0a:00:00:2' ''
 
 USB23 detect --no-scan --json > "$T/y23-detect.json" 2>"$T/y23-detect.err"; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 detect exit $rc"; }
@@ -3624,6 +3625,7 @@ want = {
     "/dev/bus/usb/004/011": ("unsupported", False),
     "/dev/bus/usb/005/012": ("storage", True),
     "/dev/bus/usb/005/013": ("serial", False),
+    "/dev/bus/usb/006/014": ("serial", True),
 }
 devs = json.load(open(sys.argv[1], encoding="utf-8"))
 got = {d["path"]: (d["kind"], d["verified"]) for d in devs}
@@ -3643,6 +3645,8 @@ check "Y23 detect adb" 'type:      adb (ADB interface ff/42/01)' "$T/y23-human.l
 check "Y23 detect unsupported" 'type:      unsupported (hub; Android owns the driver)' "$T/y23-human.log"
 check "Y23 detect scan hint" 'run lfa usb scan' "$T/y23-human.log"
 check "Y23 detect use" 'use:       lfa usb tty' "$T/y23-human.log"
+check "Y23 detect ESP32 native USB" \
+    'type:      serial (Espressif USB-JTAG serial)' "$T/y23-human.log"
 
 USB23 run --dry-run --no-scan -d 001/002 -i ubuntu -- python3 app.py > "$T/y23-run-serial.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 run serial exit $rc"; }
@@ -3760,6 +3764,87 @@ check_absent "Y23 auto unplugged does not mention tty" '/dev/ttyUSB0 @' "$T/y23-
 USB23 auto off > "$T/y23-auto-off.log" 2>&1
 check "Y23 auto off persists" 'USB_TYPE_MODE="off"' "$HOME/.config/linux-for-android/usb.conf"
 check "Y23 auto off message" 'detect/run still work' "$T/y23-auto-off.log"
+
+# `lfa usb boot` / `reset` exist and are wired to the bridge action.
+USB23 help > "$T/y23-help2.log" 2>&1
+check "Y23 help boot" 'boot [DEV]' "$T/y23-help2.log"
+check "Y23 help reset" 'reset | rst [DEV]' "$T/y23-help2.log"
+USB23 reset --help > "$T/y23-reset-help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 reset --help exit $rc"; }
+check "Y23 reset help" 'Usage: lfa usb' "$T/y23-reset-help.log"
+USB23 flash --help > "$T/y23-flash-help.log" 2>&1
+check "Y23 flash --no-boot" '--no-boot' "$T/y23-flash-help.log"
+check "Y23 flash --no-reset" '--no-reset' "$T/y23-flash-help.log"
+check "Y23 flash auto reset text" 'esptool resets the board' "$T/y23-flash-help.log"
+
+# --boot is accepted by run and does not leak into the reported command.
+USB23 run --dry-run --no-scan --boot -d 001/002 -i ubuntu -- python3 app.py \
+    > "$T/y23-run-boot.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 run --boot exit $rc"; }
+check "Y23 run --boot kind" 'kind: serial' "$T/y23-run-boot.log"
+check_absent "Y23 run --boot is not an esptool arg" '--boot' "$T/y23-run-boot.log"
+
+# A board that re-enumerates keeps its descriptors: the live row has no
+# interfaces, but the same VID:PID was scanned under another device number.
+mkdir -p "$T/y23-vidpid"
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    001 015 /dev/bus/usb/001/015 1a86 55d3 2.00 02 00 00 WCH \
+    "USB Single Serial" SER15 "" cache > "$T/y23-vidpid/devices.tsv"
+if LFA_USB_BRIDGE="$T/y23-vidpid" LFA_USB_CACHE="$HOME/.cache/linux-for-android/usb" \
+    bash -c '. "$1/lib/lfa-usb-classify.sh"; lfa_usb_classify 001/015; \
+             printf "%s %s\n" "$USB_KIND" "$USB_VERIFIED"' _ "$REPO" \
+    > "$T/y23-vidpid.log" 2>&1
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y23 VID:PID cache lookup"; fi
+check "Y23 VID:PID cache keeps the kind" 'serial 1' "$T/y23-vidpid.log"
+
+# pyserial's port list includes the bridged node, without touching the tool.
+mkdir -p "$T/y23-py/serial/tools"
+: > "$T/y23-py/serial/__init__.py"
+: > "$T/y23-py/serial/tools/__init__.py"
+cat > "$T/y23-py/serial/tools/list_ports_common.py" <<'PYSHIM'
+class ListPortInfo:
+    def __init__(self, device, skip_link_detection=False):
+        self.device = device
+        self.name = ""
+        self.description = ""
+        self.hwid = ""
+PYSHIM
+cat > "$T/y23-py/serial/tools/list_ports.py" <<'PYSHIM'
+from .list_ports_common import ListPortInfo
+def comports(include_links=False):
+    return []
+def grep(regexp, include_links=False):
+    return iter(())
+PYSHIM
+: > "$T/fake-tty0"
+LFA_USB_PORT="$T/fake-tty0" PYTHONPATH="$T/y23-py:$REPO/lib/python" \
+    python3 -c 'import serial.tools.list_ports as l; print([p.device for p in l.comports()])' \
+    > "$T/y23-shim.log" 2>&1
+check "Y23 pyserial shim adds the node" "$T/fake-tty0" "$T/y23-shim.log"
+LFA_USB_PORT="$T/fake-tty0" LFA_USB_VIDPID="303a:1001" \
+    PYTHONPATH="$T/y23-py:$REPO/lib/python" \
+    python3 -c 'import serial.tools.list_ports as l; print([(p.vid, p.pid) for p in l.comports()])' \
+    > "$T/y23-shim-pid.log" 2>&1
+check "Y23 pyserial shim reports VID:PID" '(12346, 4097)' "$T/y23-shim-pid.log"
+PYTHONPATH="$T/y23-py:$REPO/lib/python" \
+    python3 -c 'import serial.tools.list_ports as l; print([p.device for p in l.comports()])' \
+    > "$T/y23-shim-off.log" 2>&1
+check "Y23 pyserial shim is opt-in" '[]' "$T/y23-shim-off.log"
+# Android's /dev is read-only, so the node may not exist; the session marker
+# alone must be enough for the shim to advertise the bridged port.
+LFA_USB_PORT="$T/no-such-node" LFA_USB_TTY=/dev/ttyUSB0 \
+    PYTHONPATH="$T/y23-py:$REPO/lib/python" \
+    python3 -c 'import serial.tools.list_ports as l; print([p.device for p in l.comports()])' \
+    > "$T/y23-shim-nonode.log" 2>&1
+check "Y23 pyserial shim works without a node" "$T/no-such-node" "$T/y23-shim-nonode.log"
+grep -q 'LFA_USB_PY_GUEST="/usr/local/lib/lfa-usb/python"' "$REPO/install_linux.sh" \
+    && echo staged > "$T/y23-shim-path.log" || echo missing > "$T/y23-shim-path.log"
+check "Y23 pyserial shim staged outside /tmp" 'staged' "$T/y23-shim-path.log"
+
+# The preload must recognise a descriptor esptool opened itself, not only
+# the inherited fd 9; that is what lets DTR/RTS reach the chip.
+grep -qF 'lfa_is_tty_fd_path' "$REPO/lib/lfa-usb-node.c" \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 ioctl path tracking missing"; }
 
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }

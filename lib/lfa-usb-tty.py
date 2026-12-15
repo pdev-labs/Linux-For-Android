@@ -154,7 +154,12 @@ class CdcAcm:
         if baud == self.baud:
             return
         payload = struct.pack("<IBBB", baud, 0, 0, 8)
-        control(self.fd, 0x21, 0x20, 0, self.interface, payload)
+        try:
+            control(self.fd, 0x21, 0x20, 0, self.interface, payload)
+        except Exception as exc:                     # pragma: no cover
+            if os.environ.get("LFA_USB_DEBUG"):
+                print("lfa-usb-tty: SET_LINE_CODING: %s" % exc,
+                      file=sys.stderr, flush=True)
         self.baud = baud
 
     def set_lines(self, set_bits: int, clear_bits: int) -> None:
@@ -167,7 +172,12 @@ class CdcAcm:
         if clear_bits & TIOCM_RTS:
             self.rts = False
         value = (1 if self.dtr else 0) | (2 if self.rts else 0)
-        control(self.fd, 0x21, 0x22, value, self.interface)
+        try:
+            control(self.fd, 0x21, 0x22, value, self.interface)
+        except Exception as exc:                     # pragma: no cover
+            if os.environ.get("LFA_USB_DEBUG"):
+                print("lfa-usb-tty: SET_CONTROL_LINE_STATE %d: %s" % (
+                    value, exc), file=sys.stderr, flush=True)
 
 
 class Cp210x:
@@ -290,9 +300,134 @@ class Ch340:
         self._out(0xA4, (~mcr) & 0xFFFF, 0)                        # MODEM_CTRL
 
 
+def enter_download(bridge: Any) -> None:
+    """Pulse EN low with IO0 low so the ROM loader waits for a sync.
+
+    The mapping is the same for the USB-JTAG peripheral and for a devkit's
+    auto-reset transistors: RTS drives EN, DTR drives IO0, both active low
+    at the pin and active high in the control request.
+    """
+    bridge.set_lines(0, TIOCM_DTR | TIOCM_RTS)      # idle: EN high, IO0 high
+    time.sleep(0.1)
+    bridge.set_lines(TIOCM_RTS, 0)                  # EN low: chip in reset
+    time.sleep(0.1)
+    bridge.set_lines(TIOCM_DTR, TIOCM_RTS)          # IO0 low, EN high: download
+    time.sleep(0.15)
+
+
+def reset_chip(bridge: Any) -> None:
+    """Reset the chip with IO0 high so it boots the installed app."""
+    bridge.set_lines(0, TIOCM_DTR | TIOCM_RTS)
+    time.sleep(0.1)
+    bridge.set_lines(TIOCM_RTS, 0)
+    time.sleep(0.1)
+    bridge.set_lines(0, TIOCM_RTS)                  # EN high, IO0 high: run
+    time.sleep(0.15)
+
+
+class Ch343:
+    """CH343/CH9102 in CDC guise.
+
+    The interface descriptor says CDC ACM, so a standard SET_CONTROL_LINE_STATE
+    is accepted but never reaches the DTR/RTS pins, and the board never
+    resets. Line state has to use WCH's vendor MODEM_CTRL request (0xA4),
+    which is what the Linux ch34x drivers use.
+    """
+
+    name = "ch343"
+
+    def __init__(self, fd: int, interface: int) -> None:
+        self.fd = fd
+        self.interface = interface
+        self.baud = 0
+        self.dtr = False
+        self.rts = False
+
+    def open(self) -> None:
+        self.set_baud(115200)
+
+    @staticmethod
+    def divisor(baud: int) -> Tuple[int, int]:
+        """Return (dvs, fct) exactly as WCH's ch343_get() computes them."""
+        if baud in (6000000, 4000000, 2400000, 921600, 307200, 256000):
+            b, c = 7, 12000000
+        elif baud > 6000000 // 255:
+            b, c = 3, 6000000
+        elif baud > 750000 // 255:
+            b, c = 2, 750000
+        elif baud > 93750 // 255:
+            b, c = 1, 93750
+        else:
+            b, c = 0, 11719
+        a = c // baud
+        if a <= 0 or a >= 0xFF:
+            raise BridgeError("ch343: unsupported baud %d" % baud)
+        if (c // a - baud) > (baud - c // (a + 1)):
+            a += 1
+        return b, (256 - a) & 0xFF
+
+    def set_baud(self, baud: int) -> None:
+        if baud == self.baud:
+            return
+        try:
+            dvs, fct = self.divisor(baud)
+            # CMD_C1: wValue = line control (8N1, RX/TX enabled),
+            # wIndex = prescaler | divider. Without the enable bits the
+            # UART stays silent even though every request is ACKed.
+            value = 0x8C | (0xC3 << 8)          # L_R_CT|L_R_CL|L_R_T, E_R|E_T|C8
+            index = (dvs & 0xFF) | (fct << 8)
+            control(self.fd, 0x40, 0xA1, value, index)
+        except Exception as exc:                     # pragma: no cover
+            if os.environ.get("LFA_USB_DEBUG"):
+                print("lfa-usb-tty: ch343 LINE_CODING: %s" % exc,
+                      file=sys.stderr, flush=True)
+        self.baud = baud
+
+    def set_lines(self, set_bits: int, clear_bits: int) -> None:
+        if set_bits & TIOCM_DTR:
+            self.dtr = True
+        if set_bits & TIOCM_RTS:
+            self.rts = True
+        if clear_bits & TIOCM_DTR:
+            self.dtr = False
+        if clear_bits & TIOCM_RTS:
+            self.rts = False
+        # WCH's MODEM_CTRL takes the inverted TIOCM mask in the low byte
+        # (the Linux ch34x drivers send ~control with TIOCM_DTR/TIOCM_RTS).
+        mcr = 0
+        if self.dtr:
+            mcr |= TIOCM_DTR
+        if self.rts:
+            mcr |= TIOCM_RTS
+        if os.environ.get("LFA_USB_CH343_CDC"):
+            # Some 55d3 units answer plain CDC line control (what cdc_acm
+            # sends on a laptop) and ignore the vendor request.
+            value = (1 if self.dtr else 0) | (2 if self.rts else 0)
+            try:
+                control(self.fd, 0x21, 0x22, value, self.interface)
+            except Exception as exc:                 # pragma: no cover
+                if os.environ.get("LFA_USB_DEBUG"):
+                    print("lfa-usb-tty: ch343 SET_CONTROL_LINE_STATE: %s"
+                          % exc, file=sys.stderr, flush=True)
+        try:
+            control(self.fd, 0x40, 0xA4, (~mcr) & 0xFFFF, 0)
+        except Exception as exc:                     # pragma: no cover
+            if os.environ.get("LFA_USB_DEBUG"):
+                print("lfa-usb-tty: ch343 MODEM_CTRL: %s" % exc,
+                      file=sys.stderr, flush=True)
+
+
+CH343_PIDS = ("55d3", "55d4")
+
+
 def pick_bridge(result: Dict[str, Any]) -> Tuple[str, int, Optional[Any]]:
     """Return (kind, interface, bridge) for a descriptor report."""
     vid = str(result.get("vid", "")).lower()
+    pid = str(result.get("pid", "")).lower()
+    if vid == "1a86" and pid in CH343_PIDS:
+        if os.environ.get("LFA_USB_FORCE_CDC"):
+            return "cdc-acm", 0, None
+        return "ch343", 0, None
     for config in result.get("configurations", []):
         for iface in config.get("interfaces", []):
             if iface.get("class") == "02":
@@ -474,13 +609,25 @@ def make_pty() -> Tuple[int, int]:
 
 
 def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
-          command: List[str]) -> int:
+          command: List[str], action: str = "none") -> int:
     kind, interface, _ = pick_bridge(result)
     ep_in, ep_out, data_interface = find_endpoints(
-        result, interface, kind == "cdc-acm")
+        result, interface, kind in ("cdc-acm", "ch343"))
+    if os.environ.get("LFA_USB_DEBUG"):
+        _if = []
+        for _cfg in result.get("configurations", []):
+            for _i in _cfg.get("interfaces", []):
+                _if.append("%s(%s)" % (_i.get("number"), _i.get("class")))
+        print("lfa-usb-tty: descriptor %s:%s kind=%s ctl=%s data=%s "
+              "ep=%02x/%02x ifaces=%s" % (
+                  result.get("vid"), result.get("pid"), kind, interface,
+                  data_interface, ep_in, ep_out, " ".join(_if)),
+              file=sys.stderr, flush=True)
 
     if kind == "cdc-acm":
         bridge: Any = CdcAcm(fd, interface)
+    elif kind == "ch343":
+        bridge = Ch343(fd, interface)
     elif kind == "cp210x":
         bridge = Cp210x(fd, interface)
     elif kind == "ch340":
@@ -507,6 +654,25 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
             print("lfa-usb-tty: unknown bridge chip; raw 8N1 pipe only",
                   file=sys.stderr)
 
+        if action in ("boot", "reset"):
+            if bridge is None:
+                print("lfa-usb-tty: unknown bridge chip; cannot reset",
+                      file=sys.stderr)
+                return 5
+            if action == "boot":
+                enter_download(bridge)
+            else:
+                reset_chip(bridge)
+            print("lfa-usb-tty: %s sequence sent (%s)" % (action, kind),
+                  file=sys.stderr, flush=True)
+            for _if in claimed:
+                release(fd, _if)
+            for _if in detached:
+                reattach(fd, _if)
+            claimed = []
+            detached = []
+            return 0
+
         master, slave = make_pty()
         node_created = False
         try:
@@ -525,6 +691,13 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
             try:
                 os.close(master)
                 os.close(ctl_r)
+                # The control pipe can land on fd 9, and the pty is moved
+                # onto fd 9 right after. Move the write end somewhere the
+                # tty hand-off never touches, or every DTR/RTS report is
+                # written back into the pty and the chip never resets.
+                ctl_fd = fcntl.fcntl(ctl_w, fcntl.F_DUPFD, 16)
+                os.set_inheritable(ctl_fd, True)
+                os.close(ctl_w)
                 if slave != 9:
                     os.dup2(slave, 9)
                     os.close(slave)
@@ -532,7 +705,14 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
                 environment = dict(os.environ)
                 environment["LFA_USB_TTY"] = node
                 environment["LFA_USB_TTY_FD"] = "9"
-                environment["LFA_USB_TTY_CTL"] = str(ctl_w)
+                environment["LFA_USB_TTY_CTL"] = str(ctl_fd)
+                # The pyserial shim advertises the node and its real USB
+                # identity, so esptool picks the USB-JTAG reset on S2/S3/C3.
+                environment["LFA_USB_PORT"] = node
+                _vid = str(result.get("vid", "")).strip().lower()
+                _pid = str(result.get("pid", "")).strip().lower()
+                if _vid and _pid:
+                    environment["LFA_USB_VIDPID"] = "%s:%s" % (_vid, _pid)
                 environment["TERM"] = environment.get("TERM", "xterm-256color")
                 if command:
                     os.execvpe(command[0], command, environment)
@@ -546,12 +726,37 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
 
         print("lfa-usb-tty: %s on %s (bulk %02x/%02x, baud %d)" % (
             kind, node, ep_in, ep_out, baud), file=sys.stderr, flush=True)
-        if kind == "cdc-acm":
+        if kind in ("cdc-acm", "ch343"):
             print("lfa-usb-tty: tip: esptool --port %s" % node,
                   file=sys.stderr, flush=True)
 
         output = b""
+        pending_usb = b""
         last_baud = read_baud(master)
+
+        def flush_usb(buf: bytes) -> bytes:
+            """Write buf to the device, returning whatever it did not take.
+
+            A bulk OUT transfer can time out between packets; dropping the
+            rest loses esptool's sync/stub frames, so keep the remainder for
+            the next loop.
+            """
+            offset = 0
+            while offset < len(buf):
+                try:
+                    count, _ = bulk_transfer(
+                        fd, ep_out, buf[offset:], 500)
+                except OSError as exc:
+                    if exc.errno == errno.ETIMEDOUT:
+                        break
+                    raise
+                if count <= 0:
+                    break
+                offset += count
+                if os.environ.get("LFA_USB_DEBUG"):
+                    print("lfa-usb-tty: out %d" % count,
+                          file=sys.stderr, flush=True)
+            return buf[offset:]
         last_poll = time.monotonic()
         status = 0
         done = 0
@@ -563,6 +768,8 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
                         output = output[written:]
                     except BlockingIOError:
                         pass
+                if pending_usb:
+                    pending_usb = flush_usb(pending_usb)
                 waitables = [ctl_r, master]
                 ready, _, _ = select.select(waitables, [], [], 0.02)
                 if ctl_r in ready:
@@ -570,6 +777,10 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
                     for offset in range(0, len(message) - 4, 5):
                         op = message[offset:offset + 1]
                         bits = struct.unpack("<i", message[offset + 1:offset + 5])[0]
+                        if os.environ.get("LFA_USB_DEBUG"):
+                            print("lfa-usb-tty: line op %s bits 0x%x" % (
+                                op.decode(errors="replace"), bits),
+                                file=sys.stderr, flush=True)
                         if bridge is not None:
                             if op == b"s":
                                 bridge.set_lines(bits, 0)
@@ -586,24 +797,26 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
                         if exc.errno == errno.EIO:
                             break          # every pty slave was closed
                         raise
+                    if chunk and os.environ.get("LFA_USB_DEBUG"):
+                        print("lfa-usb-tty: pty %d %s" % (
+                            len(chunk), chunk[:24].hex()),
+                            file=sys.stderr, flush=True)
                     if chunk:
-                        offset = 0
-                        while offset < len(chunk):
-                            try:
-                                count, _ = bulk_transfer(fd, ep_out, chunk[offset:], 500)
-                            except OSError as exc:
-                                if exc.errno == errno.ETIMEDOUT:
-                                    break
-                                raise
-                            if count <= 0:
-                                break
-                            offset += count
+                        pending_usb += chunk
+                        pending_usb = flush_usb(pending_usb)
                 try:
                     if len(output) < 65536:
                         count, payload = bulk_transfer(fd, ep_in, 4096, 20)
                         if count > 0:
                             output += payload
+                            if os.environ.get("LFA_USB_DEBUG"):
+                                print("lfa-usb-tty: in %d %s" % (
+                                    count, payload[:24].hex()),
+                                    file=sys.stderr, flush=True)
                 except OSError as exc:
+                    if os.environ.get("LFA_USB_DEBUG"):
+                        print("lfa-usb-tty: in error %s" % exc,
+                              file=sys.stderr, flush=True)
                     if exc.errno not in (errno.ETIMEDOUT, errno.EAGAIN):
                         raise
 
@@ -660,6 +873,17 @@ def selftest() -> int:
     ]}]}
     assert pick_bridge(report)[0] == "cdc-acm"
     assert find_endpoints(report, 0, True) == (0x81, 0x02, 1)
+    ch343 = {"vid": "1a86", "pid": "55d3", "configurations": [{"interfaces": [
+        {"number": 0, "class": "02", "endpoints": [
+            {"address": "0x82", "attributes": "0x02"},
+            {"address": "0x02", "attributes": "0x02"},
+            {"address": "0x83", "attributes": "0x03"}]},
+        {"number": 1, "class": "0a", "endpoints": [
+            {"address": "0x81", "attributes": "0x02"},
+            {"address": "0x01", "attributes": "0x02"}]},
+    ]}]}
+    assert pick_bridge(ch343)[0] == "ch343", pick_bridge(ch343)
+    assert find_endpoints(ch343, 0, True) == (0x81, 0x01, 1)
     cp = {"vid": "10c4", "configurations": [{"interfaces": [
         {"number": 0, "class": "ff", "endpoints": [
             {"address": "0x81", "attributes": "0x02"},
@@ -683,6 +907,17 @@ def selftest() -> int:
         assert calls[-1] == (0x22, 3)
         cdc.set_lines(0, TIOCM_DTR)
         assert calls[-1] == (0x22, 2)      # RTS survives a DTR clear
+        assert Ch343.divisor(115200) == (3, 0xCC), Ch343.divisor(115200)
+        assert Ch343.divisor(921600) == (7, 0xF3), Ch343.divisor(921600)
+        assert Ch343.divisor(9600) == (2, 0xB2), Ch343.divisor(9600)
+        calls.clear()
+        ch343 = Ch343(-1, 0)
+        ch343.set_lines(TIOCM_DTR | TIOCM_RTS, 0)
+        assert calls[-1][0] == 0xA4, calls
+        assert (~calls[-1][1]) & 0xFF == TIOCM_DTR | TIOCM_RTS
+        ch343.set_lines(0, TIOCM_RTS)
+        assert (~calls[-1][1]) & 0xFF == TIOCM_DTR
+        calls.clear()
         chip = Ch340(-1, 0)
         chip.set_lines(TIOCM_DTR, 0)
         chip.set_lines(TIOCM_RTS, 0)
@@ -690,6 +925,13 @@ def selftest() -> int:
         assert (~calls[-1][1]) & 0x60 == 0x60
         chip.set_lines(0, TIOCM_DTR)
         assert (~calls[-1][1]) & 0x60 == 0x40
+        cdc = CdcAcm(-1, 0)
+        calls.clear()
+        enter_download(cdc)
+        assert [value for _req, value in calls] == [0, 2, 1], calls
+        calls.clear()
+        reset_chip(cdc)
+        assert [value for _req, value in calls] == [0, 2, 0], calls
     finally:
         globals()["control"] = saved
     print("selftest: ok")
@@ -702,6 +944,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--fd", type=int, default=None)
     parser.add_argument("--node", default="/dev/ttyUSB0")
     parser.add_argument("--baud", type=int, default=115200)
+    parser.add_argument("--action", choices=("none", "boot", "reset"),
+                        default="none",
+                        help="send a reset sequence and exit")
     parser.add_argument("--selftest", action="store_true")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
@@ -724,7 +969,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     dev = os.environ.get("LFA_USB_DEV", "")
     try:
         result = desc.read_device(fd, path, bus, dev)
-        return serve(fd, result, args.node, args.baud, command)
+        return serve(fd, result, args.node, args.baud, command, args.action)
     except (desc.UsbError, BridgeError) as exc:
         print("lfa-usb-tty: %s" % exc, file=sys.stderr)
         return 4

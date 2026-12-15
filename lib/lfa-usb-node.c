@@ -278,6 +278,31 @@ static int lfa_dup(int fd, int cloexec)
     return (int)r;
 }
 
+/* Resolve /proc/self/fd/N and /dev/ttyUSB0-style symlinks so a client that
+ * opens the node itself (esptool does) is still recognised. */
+static void lfa_fd_link(int fd, char *out, lfa_size_t cap)
+{
+    char proc[32];
+    long n;
+    int i = 0, value = fd, digits = 0;
+    const char *pre = "/proc/self/fd/";
+
+    out[0] = 0;
+    while (pre[i] && i < (int)sizeof(proc) - 1) { proc[i] = pre[i]; i++; }
+    if (fd == 0) { proc[i++] = '0'; digits = 1; }
+    else {
+        char tmp[12];
+        int j = 0;
+        while (value > 0) { tmp[j++] = (char)('0' + value % 10); value /= 10; }
+        while (j > 0) { proc[i++] = tmp[--j]; digits = 1; }
+    }
+    if (!digits || i >= (int)sizeof(proc) - 1) return;
+    proc[i] = 0;
+    n = syscall(LFA_NR_readlinkat, LFA_AT_FDCWD, proc, out, cap - 1);
+    if (n <= 0) { out[0] = 0; return; }
+    out[n] = 0;
+}
+
 static int lfa_is_tty_fd(int fd)
 {
     int i;
@@ -285,6 +310,33 @@ static int lfa_is_tty_fd(int fd)
     if (lfa_tty_fd >= 0 && fd == lfa_tty_fd) return 1;
     for (i = 0; i < lfa_tty_dup_count; i++)
         if (lfa_tty_dups[i] == fd) return 1;
+    return 0;
+}
+
+/* The bridge creates the node as a symlink to a pty, so compare the opened
+ * descriptor against both the node path and its target. */
+static int lfa_is_tty_fd_path(int fd)
+{
+    char link[LFA_PATH_MAX];
+    char target[LFA_PATH_MAX];
+    long n;
+
+    if (!lfa_tty_parsed) lfa_parse_tty();
+    if (lfa_tty_path[0] == 0) return 0;
+    lfa_fd_link(fd, link, sizeof(link));
+    if (link[0] == 0) return 0;
+    if (lfa_streq(link, lfa_tty_path)) {
+        lfa_tty_remember(fd);
+        return 1;
+    }
+    n = syscall(LFA_NR_readlinkat, LFA_AT_FDCWD, lfa_tty_path, target,
+                sizeof(target) - 1);
+    if (n <= 0) return 0;
+    target[n] = 0;
+    if (lfa_streq(link, target)) {
+        lfa_tty_remember(fd);
+        return 1;
+    }
     return 0;
 }
 
@@ -545,8 +597,13 @@ int ioctl(int fd, unsigned long request, ...)
     arg = __builtin_va_arg(ap, void *);
     __builtin_va_end(ap);
 
-    if (lfa_is_tty_fd(fd) && arg) {
-        int bits = *(int *)arg;
+    if ((lfa_is_tty_fd(fd) || lfa_is_tty_fd_path(fd)) && arg) {
+        /* Python's fcntl.ioctl(fd, TIOCMBIS, bits) passes the value, C
+         * callers pass a pointer. Real pointers are never this small, so a
+         * small "pointer" is the line mask itself; dereferencing it would
+         * fault in the Python case. */
+        int bits = ((lfa_size_t)arg > 0x10000) ? *(int *)arg
+                                               : (int)(lfa_size_t)arg;
         if (request == LFA_TIOCMBIS) {
             lfa_lines |= bits;
             lfa_report_lines('s', bits);

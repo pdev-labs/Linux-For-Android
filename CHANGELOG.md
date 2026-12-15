@@ -54,10 +54,45 @@ tag names, define the order. See the table at the bottom.
   terminal sessions with a serial device get `/dev/ttyUSB0`, while storage,
   adb, and unsupported devices are left unclaimed. `lfa usb list` now shows a
   `[kind]` tag and JSON `kind`/`reason` fields. A `USB_DEVICE_<vid>:<pid>`
-  override wins over every heuristic.
+  override wins over every heuristic. Espressif's own USB (`303a:1001`) is
+  reported as `serial (Espressif USB-JTAG serial)`.
+- `lfa usb boot` and `lfa usb reset` drive the board's EN/IO0 lines through
+  DTR/RTS, and `lfa usb flash` selects `--before usb_reset` for Espressif's
+  native USB (`303a:*`). This removes the button press on boards that wire
+  EN/IO0 to the bridge (most devkits). The bench ESP32-S3 does not: its
+  native USB-Serial-JTAG ROM ignores CDC line state and its CH343 side has
+  no auto-reset transistors, so there `--before no_reset` after a manual
+  BOOT+EN press remains the way in. `--no-boot` and `--no-reset` pass
+  `--before/--after no_reset` for boards that are already in the bootloader
+  or should stay there.
+- `lfa usb run --boot -- CMD...` also exports a pyserial shim
+  (`sitecustomize.py`), so unmodified tools that enumerate ports — esptool,
+  Lazy-ESP32, PlatformIO — see the bridged `/dev/ttyUSB0` and detect the real
+  chip before flashing.
 
 ### Fixed
 
+- The CH343 bridge now sends WCH's `MODEM_CTRL` vendor request with the
+  inverted `TIOCM_DTR`/`TIOCM_RTS` mask; the previous MCR-style bits were
+  accepted by the chip and silently ignored.
+- The relay kept the remainder of a bulk OUT transfer that timed out. It
+  used to drop it, so after one slow packet (esptool's sync) every later
+  frame never reached the chip.
+- The pyserial shim is staged at `/usr/local/lib/lfa-usb/python` instead of
+  `/tmp`: sessions use `--shared-tmp`, so a shim written into the rootfs
+  `/tmp` was hidden and esptool fell back to the UART reset sequence.
+- The pyserial shim no longer requires the `/dev/ttyUSB0` node to exist in
+  the guest: Android's `/dev` is read-only, so the bridge may be unable to
+  create it even though the preload maps the path. It now trusts the
+  session's `LFA_USB_TTY` marker.
+- The session preload only forwarded DTR/RTS for the descriptor it inherited.
+  A client that opens `/dev/ttyUSB0` itself (esptool, pyserial) got a new
+  descriptor, so its reset sequence vanished into the pty and only a manual
+  BOOT+EN press could reach the chip. The ioctl interposer now also matches
+  opened descriptors by resolving both the node and its pty target.
+- A board that re-enumerates after a reset is classified from descriptors
+  cached under its previous bus/device number (matched by VID:PID) instead of
+  showing as an unknown device until the next `lfa usb scan`.
 - `lfa usb tty` takes back a CDC interface from a bound kernel driver the
   same way Android's USB Host API does: `USBDEVFS_DISCONNECT` wrapped in
   `USBDEVFS_IOCTL`, then `USBDEVFS_CLAIMINTERFACE`, with the atomic

@@ -89,10 +89,12 @@ lfa_usb_class_row() {  # $1 = DEV; print the 14-column TSV row
     _devn="${_bd##* }"
     _tsv="$(lfa_usb_class_bridge)/devices.tsv"
 
+    # devices.tsv comes from sysfs and has no interfaces. Keep the row, but
+    # only trust it for the kind decision when it also carries descriptors.
     if [ -s "$_tsv" ]; then
         _row="$(awk -F '\t' -v b="$_bus" -v d="$_devn" \
             '!/^#/ && NF >= 3 && $1 == b && $2 == d { print; exit }' "$_tsv" 2>/dev/null || true)"
-        if [ -n "$_row" ] && [ -n "$(printf '%s' "$_row" | cut -f4)" ]; then
+        if [ -n "$_row" ] && [ -n "$(printf '%s' "$_row" | cut -f13)" ]; then
             printf '%s\n' "$_row"
             return 0
         fi
@@ -112,8 +114,48 @@ lfa_usb_class_row() {  # $1 = DEV; print the 14-column TSV row
         return 0
     fi
 
+    # The same board re-enumerates as a new bus/device number after every
+    # reset, so descriptors cached under the old number still belong to it.
+    if [ -n "${_row:-}" ]; then
+        local _v _p _hit
+        _v="$(printf '%s' "$_row" | cut -f4)"
+        _p="$(printf '%s' "$_row" | cut -f5)"
+        _hit="$(lfa_usb_class_cache_vidpid "$_v" "$_p" 2>/dev/null || true)"
+        if [ -n "$_hit" ]; then
+            printf '%s\n' "$_hit" | awk -F '\t' -v b="$_bus" -v d="$_devn" \
+                -v p="$(printf '%s' "$_row" | cut -f3)" \
+                -v m="$(printf '%s' "$_row" | cut -f10)" \
+                -v n="$(printf '%s' "$_row" | cut -f11)" \
+                -v s="$(printf '%s' "$_row" | cut -f12)" \
+                'BEGIN { OFS = "\t" } { $1 = b; $2 = d; $3 = p; $10 = m; $11 = n; $12 = s; print }'
+            return 0
+        fi
+    fi
+
     [ -n "${_row:-}" ] && printf '%s\n' "$_row"
     return 0
+}
+
+lfa_usb_class_cache_dir() {
+    printf '%s' "${LFA_USB_CACHE:-$HOME/.cache/linux-for-android/usb}"
+}
+
+# Descriptors cached for an earlier bus/device number of the same board.
+lfa_usb_class_cache_vidpid() {  # $1 vid, $2 pid
+    local _dir _f _hit=""
+    [ -n "${1:-}" ] && [ -n "${2:-}" ] || return 1
+    _dir="$(lfa_usb_class_cache_dir)"
+    [ -d "$_dir" ] || return 1
+    for _f in "$_dir"/dev-*.tsv; do
+        [ -s "$_f" ] || continue
+        _hit="$(awk -F '\t' -v v="$1" -v p="$2" \
+            'NF >= 13 && $4 == v && $5 == p && $13 != "" { print; exit }' "$_f" 2>/dev/null || true)"
+        if [ -n "$_hit" ]; then
+            printf '%s\n' "$_hit"
+            return 0
+        fi
+    done
+    return 1
 }
 
 lfa_usb_class_paths() {
@@ -177,7 +219,7 @@ lfa_usb_class_set() {  # $1 kind, $2 reason, $3 use, $4 alt
 lfa_usb_classify() {
     local _dev="${1:-}" _row _bus _devn _path _vid _pid _ver _cls _sub _proto
     local _man _prod _ser _ifaces _src _ov="" _vid_l _pid_l
-    local _if _num _icls _isub _iproto _ieps _uart="" _has_cdc=0 _has_msc=0
+    local _if _num _icls _isub _iproto _ieps _uart="" _esp_native="" _has_cdc=0 _has_msc=0
     local _has_hid=0 _has_adb=0 _has_unsup="" _has_vendor=0 _ifarr=()
 
     USB_KIND="unknown"
@@ -275,6 +317,8 @@ lfa_usb_classify() {
     fi
 
     case "$_vid_l:$_pid_l" in
+        303a:1001) _esp_native="Espressif USB-JTAG serial" ;;
+        303a:*) _esp_native="Espressif USB serial" ;;
         1a86:7523) _uart="CH340" ;;
         1a86:5523) _uart="CH341" ;;
         1a86:55d3) _uart="CH343" ;;
@@ -300,8 +344,11 @@ lfa_usb_classify() {
     elif [ "$_has_msc" = "1" ]; then
         lfa_usb_class_set storage "mass storage, class 08" \
             "lfa usb storage" "lfa usb bot --probe"
-    elif [ -n "$_uart" ] || [ "$_has_cdc" = "1" ]; then
-        if [ -n "$_uart" ]; then
+    elif [ -n "$_uart" ] || [ -n "$_esp_native" ] || [ "$_has_cdc" = "1" ]; then
+        if [ -n "$_esp_native" ]; then
+            lfa_usb_class_set serial "$_esp_native" \
+                "lfa usb tty" "lfa usb flash"
+        elif [ -n "$_uart" ]; then
             lfa_usb_class_set serial "$_uart USB-UART bridge" \
                 "lfa usb tty" "lfa usb flash"
         else
@@ -581,7 +628,9 @@ Usage: lfa usb detect [DEV] [options]
 
 detect options: --json --scan --no-scan --wait[=N] --watch -i NAME
 run options:    --kind K --baud N --no-scan --dry-run --json -i NAME
-                -u USER --root -d DEV --
+                -u USER --root -d DEV --boot --
+  --boot        serial only: put the chip in download mode before CMD
+                (unmodified esp32 tools then only need the port)
 auto options:   -i NAME, -b/--baud N
 
 Overrides in ~/.config/linux-for-android/usb.conf:
@@ -623,8 +672,8 @@ lfa_usb_run_guest() {  # $1 instance, $2 root|user, $3 user, rest command
 
 lfa_usb_run() {
     local _kind="" _baud="" _inst="" _user="" _root=0 _dev="" _dry=0 _json=0
-    local _scan="auto" _cmdstr="" _sel="" _i _n
-    local -a _cmd=() _args=() _devs=()
+    local _scan="auto" _cmdstr="" _sel="" _i _n _boot=0
+    local -a _cmd=() _args=() _base=() _devs=()
 
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -637,6 +686,7 @@ lfa_usb_run() {
             --scan) _scan="always"; shift ;;
             --no-scan) _scan="never"; shift ;;
             --dry-run) _dry=1; shift ;;
+            --boot) _boot=1; shift ;;
             -j|--json) _json=1; shift ;;
             -h|--help) lfa_usb_class_usage; return 0 ;;
             --) shift; _cmd=("$@"); break ;;
@@ -721,14 +771,20 @@ lfa_usb_run() {
         serial)
             [ -n "$_baud" ] || _baud="$(lfa_usb_class_conf_get USB_TTY_BAUD)"
             [ -n "$_baud" ] || _baud=115200
-            _args=(-i "$_inst")
-            if [ "$_root" = "1" ]; then _args+=(--root); else _args+=(-u "$_user"); fi
-            _args+=(-b "$_baud")
+            _base=(-i "$_inst")
+            if [ "$_root" = "1" ]; then _base+=(--root); else _base+=(-u "$_user"); fi
+            _base+=(-b "$_baud")
+            _args=("${_base[@]}")
             [ ${#_cmd[@]} -gt 0 ] && _args+=(-- "${_cmd[@]}")
             _cmdstr="$(lfa_usb_class_command_string "lfa usb tty" "${_args[@]}")"
             if [ "$_dry" = "1" ] || [ "$_json" = "1" ]; then
                 lfa_usb_class_emit_action serial "$_dev" "$_cmdstr" "$_json"
                 return 0
+            fi
+            # Every serial session exports the pyserial shim; python tools
+            # (esptool, Lazy-ESP32, PlatformIO) then see the bridged node.
+            if [ "$_boot" = "1" ]; then
+                lfa_usb_tty --action boot "${_base[@]}" || return $?
             fi
             lfa_usb_tty "${_args[@]}" ;;
         storage)
