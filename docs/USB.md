@@ -481,21 +481,31 @@ resulting descriptor by its link target, and the bridge drains the line file
 on every loop pass. A grandchild can open the port, change DTR/RTS, and reset
 the chip exactly like the session shell.
 
-Baud changes are sampled every 20 ms instead of every 200 ms: esptool switches
-the chip's UART and the host rate together, and a slow poll left the bridge at
-the old rate while the tool already talked at the new one. Bytes already read
-from USB are dropped at a switch for the same reason — esptool flushes the
-port, so late old-rate data corrupts the next packet.
+The preload also reports every `tcsetattr` through the same channel *before*
+forwarding it, so the CH343 moves at the moment the client changes the port
+instead of on the next poll. Bytes already read from USB are dropped at a
+switch: esptool flushes the port right after a rate change, and late
+old-rate data would corrupt the next packet.
 
-Verified on hardware: `esptool flash_id` and a 256-byte read at 115200,
-230400, 460800 and 921600, and `flash-id` five times in a row at 460800 with
-both esptool 4.7 and 5.7. Larger reads at high baud are **not** verified. A
-4 MB read at 460800 inside Lazy-ESP32 failed before the two fixes above, and
-an 8 KB read still failed 3/3 in one session afterwards; the USB permission
-expired at that point, so the case could not be retested. Until it passes,
-`lfa usb flash` and `lfa usb run` at the default 115200 are the supported
-paths, and a failing high-baud backup should be retried with
-`esptool --baud 115200 read-flash …`.
+### Known limit: the esptool stub stalls on large flash reads
+
+On this board the stub (`esptool` default) stops streaming after about two
+kilobytes when the host reads flash. A 256-byte `read_flash` works at 460800;
+16 KB and 4 MB stall with `Invalid head of packet (0xFF)` (erased-flash data
+arriving without its frame header). The bridge receives only ~1.9 KB of a
+16 KB read and then nothing, so the bytes are never sent.
+
+The ROM path works: `esptool --no-stub read_flash 0x0 0x4000 …` and
+`--no-stub read-flash 0x0 0x4000 …` both read and verify. Stub *writes*,
+`erase-flash`, and `flash_id` also work. Until the stall is understood, read
+flash with `--no-stub`:
+
+```sh
+esptool --no-stub --port /dev/ttyUSB0 read-flash 0x0 0x4000 backup.bin
+```
+
+Lazy-ESP32's backup (option 6) uses the stub and therefore fails on this
+board; its flash and erase paths are unaffected.
 
 ### Re-enumeration keeps its descriptors
 

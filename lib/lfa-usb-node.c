@@ -30,7 +30,7 @@
  *   LFA_USB_PTY="/dev/pts/7"            pty behind the node, for when a
  *                                       descendant lost fd 9 (subprocess
  *                                       closes every fd above 2)
- *   LFA_USB_LINES=<path>                append-only DTR/RTS log used when
+ *   LFA_USB_LINES=<fifo>                DTR/RTS and baud reports used when
  *                                       the control pipe is gone
  */
 
@@ -53,6 +53,9 @@ extern int *__errno_location(void);
 #define LFA_MAX_DEV 16
 #define LFA_PATH_MAX 64
 
+#define LFA_TCSETS 0x5402
+#define LFA_TCSETSW 0x5403
+#define LFA_TCSETSF 0x5404
 #define LFA_TIOCMBIS 0x5416
 #define LFA_TIOCMBIC 0x5417
 #define LFA_TIOCMSET 0x5418
@@ -633,6 +636,57 @@ void *udev_monitor_unref(void *mon) { (void)mon; return 0; }
 /* ioctl: forward everything, report DTR/RTS changes on the tty         */
 /* ------------------------------------------------------------------ */
 
+/* termios c_cflag speed bits (CBAUD) to a rate, so the bridge can move the
+ * chip before the client starts talking at the new rate. */
+static int lfa_baud_flag(unsigned int bits)
+{
+    switch (bits & 0x100F) {
+    case 0x0001: return 50;
+    case 0x0002: return 75;
+    case 0x0003: return 110;
+    case 0x0004: return 134;
+    case 0x0005: return 150;
+    case 0x0006: return 200;
+    case 0x0007: return 300;
+    case 0x0008: return 600;
+    case 0x0009: return 1200;
+    case 0x000A: return 1800;
+    case 0x000B: return 2400;
+    case 0x000C: return 4800;
+    case 0x000D: return 9600;
+    case 0x000E: return 19200;
+    case 0x000F: return 38400;
+    case 0x1001: return 57600;
+    case 0x1002: return 115200;
+    case 0x1003: return 230400;
+    case 0x1004: return 460800;
+    case 0x1005: return 500000;
+    case 0x1006: return 576000;
+    case 0x1007: return 921600;
+    case 0x1008: return 1000000;
+    case 0x1009: return 1152000;
+    case 0x100A: return 1500000;
+    case 0x100B: return 2000000;
+    case 0x100C: return 2500000;
+    case 0x100D: return 3000000;
+    case 0x100E: return 3500000;
+    case 0x100F: return 4000000;
+    default: return 0;
+    }
+}
+
+static void lfa_report_lines(int op, int bits);
+
+/* Report the speed a termios structure asks for, if it names our tty. */
+static void lfa_report_termios(int fd, const void *termios_p)
+{
+    int rate;
+    if (!termios_p) return;
+    if (!(lfa_is_tty_fd(fd) || lfa_is_tty_fd_path(fd))) return;
+    rate = lfa_baud_flag(*(const unsigned int *)((const char *)termios_p + 8));
+    if (rate > 0) lfa_report_lines('b', rate);
+}
+
 static void lfa_report_lines(int op, int bits)
 {
     char msg[5];
@@ -647,11 +701,12 @@ static void lfa_report_lines(int op, int bits)
         syscall(LFA_NR_write, lfa_tty_ctl, msg, sizeof(msg));
         return;
     }
-    /* The bridge reads this file every loop pass, so a process without the
-     * control pipe still drives DTR/RTS (esptool's reset). */
+    /* The bridge selects on this FIFO, so a process without the control
+     * pipe still drives DTR/RTS and baud changes at once. O_RDWR keeps a
+     * reader on our own end, so a dead bridge cannot raise SIGPIPE. */
     if (!lfa_lines_path[0]) return;
     fd = syscall(LFA_NR_openat, LFA_AT_FDCWD, lfa_lines_path,
-                 LFA_O_WRONLY | LFA_O_CREAT | LFA_O_APPEND, 0666);
+                 LFA_O_RDWR | LFA_O_NONBLOCK, 0);
     if (fd < 0) return;
     syscall(LFA_NR_write, (int)fd, msg, sizeof(msg));
     syscall(LFA_NR_close, (int)fd);
@@ -686,6 +741,20 @@ int fcntl(int fd, int cmd, ...)
     return (int)syscall(LFA_NR_fcntl, fd, cmd, arg);
 }
 
+int tcsetattr(int fd, int optional_actions, const void *termios_p)
+{
+    unsigned long request;
+    if (optional_actions == 0) request = LFA_TCSETS;        /* TCSANOW */
+    else if (optional_actions == 1) request = LFA_TCSETSW;  /* TCSADRAIN */
+    else if (optional_actions == 2) request = LFA_TCSETSF;  /* TCSAFLUSH */
+    else {
+        *__errno_location() = 22;                           /* EINVAL */
+        return -1;
+    }
+    lfa_report_termios(fd, termios_p);
+    return (int)syscall(LFA_NR_ioctl, fd, request, termios_p);
+}
+
 int ioctl(int fd, unsigned long request, ...)
 {
     void *arg;
@@ -693,6 +762,13 @@ int ioctl(int fd, unsigned long request, ...)
     __builtin_va_start(ap, request);
     arg = __builtin_va_arg(ap, void *);
     __builtin_va_end(ap);
+
+    /* Report a new rate before the termios change lands: the chip and the
+     * bridge must both be at the new rate before esptool's next frame. The
+     * poll in the bridge is only a fallback for odd clients. */
+    if ((request == LFA_TCSETS || request == LFA_TCSETSW ||
+         request == LFA_TCSETSF) && (lfa_size_t)arg > 0x10000)
+        lfa_report_termios(fd, arg);
 
     if ((lfa_is_tty_fd(fd) || lfa_is_tty_fd_path(fd)) && arg) {
         /* Python's fcntl.ioctl(fd, TIOCMBIS, bits) passes the value, C

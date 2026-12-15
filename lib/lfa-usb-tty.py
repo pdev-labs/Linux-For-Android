@@ -724,8 +724,14 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
             except OSError:
                 pass
             try:
-                lines_fd = os.open(lines_path, os.O_RDONLY | os.O_CREAT
-                                   | os.O_CLOEXEC, 0o666)
+                os.mkfifo(lines_path, 0o666)
+            except OSError:
+                pass
+            # A FIFO wakes select() at once; a regular file would leave the
+            # bridge polling and esptool already talking at the new rate.
+            try:
+                lines_fd = os.open(lines_path, os.O_RDWR | os.O_NONBLOCK
+                                   | os.O_CLOEXEC)
             except OSError:
                 lines_fd = -1
 
@@ -783,7 +789,25 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
         pending_usb = b""
         last_baud = read_baud(master)
 
+        def switch_baud(rate: int) -> None:
+            """Move the chip to a new rate and drop old-rate bytes."""
+            nonlocal last_baud, output, pending_usb
+            if not rate or rate == last_baud:
+                return
+            last_baud = rate
+            output = b""
+            pending_usb = b""
+            if bridge is None:
+                return
+            bridge.set_baud(rate)
+            if os.environ.get("LFA_USB_DEBUG"):
+                print("lfa-usb-tty: baud %d" % rate,
+                      file=sys.stderr, flush=True)
+
         def apply_line(op: bytes, bits: int) -> None:
+            if op == b"b":
+                switch_baud(bits)
+                return
             if os.environ.get("LFA_USB_DEBUG"):
                 print("lfa-usb-tty: line op %s bits 0x%x" % (
                     op.decode(errors="replace"), bits),
@@ -797,26 +821,21 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
             elif op == b"m":
                 bridge.set_lines(bits, ~bits & (TIOCM_DTR | TIOCM_RTS))
 
-        # Line reports from descendants that lost the control pipe append to
-        # a file instead; drain whatever they wrote since the last pass.
-        lines_off = 0
-
-        def pump_lines() -> None:
-            nonlocal lines_off
-            if lines_fd < 0:
-                return
-            try:
-                size = os.fstat(lines_fd).st_size
-                if size <= lines_off:
+        def drain_lines() -> None:
+            """Apply reports from descendants that lost the control pipe."""
+            while lines_fd >= 0:
+                try:
+                    chunk = os.read(lines_fd, 4096)
+                except (BlockingIOError, OSError):
                     return
-                chunk = os.pread(lines_fd, size - lines_off, lines_off)
-            except OSError:
-                return
-            lines_off += len(chunk)
-            for start in range(0, len(chunk) - 4, 5):
-                record = chunk[start:start + 5]
-                apply_line(record[:1],
-                           struct.unpack("<i", record[1:5])[0])
+                if not chunk:
+                    return
+                for start in range(0, len(chunk) - 4, 5):
+                    record = chunk[start:start + 5]
+                    apply_line(record[:1],
+                               struct.unpack("<i", record[1:5])[0])
+                if len(chunk) < 4096:
+                    return
 
         def flush_usb(buf: bytes) -> bytes:
             """Write buf to the device, returning whatever it did not take.
@@ -855,6 +874,8 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
                 if pending_usb:
                     pending_usb = flush_usb(pending_usb)
                 waitables = [ctl_r, master]
+                if lines_fd >= 0:
+                    waitables.append(lines_fd)
                 ready, _, _ = select.select(waitables, [], [], 0.02)
                 if ctl_r in ready:
                     message = os.read(ctl_r, 64)
@@ -862,7 +883,8 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
                         record = message[offset:offset + 5]
                         apply_line(record[:1],
                                    struct.unpack("<i", record[1:5])[0])
-                pump_lines()
+                if lines_fd >= 0 and lines_fd in ready:
+                    drain_lines()
                 if master in ready and not output:
                     try:
                         chunk = os.read(master, 4096)
@@ -900,23 +922,12 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
                 # Check every pass: esptool switches the chip's UART and the
                 # host's baud together, so a 200 ms poll left the bridge at
                 # the old rate while esptool already talked at the new one.
+                # The preload reports tcsetattr over the control FIFO, so
+                # this poll is only a fallback for clients that bypass ioctl.
                 now = time.monotonic()
                 if now - last_poll > 0.02:
                     last_poll = now
-                    wanted = read_baud(master)
-                    if wanted and wanted != last_baud:
-                        last_baud = wanted
-                        # Bytes we already pulled off USB were sampled at the
-                        # old rate and esptool flushes the port right after a
-                        # rate change; delivering them late corrupts the next
-                        # packet ("Invalid head of packet").
-                        output = b""
-                        pending_usb = b""
-                        if bridge is not None:
-                            bridge.set_baud(wanted)
-                            if os.environ.get("LFA_USB_DEBUG"):
-                                print("lfa-usb-tty: baud %d" % wanted,
-                                      file=sys.stderr, flush=True)
+                    switch_baud(read_baud(master))
 
                 done, status = os.waitpid(child, os.WNOHANG)
                 if done:
