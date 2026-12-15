@@ -45,6 +45,10 @@ tag names, define the order. See the table at the bottom.
   and rewrites the guest hook and `ANDROID_ADB_SERVER_PORT`; a non-adb
   listener is reported and never killed, and a failed engine switch rolls
   back to the stock server.
+- `lfa android` bridges both directions: clipboard `get`/`set`/`sync`,
+  immediate notifications, open and share through Termux:API, plus guest
+  wrappers that queue requests under `/tmp/lfa-android-outbox` for
+  `lfa android pump`.
 
 - `lfa usb detect` searches the live list and identifies each device as
   `serial`, `storage`, `libusb`, `adb`, or `unsupported` from its descriptors,

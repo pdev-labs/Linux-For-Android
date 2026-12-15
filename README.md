@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1370` checks with 0 failures. The same suite runs on the
+> The test suite runs `1388` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -534,7 +534,7 @@ is accepted.
 | `lfa restore` (`rs`) | restore a backup file |
 | `lfa remove` (`rm`) | delete a distribution (`-y` skips the question) |
 | `lfa compat` (`cx`) | list, explain, enable, or disable compatibility shims |
-| `lfa android` | check, install, test, and enable the Termux:API bridge |
+| `lfa android` | check, install, test, and bridge the Termux:API clipboard, notifications, open and share features |
 | `lfa adb` | wireless pairing, wired USB OTG through `termux-usb`, and real adb in Termux or the guest |
 | `lfa usb` | detect, run, list, scan, attach, tty, flash, and exec real USB devices through Termux:API |
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
@@ -603,14 +603,21 @@ lfa android status                      # Termux:API and bridge state
 lfa android install                     # install the termux-api client package
 lfa android test                        # read-only battery/location/clipboard probes
 lfa android enable battery -i ubuntu    # guest tools read real Android battery data
+lfa android clipboard get               # read the Android clipboard
+lfa android clipboard set "hello"       # write the Android clipboard
+lfa android notify "Build done" "ok"    # post an Android notification now
+lfa android open ~/report.pdf           # open a file or URL in Android
+lfa android share ~/backup.tar.gz       # share a file through Android
 ```
 
 `lfa compat` is the Linux side: it maps `systemctl`, `loginctl`, `upower`,
 `snap`, and `bwrap` calls to small, visible fallbacks. `lfa android` is the
 Android side: it exposes real framework data through files in `$PREFIX/tmp`
-(the guest sees them as `/tmp`). They are separate on purpose, so a shim can be
-disabled without losing hardware data, and the risky parts are easier to
-audit.
+(the guest sees them as `/tmp`). It also provides guest wrappers for clipboard,
+notification, open and share requests; they queue work under
+`/tmp/lfa-android-outbox` and `lfa android pump` delivers it through
+Termux:API. They are separate on purpose, so a shim can be disabled without
+losing hardware data, and the risky parts are easier to audit.
 
 Neither layer provides a kernel feature. Docker, Podman, Flatpak,
 TUN/TAP, iptables, CUDA, ROCm, KVM, and kernel modules remain unavailable.
@@ -2045,7 +2052,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1370 FAIL=0
+./tests/test-all.sh   # expect: PASS=1388 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

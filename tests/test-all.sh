@@ -111,6 +111,24 @@ printf '{"health":"GOOD","percentage":77,"plugged":"PLUGGED_AC","status":"CHARGI
 exit 0
 EOF
 chmod +x "$T/fakebin/termux-battery-status"
+cat > "$T/fakebin/termux-clipboard-get" <<'EOF'
+#!/bin/sh
+printf 'clipboard-from-android\n'
+EOF
+cat > "$T/fakebin/termux-clipboard-set" <<'EOF'
+#!/bin/sh
+printf 'clipboard-set %s\n' "$*" >> "$HOME/android-api.log"
+EOF
+cat > "$T/fakebin/termux-open" <<'EOF'
+#!/bin/sh
+printf 'termux-open %s\n' "$*" >> "$HOME/android-api.log"
+EOF
+cat > "$T/fakebin/termux-share" <<'EOF'
+#!/bin/sh
+printf 'termux-share %s\n' "$*" >> "$HOME/android-api.log"
+EOF
+chmod +x "$T/fakebin/termux-clipboard-get" "$T/fakebin/termux-clipboard-set" \
+    "$T/fakebin/termux-open" "$T/fakebin/termux-share"
 cat > "$T/fakebin/pulseaudio" <<'EOF'
 #!/bin/bash
 echo "STUB-PULSE: $*"
@@ -1511,6 +1529,41 @@ check "Y8 battery env written" 'BATTERY_PERCENT=77' "$T/prefix/tmp/lfa-android-b
 [ ! -e "$Y8ROOT/usr/local/bin/lfa-android-battery" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y8 battery wrapper survived disable"; }
 "$LFA" android enable notifications -i debian > "$T/y8-notify.log" 2>&1
 check "Y8 notification wrapper" 'lfa-android-outbox' "$Y8ROOT/usr/local/bin/lfa-android-notify"
+rm -f "$HOME/android-api.log"
+"$LFA" android clipboard get > "$T/y8-clip-get.log" 2>&1
+check "Y8 clipboard get" 'clipboard-from-android' "$T/y8-clip-get.log"
+"$LFA" android clipboard set "hello world" > "$T/y8-clip-set.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y8 clipboard set exit $rc"; }
+check "Y8 clipboard set calls Android" 'clipboard-set hello world' "$HOME/android-api.log"
+check "Y8 clipboard set updates bridge file" 'hello world' "$T/prefix/tmp/lfa-android-clipboard.txt"
+"$LFA" android notify "Build done" "body text" > "$T/y8-notify-now.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y8 android notify exit $rc"; }
+check "Y8 android notify" 'Build done' "$HOME/notification.log"
+printf 'hello\n' > "$T/y8-open.txt"
+"$LFA" android open "$T/y8-open.txt" > "$T/y8-open.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y8 android open exit $rc"; }
+check "Y8 android open calls termux-open" "termux-open $T/y8-open.txt" "$HOME/android-api.log"
+"$LFA" android share "$T/y8-open.txt" > "$T/y8-share.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y8 android share exit $rc"; }
+check "Y8 android share calls termux-share" "termux-share -a send $T/y8-open.txt" "$HOME/android-api.log"
+"$LFA" android enable clipboard -i debian > "$T/y8-clip-enable.log" 2>&1
+[ -x "$Y8ROOT/usr/local/bin/lfa-android-clipboard" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y8 clipboard wrapper missing"; }
+"$LFA" android enable open -i debian > "$T/y8-open-enable.log" 2>&1
+[ -x "$Y8ROOT/usr/local/bin/lfa-android-open" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y8 open wrapper missing"; }
+"$LFA" android enable share -i debian > "$T/y8-share-enable.log" 2>&1
+[ -x "$Y8ROOT/usr/local/bin/lfa-android-share" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y8 share wrapper missing"; }
+TMPDIR="$T/prefix/tmp" "$Y8ROOT/usr/local/bin/lfa-android-clipboard" set "from-guest" > "$T/y8-clip-queue.log" 2>&1
+"$LFA" android pump > "$T/y8-pump.log" 2>&1
+check "Y8 guest clipboard pump" 'clipboard-set from-guest' "$HOME/android-api.log"
+printf 'queued-open\n' > "$T/y8-queued-open.txt"
+TMPDIR="$T/prefix/tmp" "$Y8ROOT/usr/local/bin/lfa-android-open" "$T/y8-queued-open.txt" > "$T/y8-open-queue.log" 2>&1
+TMPDIR="$T/prefix/tmp" "$Y8ROOT/usr/local/bin/lfa-android-share" "$T/y8-queued-open.txt" > "$T/y8-share-queue.log" 2>&1
+"$LFA" android pump > "$T/y8-pump2.log" 2>&1
+check "Y8 guest open pump" 'termux-open' "$HOME/android-api.log"
+check "Y8 guest share pump" 'termux-share -a send' "$HOME/android-api.log"
+"$LFA" android clipboard sync > "$T/y8-clip-sync.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y8 clipboard sync exit $rc"; }
+check "Y8 clipboard sync" 'clipboard-from-android' "$T/prefix/tmp/lfa-android-clipboard.txt"
 "$LFA" install --distro debian --desktop xfce4 --backend vnc --software python,git,htop -i softcli > "$T/y8-soft.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y8 --software exit $rc"; }
 YS=$(setup_sh_of)
 check "Y8 software python" 'python3 python3-pip' "$YS"
