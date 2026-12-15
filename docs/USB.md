@@ -93,6 +93,85 @@ lfa usb flash write 0x0 /sdcard/firmware.bin
 shell) inside the guest. `lfa usb list` still works without any session: it
 reads the published bridge and needs no permission dialog.
 
+## Automatic selection: detect and run
+
+`lfa usb detect` searches the live list and names the device type before you
+pick a view. It reads the cached descriptors first and only asks Termux:API
+when a device's class cannot decide the answer.
+
+```bash
+lfa usb detect                  # every device, what it is, what to use
+lfa usb detect --json           # machine-readable array
+lfa usb detect --no-scan        # never claim a device; cached rows only
+lfa usb detect --wait 60        # wait for a device to appear
+lfa usb watch                   # keep printing add/remove events
+```
+
+| Kind | Meaning | Use |
+| --- | --- | --- |
+| `serial` | a USB-UART bridge or CDC ACM interface | `lfa usb tty` |
+| `storage` | mass storage or PTP; Android already mounts it | the mounted files, or `lfa usb storage` |
+| `libusb` | vendor-specific, DFU, HID, or unknown but claimable | `lfa usb attach` |
+| `adb` | an Android debug target | `lfa adb otg on` |
+| `unsupported` | hub, audio, video, printer, wireless: Android owns the driver | none |
+| `unknown` | vendor device with no descriptors yet | `lfa usb scan` once |
+
+The order is fixed: a `USB_DEVICE_<vid>:<pid>` override wins, then an adb
+interface (`ff/42/01` or a phone vendor), then mass storage, then CDC/UART
+(including CH340/CH341/CH343/CH9102, CP210x, FTDI, PL2303, and Arduino),
+then HID as `libusb`, then classes Android owns, and finally vendor-specific
+as `libusb`. A composite device with both mass storage and CDC is reported as
+`storage`, because Android mounts it.
+
+`lfa usb run` applies that decision to one command:
+
+```bash
+lfa usb run -- python3 monitor.py       # serial: /dev/ttyUSB0 @ 115200
+lfa usb run -b 57600 -- picocom -b 57600
+lfa usb run -d 002/006 -- ls /mnt/card  # storage: no claim
+lfa usb run --dry-run --json            # show the decision and command
+```
+
+With one device attached, `DEV` may be omitted. With several, an interactive
+run asks which one; a non-interactive run lists them and exits 2 instead of
+guessing. `--kind serial|storage|libusb|adb` overrides the classification for
+one command.
+
+`lfa usb auto on` is the opt-in session mode. It classifies the attached
+device at launcher start:
+
+- `serial` opens the terminal through the tty bridge, so the session gets
+  `/dev/ttyUSB0` at `USB_TTY_BAUD` (115200 by default).
+- `storage`, `adb`, and `unsupported` start the session without claiming the
+  device.
+- `libusb` keeps the existing libusb view (`lfa usb enable`).
+
+Desktop sessions with a serial device still print the `lfa usb tty` command;
+automatic desktop serial is deferred until the CH343 path has real-device
+coverage.
+
+A stale cache never blocks a login. If no device is attached, or `termux-usb`
+cannot open the one on record (unplugged between the scan and the session),
+the launcher prints a one-line note and starts the session normally:
+
+```text
+[*] USB: no device is attached; starting without USB.
+```
+
+If the callback itself fails after `termux-usb` opened the device, the
+generated wrapper falls back to the plain launcher as well. `lfa usb auto off` returns sessions to the libusb-only behavior;
+`detect` and `run` keep working. The mode is additive: it never changes the
+`lfa usb enable` opt-in and never installs a package.
+
+Per-device overrides live in the same config file:
+
+```bash
+USB_DEVICE_1a86:55d3="libusb"     # treat this bridge as a raw device
+USB_TYPE_MODE="session"           # written by lfa usb auto on
+USB_TTY_BAUD="115200"
+USB_SCAN_UNKNOWN="0"              # never auto-scan unknown vendor devices
+```
+
 ## Automatic mode: enable once
 
 `lfa usb enable -i NAME` also turns on automatic mode. After that, every
@@ -130,7 +209,10 @@ Limits of automatic mode:
 
 ```
 lfa usb status                   Termux:API, host feature, bridge, preload state
-lfa usb list | ls | l [--json]   live devices; descriptors when already cached
+lfa usb detect | det [DEV]       identify serial/storage/libusb/adb/unsupported
+lfa usb run [DEV] -- CMD...      classify, then run CMD in the right view
+lfa usb auto | au on|off|status  opt-in: classify at session start
+lfa usb list | ls | l [--json]   live devices with a [kind] tag
 lfa usb refresh | rf             re-read `termux-usb -l` and rewrite the guest view
 lfa usb scan | sc [DEV...]       request permission and read real descriptors
 lfa usb storage | sdcard         list storage cards Android exposes to apps
@@ -262,10 +344,222 @@ unchanged.
 ### When a chip is busy
 
 Android binds kernel drivers for some classes (notably `cdc_acm` for CDC-ACM
-devices and `usb-storage` for mass storage). A userspace claim then fails with
-`EBUSY`; without root, Android cannot detach the driver. The bridge reports
-this clearly. Native-USB ESP32 bootloaders and CP210x/CH340 boards normally
-have no bound driver, which is why they work.
+devices and `usb-storage` for mass storage), so a plain claim fails with
+`EBUSY`. The bridge then does exactly what a USB Host API app does
+(`claimInterface(iface, true)`): it wraps `USBDEVFS_DISCONNECT` in
+`USBDEVFS_IOCTL` for that interface, then claims it. The bare
+`USBDEVFS_DISCONNECT` ioctl is not a usbfs request of its own and answers
+`ENOTTY`; the wrapped form is the one Android's libusbhost uses. A newer
+kernel may instead accept the atomic `USBDEVFS_DISCONNECT_CLAIM`; the bridge
+falls back to it. A successful detach is logged as `detached the kernel
+driver from interface N`. Both CDC interfaces are claimed, and the driver is
+asked to bind again with `USBDEVFS_IOCTL`/`USBDEVFS_CONNECT` when the session
+ends.
+
+If a vendor kernel denies both requests, the bridge reports that and the
+session hook starts the guest without `/dev/ttyUSB0` instead of leaving you
+with no shell. Native-USB ESP32 bootloaders and CP210x/CH340/FTDI boards
+normally have no bound driver, so they need no detach at all.
+
+The CH343 (`1a86:55d3`) is the usual CDC-ACM case: interfaces `02/02/01` and
+`0a/00/00`, which `cdc_acm` may own. On the Vivo test phone the wrapped
+request detaches it without root.
+
+### Automatic reset and boot mode
+
+The bridge owns the device, so it also owns DTR/RTS. Those two lines are
+what an ESP32 board uses for reset (EN) and boot selection (IO0):
+
+| line | pin | download mode |
+| --- | --- | --- |
+| RTS | EN | low = chip held in reset |
+| DTR | IO0 | low at release = ROM loader |
+
+Two commands drive them directly and then exit:
+
+```sh
+lfa usb boot            # EN low, IO0 low, release: the ROM loader waits
+lfa usb reset           # EN low, IO0 high, release: the app runs
+```
+
+`lfa usb flash` does not need them when the board actually wires those
+lines: the same forwarding means esptool's own DTR/RTS reset reaches the
+chip, so it enters the bootloader and starts the new firmware without a
+button press. A device on Espressif's own USB (`303a:*`) is handed
+`--before usb_reset`, which selects the USB-JTAG sequence. `--no-boot` and
+`--no-reset` pass `--before no_reset` / `--after no_reset` for boards that
+are already in the bootloader or should stay there.
+
+What the pins mean depends on the silicon, and not every board connects
+them:
+
+The CH343 needs three WCH vendor requests, not plain CDC ones:
+
+| request | value | what it does |
+| --- | --- | --- |
+| `CMD_C1` (`0xA1`) | `wValue=0xC38C`, `wIndex=(fct<<8)\u007cdvs` | 8N1 with RX/TX enabled, baud divisor |
+| `CMD_C2` (`0xA4`) | `\u007e(0x20 for DTR, 0x40 for RTS)` | DTR/RTS |
+| `CMD_C6` (`0x5F`) | - | chip type/version (optional) |
+
+Without `CMD_C1` the bridge ACKs every request but the UART transceiver
+stays off, so the chip is silent even though DTR/RTS look fine. The mask is
+WCH's own `CH343_CTO_D`/`CH343_CTO_R` layout (bits 5/6), not the CH341
+`TIOCM` layout.
+
+**Verified on the phone**: with these requests the bench ESP32-S3 resets
+itself, prints `ESP-ROM:esp32s3-20210327` on the `COM` port, and
+`esptool flash_id` connects with no button press:
+
+```
+Chip is ESP32-S3 (QFN56) (revision v0.2)
+MAC: ac:27:6e:a5:59:cc
+Detected flash size: 16MB
+Hard resetting via RTS pin...
+```
+
+The same firmware on the chip's own USB port (`303a:1001`) did not reset:
+that ROM ignores CDC line state, so keep BOOT+EN for the `USB` port and use
+`--before no_reset` there:
+
+```sh
+lfa usb flash -i INSTANCE -- --before no_reset write_flash ...
+```
+
+Android also shows a fresh "Allow access to USB device" dialog whenever a
+reset re-enumerates the device on a new `/dev/bus/usb` path, so a manual
+reset costs one tap.
+
+This is also why the pty client can reset at all: the session preload
+intercepts `TIOCMSET`/`TIOCMBIS`/`TIOCMBIC` and forwards the line state to
+the bridge. The preload recognises any descriptor that points at
+`/dev/ttyUSB0`, not only the descriptor it inherited, because tools such as
+esptool open the node themselves. Without that, esptool's reset sequence
+disappears into the pty and the chip only ever resets when a finger presses
+EN.
+
+### Running unmodified tools
+
+Some tools insist on discovering a port instead of accepting a path.
+`lfa usb run` bridges the device and puts a small `sitecustomize.py` on
+`PYTHONPATH`, which appends the node to
+`serial.tools.list_ports.comports()`. pyserial-based programs therefore see
+`/dev/ttyUSB0` as if a kernel driver had created it:
+
+```sh
+lfa usb run -i temp-test-wireless --boot -- python3 lazy_esp.py flash app.bin
+lfa usb run -i temp-test-wireless -- esptool flash_id
+```
+
+`--boot` puts the chip in download mode first, so tools that begin with
+`esptool flash-id` detect the real chip instead of falling back to a generic
+board. The shim only adds the bridged node; it never hides real ports, and it
+does nothing when `LFA_USB_PORT` is unset.
+
+esptool 5.x (bundled by Lazy-ESP32 in its venv) opens the port with an
+exclusive `flock()`. proot refuses that on a pty, so the preload grants
+`flock`/`F_SETLK` for the bridged node — the bridge already owns the device.
+A shell that outlived its bridge no longer lists a phantom port either: the
+shim checks that the bridge descriptor is still open.
+
+### Tools a shell runs lose the device descriptor
+
+Python's `subprocess` closes every descriptor above 2 unless it is told not
+to, so a menu that shells out to `esptool` (Lazy-ESP32 does, with
+`shell=True`) starts that tool without the session's fd 9. The port would
+list and then fail to open, or vanish entirely.
+
+The bridge therefore publishes two paths, both inherited through the
+environment and both independent of descriptors:
+
+| Variable | Value | Purpose |
+| --- | --- | --- |
+| `LFA_USB_PTY` | `/dev/pts/N` | the pty behind `/dev/ttyUSB0`; the preload opens it again when fd 9 is gone |
+| `LFA_USB_LINES` | `…/run/lines-<pid>` | append-only DTR/RTS log used when the control pipe is gone |
+
+The preload reattaches on the next `open("/dev/ttyUSB0")`, recognises the
+resulting descriptor by its link target, and the bridge drains the line file
+on every loop pass. A grandchild can open the port, change DTR/RTS, and reset
+the chip exactly like the session shell.
+
+The preload also reports every `tcsetattr` through the same channel *before*
+forwarding it, so the CH343 moves at the moment the client changes the port
+instead of on the next poll. Bytes already read from USB are dropped at a
+switch: esptool flushes the port right after a rate change, and late
+old-rate data would corrupt the next packet.
+
+### Stub flash reads
+
+The bridge keeps an async bulk-IN URB outstanding for the whole session, so
+the CH343 is drained continuously at whatever rate the chip sends. The old
+loop used synchronous `USBDEVFS_BULK` reads with a 20 ms timeout; usbfs
+cancels a timed-out bulk transfer and discards the bytes it had collected.
+The esptool stub's 4 KB flash frames therefore arrived truncated and esptool
+reported `Invalid head of packet`. The async URB has no timeout and is
+resubmitted as soon as each completion is reaped.
+
+Stub `read_flash`/`read-flash` now reads 256 B, 4 KB, and 16 KB with the same
+SHA-256 as `--no-stub` at 115200, 460800, and 921600 baud, and 4 MB reads
+produce the same SHA-256 at all three rates. Lazy-ESP32's backup (option 6)
+reads its 8 MB image through the stub and verifies against those hashes (its
+flash-size check picks 8 MB because esptool prints `Embedded PSRAM 8MB`); no
+`--no-stub` workaround is needed. (The ROM loader still works for reads
+below `0x200000`; on this 16 MB board esptool 4.7's no-stub read stops there
+with a ROM CRC error.)
+
+### Re-enumeration keeps its descriptors
+
+During a reset a board can come back on a different bus/device number. The
+descriptor cache is therefore also searched by VID:PID when the exact path
+has no cached interfaces, so a re-plugged device is classified from its real
+descriptors instead of showing up as "unknown" until the next scan.
+
+### ESP32-S3 native USB
+
+ESP32-S3 devkits usually have two USB-C ports: one labelled `UART` behind a
+CH343/CP210x bridge, and one labelled `USB` wired to the chip's USB-JTAG/
+serial peripheral. The second one is the reliable flashing path. It
+enumerates as `303a:1001` ("Espressif USB JTAG/serial debug unit"), exposes a
+CDC interface that the same tty bridge claims, and esptool talks to it like a
+serial port. On the test phone, an ESP32-S3 (QFN56, 8 MB PSRAM, 16 MB
+flash) was identified and then flashed over that port with a sketch built
+for `esp32:esp32:esp32s3`:
+
+```sh
+lfa usb flash -i INSTANCE -- --before no_reset --no-stub \
+  write_flash 0x0     fw/rgb_fade.ino.bootloader.bin \
+              0x8000  fw/rgb_fade.ino.partitions.bin \
+              0x10000 fw/rgb_fade.ino.bin
+```
+
+esptool reported `Hash of data verified` for all three regions and the
+sketch ran after a reset. Prefer the split images over
+`<sketch>.ino.merged.bin`: the payload is only about 312 KB, so the split
+write is much faster and does not touch the rest of the 16 MB flash.
+
+Three board-level notes:
+
+- A CH343 `UART` port can enumerate and still deliver no usable bytes. A
+  115200 ESP32-S3 ROM log produced only one byte on that board, so treat a
+  syncing failure there as a reason to move the cable to the `USB` port, not
+  as proof that the bridge is broken.
+- Debian's `esptool` package (4.7.0) ships without the stub flasher JSON for
+  some targets. `--no-stub` works; alternatively fetch
+  `stub_flasher_32s3.json` from the matching upstream esptool tag into
+  `/usr/lib/python3/dist-packages/esptool/targets/stub_flasher/`.
+- With the stub loaded, that Debian build also failed mid-write with
+  `The chip stopped responding` and `Unable to verify flash chip connection`,
+  then reported `Stub is already running` on the next attempt. Recover the
+  chip by holding **BOOT** while tapping **EN**, then flash with `--before
+  no_reset --no-stub`; the ROM loader wrote every region successfully.
+
+### Both preloads compose
+
+A serial session loads two preloads: the bridge shim (`lfa-bridge-node.so`)
+and the USB shim (`lfa-usb-node.so`). Both interpose `open()`, so the bridge
+shim exports a weak `lfa_usb_open()` hook and calls it for paths it does not
+own. That keeps `/dev/ttyUSB0` and `/dev/bus/usb` visible even though the
+bridge shim is first in `LD_PRELOAD`. Without the hook, the first shim
+swallows the open and coreutils report "No such file or directory".
 
 ## Storage cards (SD, card readers, USB sticks)
 
@@ -574,7 +868,7 @@ Termux shells if you need two devices; `lfa usb watch` still shows all of them.
 | `Couldn't open device` / `USBDEVFS_CONTROL failed: Bad file descriptor` even though `FD` is set | a login shell marks inherited descriptors close-on-exec, so the device fd dies in every child. Fixed by the preload clearing the flag on `execve`; run `./install_linux.sh` → 12 after pulling |
 | Saving session output | redirect both streams, e.g. `lfa usb attach -- lsusb > log 2>&1`; Termux:API captures stdout in a pipe, so a session keeps it on the terminal unless both are redirected |
 | `lsusb -t` is empty | there is no root hub in the synthetic tree; use `lsusb` or `lsusb -v` |
-| `interface N is already claimed by a kernel driver` | Android bound `cdc_acm`/`usb-storage`. Unplug, use the native USB bootloader port, or a board without that driver |
+| `held by a kernel driver and this kernel refuses to detach it` | Android bound `cdc_acm`/`usb-storage` and the kernel denied the detach. Unplug, use the native USB bootloader port, root, or a board without that driver |
 | `esptool: command not found` | `lfa usb flash --install` |
 | Flashing stops at "connecting" | Hold BOOT while plugging in, or check that the bridge picked the right chip (`lfa-usb-tty` prints it) |
 | Device works in Termux but not in a plain guest shell | Use `lfa usb attach`; a shell started with `lfa shell` has no inherited descriptor |

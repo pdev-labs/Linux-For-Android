@@ -46,8 +46,96 @@ tag names, define the order. See the table at the bottom.
   listener is reported and never killed, and a failed engine switch rolls
   back to the stock server.
 
+- `lfa usb detect` searches the live list and identifies each device as
+  `serial`, `storage`, `libusb`, `adb`, or `unsupported` from its descriptors,
+  with `--json`, `--wait`, `--watch`, and `--scan`/`--no-scan`. `lfa usb run`
+  applies the decision to one command (`--dry-run`, `--json`, `--kind`,
+  `--baud`), and `lfa usb auto on` is an additive, opt-in session mode:
+  terminal sessions with a serial device get `/dev/ttyUSB0`, while storage,
+  adb, and unsupported devices are left unclaimed. `lfa usb list` now shows a
+  `[kind]` tag and JSON `kind`/`reason` fields. A `USB_DEVICE_<vid>:<pid>`
+  override wins over every heuristic. Espressif's own USB (`303a:1001`) is
+  reported as `serial (Espressif USB-JTAG serial)`.
+- `lfa usb boot` and `lfa usb reset` drive the board's EN/IO0 lines through
+  DTR/RTS, and `lfa usb flash` selects `--before usb_reset` for Espressif's
+  native USB (`303a:*`). On the CH343 this is verified end-to-end on the
+  phone: esptool resets the S3, detects it, runs the stub and reads the
+  flash with no button press. The chip's own USB port still needs a manual
+  BOOT+EN because its ROM ignores CDC line state. `--no-boot` and
+  `--no-reset` pass `--before/--after no_reset` for boards that are already
+  in the bootloader or should stay there.
+- `lfa usb run --boot -- CMD...` also exports a pyserial shim
+  (`sitecustomize.py`), so unmodified tools that enumerate ports — esptool,
+  Lazy-ESP32, PlatformIO — see the bridged `/dev/ttyUSB0` and detect the real
+  chip before flashing.
+
 ### Fixed
 
+- The CH343 bridge now programs the chip the way WCH's own driver does:
+  `CMD_C1` (`0xA1`) sets 8N1 plus the `fct`/`dvs` divisor and enables the
+  UART transceiver, and `CMD_C2` (`0xA4`) uses WCH's `0x20`/`0x40` DTR/RTS
+  mask. Without `CMD_C1` every request was ACKed but the UART stayed silent,
+  which looked like a board without auto-reset.
+- The relay kept the remainder of a bulk OUT transfer that timed out. It
+  used to drop it, so after one slow packet (esptool's sync) every later
+  frame never reached the chip.
+- A tool that a session shell spawns (`subprocess` closes every fd above 2,
+  so Lazy-ESP32's `shell=True` esptool ran without the port) now reattaches
+  through the pty path the bridge publishes; DTR/RTS reports fall back to an
+  append-only line file when the control pipe is gone.
+- The preload reports `tcsetattr` to the bridge before forwarding it (a
+  FIFO the bridge selects on), so the CH343 changes rate when the client
+  does instead of on the next poll. Bytes already read from USB are dropped
+  at the switch.
+- The USB tty bridge now drains bulk IN with a persistent async URB instead
+  of timed synchronous reads. usbfs cancelled a timed-out bulk read and
+  discarded the partial data, truncating the esptool stub's 4 KB flash
+  frames (`Invalid head of packet`). Stub flash reads now verify from 256 B
+  through 4 MB at 115200/460800/921600, and Lazy-ESP32's option 6 backup
+  reads its 8 MB image without a `--no-stub` workaround.
+- esptool 5.x opens the port with an exclusive `flock()`, and proot answers
+  `EACCES` on the bridged pty, so Lazy-ESP32 (which ships esptool 5.7 in its
+  venv) aborted with "Could not exclusively lock port". The preload now
+  grants `flock`/`F_SETLK` on the bridged node; the real device is already
+  owned by the bridge.
+- A shell that outlived its bridge no longer advertises a phantom
+  `/dev/ttyUSB0`: the shim checks that fd 9 is still open, and the preload
+  stops mapping the node once the descriptor is closed. pyserial now
+  reports "no port" instead of `EBADF` in a stale session.
+- The pyserial shim is staged at `/usr/local/lib/lfa-usb/python` instead of
+  `/tmp`: sessions use `--shared-tmp`, so a shim written into the rootfs
+  `/tmp` was hidden and esptool fell back to the UART reset sequence.
+- The pyserial shim no longer requires the `/dev/ttyUSB0` node to exist in
+  the guest: Android's `/dev` is read-only, so the bridge may be unable to
+  create it even though the preload maps the path. It now trusts the
+  session's `LFA_USB_TTY` marker.
+- The session preload only forwarded DTR/RTS for the descriptor it inherited.
+  A client that opens `/dev/ttyUSB0` itself (esptool, pyserial) got a new
+  descriptor, so its reset sequence vanished into the pty and only a manual
+  BOOT+EN press could reach the chip. The ioctl interposer now also matches
+  opened descriptors by resolving both the node and its pty target.
+- A board that re-enumerates after a reset is classified from descriptors
+  cached under its previous bus/device number (matched by VID:PID) instead of
+  showing as an unknown device until the next `lfa usb scan`.
+- `lfa usb tty` takes back a CDC interface from a bound kernel driver the
+  same way Android's USB Host API does: `USBDEVFS_DISCONNECT` wrapped in
+  `USBDEVFS_IOCTL`, then `USBDEVFS_CLAIMINTERFACE`, with the atomic
+  `USBDEVFS_DISCONNECT_CLAIM` as a fallback. The driver is asked to bind again
+  when the session ends. The bare `DISCONNECT` ioctl is not a usbfs request
+  and answers `ENOTTY`, which is why the earlier attempt failed.
+- The bridge and USB preloads compose. Both interpose `open()`, so the bridge
+  shim now hands unknown paths to a weak `lfa_usb_open()` exported by the USB
+  shim. Before this, a serial session with the bridge enabled reported
+  `/dev/ttyUSB0: No such file or directory` from `stty`, `head`, and any other
+  tool that used the shadowed symbol.
+- Session auto honours the launcher's `-i/--instance` even when it differs
+  from the saved `USB_INSTANCE`, and uses that instance's login user. Before,
+  `lfa shell -i ubuntu` could wrap the serial session as the other instance's
+  user and fail with "no user ... defined".
+- A USB session hook never leaves the user without a shell. The launcher
+  checks the live `termux-usb -l` list before using a cached device and
+  starts the guest normally when nothing is attached; if `termux-usb` fails
+  before the callback, it execs the original launcher too.
 - The Android CI harness reaches its host forward proxy through
   `adb reverse tcp:8899 tcp:8899` and `http://127.0.0.1:8899` instead of the
   emulator's `10.0.2.2` alias. Hosted images that cannot route the user-mode

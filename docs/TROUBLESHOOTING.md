@@ -1817,6 +1817,94 @@ shell user, not root, even when the proot guest shows root inside Linux.
 Gradle, the Studio debugger, Layout Inspector, and the profiler are not adb
 features and remain unavailable.
 
+**`lfa usb detect` says `unknown` or `no descriptors`.** The cached row has
+no interface list yet, which is normal for a vendor-specific device. Run
+`lfa usb scan -i NAME` once and accept Android's permission dialog; detection
+is then permission-free. `--no-scan` deliberately never claims the device.
+
+**`lfa usb run` refuses with `Several USB devices are attached`.** It will not
+guess. Pass `-d 001/002` (the path printed by `lfa usb detect`), or unplug the
+others. An interactive run offers a numbered choice; a scripted run exits 2.
+
+**`lfa usb run` picks the wrong view.** Check `lfa usb detect` first. A
+vendor-specific serial chip that is not in the UART table is reported as
+`libusb`; force it with `--kind serial`, or add
+`USB_DEVICE_<vid>:<pid>="serial"` to
+`~/.config/linux-for-android/usb.conf`.
+
+**`lfa usb auto on` is set but the session still has no `/dev/ttyUSB0`.**
+Only terminal sessions (`terminal-linux`, `lfa shell`) open the serial tty
+bridge; desktop sessions print the `lfa usb tty` command instead. Check
+`lfa usb auto status`, then start a new terminal (existing sessions are not
+modified). Android must still grant USB access to Termux once per device.
+
+**`lfa usb auto off` did not remove the libusb view.** That is intentional:
+`lfa usb auto` controls type detection only. `lfa usb disable` turns off the
+libusb automatic view installed by `lfa usb enable`.
+
+**`lfa usb tty` says `interface N is held by a kernel driver and could not be
+detached`.** Android's `cdc_acm` owns CDC-ACM interfaces. The bridge does what
+a USB Host app does: `USBDEVFS_DISCONNECT` wrapped in `USBDEVFS_IOCTL`, then
+`USBDEVFS_CLAIMINTERFACE`; if the vendor kernel denies that, it tries the
+atomic `USBDEVFS_DISCONNECT_CLAIM`. When both fail, Termux cannot take the
+interface without root. The CH343 (`1a86:55d3`) works on the Vivo test phone;
+if your kernel refuses, use a CH340/CP210x/FTDI adapter or root the phone to
+unbind `cdc_acm`. Mass storage is similar: Android mounts it, so read the
+mounted files instead of claiming it.
+
+**`esptool` says `Failed to get PID of a device on /dev/ttyUSB0`.** The node
+is a pty, so esptool cannot normally read a USB identity and falls back to its
+classic UART reset. The session ships a `sitecustomize.py` shim that
+advertises the bridged port with its real VID:PID, which is what makes
+esptool pick the USB-JTAG reset on `303a:*`. If the message appears, check
+that the shim was staged (`ls /usr/local/lib/lfa-usb/python` inside the
+guest) and that `PYTHONPATH` names it (`echo $PYTHONPATH`).
+
+**`lfa usb boot` prints `boot sequence sent` but the chip still waits for a
+finger.** The request reached the bridge, not necessarily the pins. Boards
+without EN/IO0 auto-reset transistors (and the ESP32-S3's own USB port, whose
+ROM loader ignores CDC line state) cannot be reset this way. Hold BOOT, tap
+EN, then flash with `--before no_reset`:
+
+```sh
+lfa usb flash -i INSTANCE -- --before no_reset --no-stub write_flash ...
+```
+
+Android also asks for USB permission again after that reset because the
+device re-enumerates on a new bus/device path. If `lfa usb boot` says
+`unknown bridge chip`, the descriptor has no CDC or UART interface: run
+`lfa usb scan` and check `lfa usb detect`.
+
+**A flash dies with `The chip stopped responding` or `Unable to verify flash
+chip connection`.** Debian's esptool 4.7.0 leaves the chip in its flasher
+stub after such a failure and then reports `Stub is already running` on the
+next run. Recover with BOOT+EN (or `lfa usb boot`), then flash with
+`lfa usb flash -- --no-stub write_flash ...` or use the ROM loader's split
+images. The bridge is not at fault here: the ROM mode writes and verifies
+the same regions.
+
+**`esptool` never syncs on an ESP32-S3.** Use the board's native **USB**
+port, not the `UART` port. The S3 USB-JTAG enumerates as `303a:1001`, and the
+same tty bridge drives it; the UART port's CH343 can enumerate yet deliver
+almost no bytes. If Debian's esptool fails with `FileNotFoundError:
+...stub_flasher_32s3.json`, add `--no-stub` (slower) or copy the JSON from
+the matching upstream esptool tag.
+
+**`stty: /dev/ttyUSB0: No such file or directory` inside a serial session.**
+The node is virtual: the USB preload maps `open("/dev/ttyUSB0")` to the pty.
+If the bridge preload (`lfa-bridge-node.so`) is loaded first, it must hand
+unknown paths to `lfa_usb_open()`; without that hook the first shim swallows
+the open. Update `lib/lfa-bridge-node.c` and `lib/lfa-usb-node.c` together
+and rebuild both prebuilts. `ls /dev/ttyUSB0` still fails by design because
+`/dev` is not writable and `stat` is not intercepted; tools that call
+`open()` work.
+
+**`lfa shell` prints `No such device.` instead of starting.** The session hook
+used to exec `termux-usb` with a cached device that had been unplugged. It now
+checks the live list first and starts the guest normally when nothing is
+attached. If you still see it, run `lfa usb detect` once to refresh the cache,
+or `lfa usb auto off` to disable the hook for that shell.
+
 ## Appendix A: command cheat sheet
 
 In Termux (host):

@@ -29,10 +29,23 @@ guest.setblocking(False)
 
 tty.claim = lambda fd, interface: None
 tty.release = lambda fd, interface: None
-tty.desc.control_transfer = lambda *args, **kwargs: b"\x02\x00"
+
+controls: list = []
+
+
+def fake_control(fd, request_type, request, value, index, data=b"", length=None):
+    controls.append((request, value))
+    return b"\x02\x00"
+
+
+tty.desc.control_transfer = fake_control
+
+
+out_attempts = 0
 
 
 def fake_bulk(fd, endpoint, data, timeout=100):
+    global out_attempts
     if endpoint & 0x80:
         size = data if isinstance(data, int) else len(data)
         try:
@@ -41,6 +54,11 @@ def fake_bulk(fd, endpoint, data, timeout=100):
             raise OSError(110, "timeout") from None
         return len(chunk), chunk
     if data:
+        # A real bulk OUT can time out between packets; the relay must keep
+        # the unsent remainder instead of dropping the frame.
+        out_attempts += 1
+        if out_attempts == 1:
+            raise OSError(110, "timeout")
         device.sendall(data)
     return len(data), b""
 
@@ -58,17 +76,69 @@ report = {
 }
 
 
+GRANDCHILD = """\
+import os, struct, sys
+node, result = sys.argv[1], sys.argv[2]
+# No fd 9 and no control pipe here: subprocess close_fds() drops exactly what
+# a menu that shells out to esptool loses. The pty path is the way back.
+with open(node, "wb", buffering=0) as fh:
+    fh.write(b".")
+with open(os.environ["LFA_USB_LINES"], "ab", buffering=0) as fh:
+    fh.write(b"s" + struct.pack("<i", 4))
+with open(result, "w", encoding="utf-8") as fh:
+    fh.write(os.environ.get("LFA_USB_PTY", "") + chr(10))
+"""
+
+CHILD = """\
+import os, struct, subprocess, sys
+node, result = sys.argv[1], sys.argv[2]
+with open(node, "wb", buffering=0) as fh:
+    fh.write(b"ping")
+with open(node, "rb", buffering=0) as fh:
+    data = fh.read(4)
+if data != b"ping":
+    print("plumbing: echo mismatch %r" % (data,), file=sys.stderr)
+    sys.exit(1)
+# Report DTR set and clear on the control pipe, exactly as the preload does
+# for esptool. Writing to the pty by mistake must fail the assertion below.
+ctl = int(os.environ["LFA_USB_TTY_CTL"])
+os.write(ctl, b"s" + struct.pack("<i", 2))
+os.write(ctl, b"c" + struct.pack("<i", 2))
+# A grandchild without the session descriptors must still reach the port and
+# report RTS through the line file.
+raised = subprocess.run([sys.executable, "-c", sys.argv[3], node, result],
+                        close_fds=True)
+if raised.returncode != 0:
+    sys.exit(raised.returncode)
+"""
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         node = os.path.join(tmp, "ttyUSB0")
-        command = ["/bin/sh", "-c",
-                   "printf ping > %s; dd if=%s bs=4 count=1 2>/dev/null"
-                   % (node, node)]
+        child = os.path.join(tmp, "child.py")
+        with open(child, "w", encoding="utf-8") as fh:
+            fh.write(CHILD)
+        result = os.path.join(tmp, "reattach.txt")
+        command = [sys.executable, child, node, result, GRANDCHILD]
         signal.alarm(30)
         rc = tty.serve(3, report, node, 115200, command)
         signal.alarm(0)
         if rc != 0:
             print("plumbing: bridge exited %d" % rc, file=sys.stderr)
+            return 1
+        line_states = [value for request, value in controls if request == 0x22]
+        # DTR set, DTR clear from the control pipe, then RTS from the
+        # grandchild's line-file report.
+        if line_states != [1, 0, 2]:
+            print("plumbing: line control not forwarded: %r" % (controls,),
+                  file=sys.stderr)
+            return 1
+        with open(result, encoding="utf-8") as fh:
+            pty = fh.read().strip()
+        if not pty.startswith("/dev/pts/"):
+            print("plumbing: grandchild had no usable pty path: %r" % (pty,),
+                  file=sys.stderr)
             return 1
     print("plumbing: ok")
     return 0

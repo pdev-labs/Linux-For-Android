@@ -1027,8 +1027,8 @@ OTGHELP
     echo "  Official pinned installer (review it first):"
     echo "    $LFA_ADB_OTG_INSTALL_URL"
     echo "  Commands:"
-    echo "    curl -fsSL $LFA_ADB_OTG_INSTALL_URL -o /tmp/termux-adb-install.sh"
-    echo "    bash /tmp/termux-adb-install.sh"
+    echo "    curl -fsSL $LFA_ADB_OTG_INSTALL_URL -o $PREFIX/tmp/termux-adb-install.sh"
+    echo "    bash $PREFIX/tmp/termux-adb-install.sh"
     echo "    pkg install -y termux-adb"
     echo ""
     if [ "$_install" != "1" ]; then

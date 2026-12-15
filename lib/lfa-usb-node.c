@@ -27,6 +27,11 @@
  *   LFA_USB_TTY="/dev/ttyUSB0"          serial node name
  *   LFA_USB_TTY_FD=9                    inherited pty slave descriptor
  *   LFA_USB_TTY_CTL=10                  pipe for DTR/RTS reports
+ *   LFA_USB_PTY="/dev/pts/7"            pty behind the node, for when a
+ *                                       descendant lost fd 9 (subprocess
+ *                                       closes every fd above 2)
+ *   LFA_USB_LINES=<fifo>                DTR/RTS and baud reports used when
+ *                                       the control pipe is gone
  */
 
 typedef unsigned long lfa_size_t;
@@ -36,13 +41,21 @@ extern long syscall(long number, ...);
 extern int *__errno_location(void);
 
 #define LFA_AT_FDCWD (-100)
+#define LFA_O_WRONLY 01
+#define LFA_O_RDWR 02
 #define LFA_O_CREAT 0100
+#define LFA_O_NOCTTY 0400
+#define LFA_O_APPEND 02000
+#define LFA_O_NONBLOCK 04000
 #define LFA_O_CLOEXEC 02000000
 #define LFA_EBADF 9
 #define LFA_SYSFS_MAGIC 0x62656572L
 #define LFA_MAX_DEV 16
 #define LFA_PATH_MAX 64
 
+#define LFA_TCSETS 0x5402
+#define LFA_TCSETSW 0x5403
+#define LFA_TCSETSF 0x5404
 #define LFA_TIOCMBIS 0x5416
 #define LFA_TIOCMBIC 0x5417
 #define LFA_TIOCMSET 0x5418
@@ -63,6 +76,7 @@ extern int *__errno_location(void);
 # define LFA_NR_statfs 137
 # define LFA_NR_statfs64 137
 # define LFA_NR_execve 59
+# define LFA_NR_flock 73
 #else
 # if defined(__aarch64__)
 #  define LFA_NR_openat 56
@@ -79,6 +93,7 @@ extern int *__errno_location(void);
 #  define LFA_NR_statfs 43
 #  define LFA_NR_statfs64 43
 #  define LFA_NR_execve 221
+#  define LFA_NR_flock 32
 # else
 #  if defined(__arm__)
 #   define LFA_NR_openat 322
@@ -95,6 +110,7 @@ extern int *__errno_location(void);
 #   define LFA_NR_statfs 99
 #   define LFA_NR_statfs64 266
 #   define LFA_NR_execve 11
+#   define LFA_NR_flock 143
 #  else
 #   if defined(__i386__)
 #    define LFA_NR_openat 295
@@ -111,6 +127,7 @@ extern int *__errno_location(void);
 #    define LFA_NR_statfs 99
 #    define LFA_NR_statfs64 268
 #    define LFA_NR_execve 11
+#    define LFA_NR_flock 143
 #   else
 #    error "lfa-usb-node: unsupported architecture"
 #   endif
@@ -128,6 +145,8 @@ static int lfa_map_count = -1;
 static int lfa_tty_fd = -1;
 static int lfa_tty_ctl = -1;
 static char lfa_tty_path[LFA_PATH_MAX];
+static char lfa_pty_path[LFA_PATH_MAX];
+static char lfa_lines_path[LFA_PATH_MAX];
 static int lfa_tty_parsed;
 static int lfa_tty_dups[64];
 static int lfa_tty_dup_count;
@@ -213,26 +232,50 @@ static void lfa_parse_map(void)
     }
 }
 
+static void lfa_copy_path(char *dst, const char *src)
+{
+    lfa_size_t i = 0;
+    dst[0] = 0;
+    if (!src || src[0] != '/') return;
+    while (src[i] && i < LFA_PATH_MAX - 1) {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = 0;
+}
+
 static void lfa_parse_tty(void)
 {
-    const char *path;
     lfa_tty_parsed = 1;
     lfa_tty_fd = -1;
     lfa_tty_ctl = -1;
     lfa_tty_path[0] = 0;
+    lfa_pty_path[0] = 0;
+    lfa_lines_path[0] = 0;
 
-    path = lfa_getenv("LFA_USB_TTY");
-    if (!path || path[0] != '/') return;
-    {
-        lfa_size_t i = 0;
-        while (path[i] && i < LFA_PATH_MAX - 1) {
-            lfa_tty_path[i] = path[i];
-            i++;
-        }
-        lfa_tty_path[i] = 0;
-    }
+    lfa_copy_path(lfa_tty_path, lfa_getenv("LFA_USB_TTY"));
+    if (!lfa_tty_path[0]) return;
     if (!lfa_atoi(lfa_getenv("LFA_USB_TTY_FD"), &lfa_tty_fd)) lfa_tty_fd = -1;
     if (!lfa_atoi(lfa_getenv("LFA_USB_TTY_CTL"), &lfa_tty_ctl)) lfa_tty_ctl = -1;
+    lfa_copy_path(lfa_pty_path, lfa_getenv("LFA_USB_PTY"));
+    lfa_copy_path(lfa_lines_path, lfa_getenv("LFA_USB_LINES"));
+}
+
+static void lfa_tty_remember(int fd);
+
+/* Python's subprocess closes every descriptor above 2, so a tool that the
+ * session shell shells out to (Lazy-ESP32 runs esptool that way) never sees
+ * fd 9. The pty outlives the descriptor: open it again by path. */
+static int lfa_reattach(void)
+{
+    long fd;
+    if (!lfa_pty_path[0]) return -1;
+    fd = syscall(LFA_NR_openat, LFA_AT_FDCWD, lfa_pty_path,
+                 LFA_O_RDWR | LFA_O_NOCTTY | LFA_O_NONBLOCK, 0);
+    if (fd < 0) return -1;
+    lfa_tty_fd = (int)fd;
+    lfa_tty_remember((int)fd);
+    return (int)fd;
 }
 
 static int lfa_find(const char *path)
@@ -240,7 +283,19 @@ static int lfa_find(const char *path)
     int i;
     if (!path || path[0] != '/') return -1;
     if (!lfa_tty_parsed) lfa_parse_tty();
-    if (lfa_tty_fd >= 0 && lfa_streq(path, lfa_tty_path)) return lfa_tty_fd;
+    if (lfa_tty_fd >= 0 && lfa_streq(path, lfa_tty_path)) {
+        /* A session can outlive its bridge: env still names fd 9 but the
+         * bridge closed it. Fall back to the pty path, then to the real
+         * open (ENOENT) instead of dup()ing a closed descriptor (EBADF). */
+        if (syscall(LFA_NR_fcntl, lfa_tty_fd, 1 /* F_GETFD */, 0) >= 0)
+            return lfa_tty_fd;
+        lfa_tty_fd = -1;
+        return lfa_reattach();
+    }
+    if (lfa_pty_path[0] && lfa_streq(path, lfa_pty_path)) {
+        int fd = lfa_reattach();
+        return fd;
+    }
     if (path[1] != 'd' || path[2] != 'e' || path[3] != 'v') return -1;
     if (lfa_map_count < 0) lfa_parse_map();
     for (i = 0; i < lfa_map_count; i++)
@@ -278,6 +333,31 @@ static int lfa_dup(int fd, int cloexec)
     return (int)r;
 }
 
+/* Resolve /proc/self/fd/N and /dev/ttyUSB0-style symlinks so a client that
+ * opens the node itself (esptool does) is still recognised. */
+static void lfa_fd_link(int fd, char *out, lfa_size_t cap)
+{
+    char proc[32];
+    long n;
+    int i = 0, value = fd, digits = 0;
+    const char *pre = "/proc/self/fd/";
+
+    out[0] = 0;
+    while (pre[i] && i < (int)sizeof(proc) - 1) { proc[i] = pre[i]; i++; }
+    if (fd == 0) { proc[i++] = '0'; digits = 1; }
+    else {
+        char tmp[12];
+        int j = 0;
+        while (value > 0) { tmp[j++] = (char)('0' + value % 10); value /= 10; }
+        while (j > 0) { proc[i++] = tmp[--j]; digits = 1; }
+    }
+    if (!digits || i >= (int)sizeof(proc) - 1) return;
+    proc[i] = 0;
+    n = syscall(LFA_NR_readlinkat, LFA_AT_FDCWD, proc, out, cap - 1);
+    if (n <= 0) { out[0] = 0; return; }
+    out[n] = 0;
+}
+
 static int lfa_is_tty_fd(int fd)
 {
     int i;
@@ -285,6 +365,37 @@ static int lfa_is_tty_fd(int fd)
     if (lfa_tty_fd >= 0 && fd == lfa_tty_fd) return 1;
     for (i = 0; i < lfa_tty_dup_count; i++)
         if (lfa_tty_dups[i] == fd) return 1;
+    return 0;
+}
+
+/* The bridge creates the node as a symlink to a pty, so compare the opened
+ * descriptor against both the node path and its target. */
+static int lfa_is_tty_fd_path(int fd)
+{
+    char link[LFA_PATH_MAX];
+    char target[LFA_PATH_MAX];
+    long n;
+
+    if (!lfa_tty_parsed) lfa_parse_tty();
+    if (lfa_tty_path[0] == 0) return 0;
+    lfa_fd_link(fd, link, sizeof(link));
+    if (link[0] == 0) return 0;
+    if (lfa_streq(link, lfa_tty_path)) {
+        lfa_tty_remember(fd);
+        return 1;
+    }
+    if (lfa_pty_path[0] && lfa_streq(link, lfa_pty_path)) {
+        lfa_tty_remember(fd);
+        return 1;
+    }
+    n = syscall(LFA_NR_readlinkat, LFA_AT_FDCWD, lfa_tty_path, target,
+                sizeof(target) - 1);
+    if (n <= 0) return 0;
+    target[n] = 0;
+    if (lfa_streq(link, target)) {
+        lfa_tty_remember(fd);
+        return 1;
+    }
     return 0;
 }
 
@@ -326,10 +437,21 @@ static int lfa_is_sys_fd(int fd)
 /* open() interception                                                 */
 /* ------------------------------------------------------------------ */
 
-static int lfa_open_common(int dirfd, const char *path, int flags, int mode)
+/* The bridge preload may be first in LD_PRELOAD. It calls this helper so
+ * both shims compose instead of the first one swallowing the path.
+ * Returns -2 when this shim does not own the path. */
+int lfa_usb_open(int dirfd, const char *path, int flags, int mode)
 {
     int fd = lfa_find(path);
     if (fd >= 0) return lfa_dup(fd, flags & LFA_O_CLOEXEC);
+    (void)dirfd;
+    return -2;
+}
+
+static int lfa_open_common(int dirfd, const char *path, int flags, int mode)
+{
+    int fd = lfa_usb_open(dirfd, path, flags, mode);
+    if (fd != -2) return fd;
     return (int)syscall(LFA_NR_openat, dirfd, path, flags, mode);
 }
 
@@ -514,16 +636,123 @@ void *udev_monitor_unref(void *mon) { (void)mon; return 0; }
 /* ioctl: forward everything, report DTR/RTS changes on the tty         */
 /* ------------------------------------------------------------------ */
 
+/* termios c_cflag speed bits (CBAUD) to a rate, so the bridge can move the
+ * chip before the client starts talking at the new rate. */
+static int lfa_baud_flag(unsigned int bits)
+{
+    switch (bits & 0x100F) {
+    case 0x0001: return 50;
+    case 0x0002: return 75;
+    case 0x0003: return 110;
+    case 0x0004: return 134;
+    case 0x0005: return 150;
+    case 0x0006: return 200;
+    case 0x0007: return 300;
+    case 0x0008: return 600;
+    case 0x0009: return 1200;
+    case 0x000A: return 1800;
+    case 0x000B: return 2400;
+    case 0x000C: return 4800;
+    case 0x000D: return 9600;
+    case 0x000E: return 19200;
+    case 0x000F: return 38400;
+    case 0x1001: return 57600;
+    case 0x1002: return 115200;
+    case 0x1003: return 230400;
+    case 0x1004: return 460800;
+    case 0x1005: return 500000;
+    case 0x1006: return 576000;
+    case 0x1007: return 921600;
+    case 0x1008: return 1000000;
+    case 0x1009: return 1152000;
+    case 0x100A: return 1500000;
+    case 0x100B: return 2000000;
+    case 0x100C: return 2500000;
+    case 0x100D: return 3000000;
+    case 0x100E: return 3500000;
+    case 0x100F: return 4000000;
+    default: return 0;
+    }
+}
+
+static void lfa_report_lines(int op, int bits);
+
+/* Report the speed a termios structure asks for, if it names our tty. */
+static void lfa_report_termios(int fd, const void *termios_p)
+{
+    int rate;
+    if (!termios_p) return;
+    if (!(lfa_is_tty_fd(fd) || lfa_is_tty_fd_path(fd))) return;
+    rate = lfa_baud_flag(*(const unsigned int *)((const char *)termios_p + 8));
+    if (rate > 0) lfa_report_lines('b', rate);
+}
+
 static void lfa_report_lines(int op, int bits)
 {
     char msg[5];
-    if (lfa_tty_ctl < 0) return;
+    long fd;
     msg[0] = (char)op;
     msg[1] = (char)(bits & 0xFF);
     msg[2] = (char)((bits >> 8) & 0xFF);
     msg[3] = (char)((bits >> 16) & 0xFF);
     msg[4] = (char)((bits >> 24) & 0xFF);
-    syscall(LFA_NR_write, lfa_tty_ctl, msg, sizeof(msg));
+    if (lfa_tty_ctl >= 0 &&
+        syscall(LFA_NR_fcntl, lfa_tty_ctl, 1 /* F_GETFD */, 0) >= 0) {
+        syscall(LFA_NR_write, lfa_tty_ctl, msg, sizeof(msg));
+        return;
+    }
+    /* The bridge selects on this FIFO, so a process without the control
+     * pipe still drives DTR/RTS and baud changes at once. O_RDWR keeps a
+     * reader on our own end, so a dead bridge cannot raise SIGPIPE. */
+    if (!lfa_lines_path[0]) return;
+    fd = syscall(LFA_NR_openat, LFA_AT_FDCWD, lfa_lines_path,
+                 LFA_O_RDWR | LFA_O_NONBLOCK, 0);
+    if (fd < 0) return;
+    syscall(LFA_NR_write, (int)fd, msg, sizeof(msg));
+    syscall(LFA_NR_close, (int)fd);
+}
+
+/* esptool 5.x takes an exclusive flock() on the port. Real devices accept
+ * it; proot refuses it on the bridged pty, which looks like "Permission
+ * denied" and aborts the flash. The bridge already owns the device, so a
+ * lock on our node is a no-op. */
+int flock(int fd, int operation)
+{
+    if (lfa_is_tty_fd(fd) || lfa_is_tty_fd_path(fd))
+        return 0;
+    return (int)syscall(LFA_NR_flock, fd, operation);
+}
+
+/* pyserial/esptool 5.x may take a POSIX record lock (F_SETLK) instead of
+ * flock(); proot reports EACCES on the bridged pty. Treat both as granted
+ * for our node and forward everything else. */
+int fcntl(int fd, int cmd, ...)
+{
+    __builtin_va_list ap;
+    void *arg;
+
+    __builtin_va_start(ap, cmd);
+    arg = __builtin_va_arg(ap, void *);
+    __builtin_va_end(ap);
+
+    if ((cmd == 6 || cmd == 7) &&      /* F_SETLK / F_SETLKW */
+        (lfa_is_tty_fd(fd) || lfa_is_tty_fd_path(fd)))
+        return 0;
+    return (int)syscall(LFA_NR_fcntl, fd, cmd, arg);
+}
+
+int tcsetattr(int fd, int optional_actions, const void *termios_p)
+{
+    unsigned long request;
+    if (optional_actions == 0) request = LFA_TCSETS;        /* TCSANOW */
+    else if (optional_actions == 1) request = LFA_TCSETSW;  /* TCSADRAIN */
+    else if (optional_actions == 2) request = LFA_TCSETSF;  /* TCSAFLUSH */
+    else {
+        *__errno_location() = 22;                           /* EINVAL */
+        return -1;
+    }
+    lfa_report_termios(fd, termios_p);
+    return (int)syscall(LFA_NR_ioctl, fd, request, termios_p);
 }
 
 int ioctl(int fd, unsigned long request, ...)
@@ -534,8 +763,20 @@ int ioctl(int fd, unsigned long request, ...)
     arg = __builtin_va_arg(ap, void *);
     __builtin_va_end(ap);
 
-    if (lfa_is_tty_fd(fd) && arg) {
-        int bits = *(int *)arg;
+    /* Report a new rate before the termios change lands: the chip and the
+     * bridge must both be at the new rate before esptool's next frame. The
+     * poll in the bridge is only a fallback for odd clients. */
+    if ((request == LFA_TCSETS || request == LFA_TCSETSW ||
+         request == LFA_TCSETSF) && (lfa_size_t)arg > 0x10000)
+        lfa_report_termios(fd, arg);
+
+    if ((lfa_is_tty_fd(fd) || lfa_is_tty_fd_path(fd)) && arg) {
+        /* Python's fcntl.ioctl(fd, TIOCMBIS, bits) passes the value, C
+         * callers pass a pointer. Real pointers are never this small, so a
+         * small "pointer" is the line mask itself; dereferencing it would
+         * fault in the Python case. */
+        int bits = ((lfa_size_t)arg > 0x10000) ? *(int *)arg
+                                               : (int)(lfa_size_t)arg;
         if (request == LFA_TIOCMBIS) {
             lfa_lines |= bits;
             lfa_report_lines('s', bits);

@@ -1,6 +1,6 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=1283 FAIL=0`.
+> Current development suite: `PASS=1370 FAIL=0`.
 
 ## adb control, 2026-12-10
 
@@ -11,7 +11,7 @@ real device; do not claim them before that run.
 
 | Check | Result |
 |---|---|
-| Host suite (`./tests/test-all.sh`) | `PASS=1283 FAIL=0` |
+| Host suite (`./tests/test-all.sh`) | `PASS=1370 FAIL=0` |
 | Pairing | six-digit code accepted; invalid port and code rejected with exit 2 |
 | Saved state | host, connect port, serial, and flags in `~/.config/lfa/adb.conf`, mode 0600 in a 0700 directory; code never written |
 | Connect/reconnect | saved port works twice; reconnect after the device file disappears; mDNS fallback |
@@ -35,6 +35,70 @@ Debian bullseye/bookworm/trixie and Ubuntu 22.04/24.04 packages all report adb
 1.0.41, so their `ADB_SERVER_VERSION` is 41. A 1.0.40 client compares against
 41, kills the Termux server, and then fails to start a replacement on a remote
 socket. That is why `guest on` refuses it.
+
+## USB device detection, 2026-12-12
+
+Host verification of `lfa usb detect`, `lfa usb run`, and the opt-in session
+auto mode. Termux:API is faked and the descriptor rows are fixtures
+(CH343 CDC, CP210x, FTDI, CH340, mass storage, HID, ADB, hub, audio, an
+unknown vendor device, and a storage+CDC composite), so the classifier and
+its precedence are exercised without hardware.
+
+| Check | Result |
+|---|---|
+| Host suite (`./tests/test-all.sh`) | `PASS=1370 FAIL=0` |
+| Detection | each fixture is classified as `serial`, `storage`, `libusb`, `adb`, `unsupported`, or `unknown`; `--json` carries `kind`, `reason`, `suggest`, and `verified` |
+| Precedence | adb interface before storage; mass storage before CDC; vendor UART table before raw CDC; composite storage+CDC reported as storage |
+| Honesty | unknown vendor without interfaces stays `unknown` and asks for `lfa usb scan`; `--no-scan` never claims a descriptor; `verified` is false without an interface list |
+| Overrides | `USB_DEVICE_<vid>:<pid>` wins over every heuristic and reports the override |
+| `run` dispatch | serial prints the tty command with baud; storage prints the guest login; adb, unsupported, and unknown exit 3 with the right next command; `--kind` forces a view; `--dry-run`/`--json` print without executing |
+| Multi-device | an interactive run prompts; a non-interactive run lists the devices and exits 2 instead of guessing |
+| Instance policy | a missing instance is refused with the `-i NAME` hint; a saved instance is reused |
+| Session auto | `auto on` persists `USB_TYPE_MODE=session`, the instance, and the baud, leaves the `lfa usb enable` opt-in alone, and installs the launcher hook; `auto off` returns to libusb-only behavior; `auto status` shows mode, instance, baud, overrides, and the last decision |
+| List | `lfa usb list` adds a `[kind]` tag and JSON `kind`/`reason`; the human list accepts short `BUS/DEV` |
+| Failure paths | no device prints the permission/hotplug hints and exits 2; a stale or absent `getprop` warning goes to stderr so `--json` stays parseable |
+| Session fallback | **verified on the phone**: with the CH343 unplugged, the launcher printed `no device is attached; starting without USB.` and the Debian shell started; a `termux-usb` failure before the callback also fell back to the launcher instead of ending the session |
+| Real USB hardware | **serial path verified** on the Vivo (Android 16) with the CH343 (`1a86:55d3`, CDC `02/02/01`): `lfa usb detect` reports `serial`; the tty bridge detaches `cdc_acm` from interface 0 with `USBDEVFS_DISCONNECT` inside `USBDEVFS_IOCTL`, picks bulk `82/02`, and `stty -F /dev/ttyUSB0 115200 raw` succeeds inside the guest in a normal login session. A reset during a read returned 2 bytes, and esptool 4.7.0 in the guest opens `/dev/ttyUSB0` and sends its sync. The attached ESP32-S3 did not answer the sync, and its 115200 ROM log produced only 1 byte after a manual EN reset, so the CH343 UART path on that board is still unconfirmed. The S3 native USB port is the next hardware check; that is a board-level issue, not a bridge failure |
+| Preload composition | the bridge and USB shims both interpose `open()`; the bridge shim calls the weak `lfa_usb_open()` hook. Without it, `stty`/`head` failed with `No such file or directory` while `bash`'s redirection worked |
+| ESP32-S3 native USB | **verified** on the Vivo with an ESP32-S3 (QFN56 rev v0.2, 8 MB PSRAM, 16 MB flash): the `USB` port enumerates as `303a:1001`, the tty bridge claims its CDC interface, and esptool 4.7.0 detects the chip, reads the MAC, and reports the flash size in both stub and `--no-stub` modes |
+| ESP32-S3 flash | **verified**: `lfa usb flash` wrote an Arduino sketch built for `esp32:esp32:esp32s3` (bootloader at `0x0`, partition table at `0x8000`, app at `0x10000`) with `--no-stub write_flash`; esptool verified the hash of all three regions and the sketch ran after a reset |
+
+## USB reset, pyserial shim, and VID:PID cache, 2026-12-14
+
+Hardware run on the same Vivo phone with the CH343 (`1a86:55d3`) and the
+ESP32-S3 native USB (`303a:1001`). The bridge is the pty relay, so these
+checks exercise real bulk transfers and real control requests.
+
+| Check | Result |
+| --- | --- |
+| pyserial shim delivery | **verified**: staged at `/usr/local/lib/lfa-usb/python` (rootfs `/tmp` was hidden by `--shared-tmp`); esptool 4.7.0 stops printing `Failed to get PID of a device on /dev/ttyUSB0` and selects the USB-JTAG reset from the advertised `303a:1001` |
+| Shim without a node | host test: the shim advertises the bridged port when the session sets `LFA_USB_TTY`, even if Android's read-only `/dev` has no node |
+| CH343 line control | **verified**: `CMD_C1` (`0xA1`, `wValue=0xC38C`, `wIndex=fct/dvs`) enables the UART and sets 115200; `CMD_C2` (`0xA4`) uses WCH's `0x20`/`0x40` mask. A reset now prints `ESP-ROM:esp32s3-20210327` on the COM port |
+| No-button flashing | **verified end-to-end** over the CH343: `esptool flash_id` (default reset) detected the S3, uploaded and ran the stub, read the 16 MB flash and did `Hard resetting via RTS pin` — no BOOT/EN press |
+| Native-USB reset | **not possible on this board**: on `303a:1001` neither `--before usb_reset`, nor `lfa usb boot`, nor a 1200-baud touch (with DTR asserted or released) moves the ROM loader; the same reset works on the CH343 port |
+| Relay remainder | plumbing test fails a bulk OUT once; the relay retries the unsent bytes instead of dropping the frame (regression for esptool's sync being written once and lost) |
+| Re-enumeration | after a manual reset the device moves to a new `/dev/bus/usb` path (`001/005` → `001/008`) and Android asks for permission again; classification still resolves from the VID:PID cache |
+
+## Lazy-ESP32 compatibility, 2026-12-15
+
+Lazy-ESP32 runs in the `ubuntu` container with its own esptool 5.7 in a venv
+and shells out to it with `subprocess`. Python's `subprocess` closes every
+descriptor above 2, so the session's fd 9 and control pipe never reach that
+tool. The bridge now publishes the pty path and a line-report file instead.
+
+| Check | Result |
+| --- | --- |
+| Nested tool, no inherited fd | **verified on the phone** in `temp-test-wireless`: `python3 -c 'subprocess.run(["esptool", …])'` detected the ESP32-S3, uploaded the stub, read the 16 MB flash and printed `Hard resetting via RTS pin` |
+| Lazy-ESP32 esptool 5.7 | **verified**: `lfa usb run -i ubuntu -- .venv/bin/python3 -m esptool … flash-id` reads the flash info and hard-resets; esptool 5.x's exclusive `flock()` no longer aborts with `Permission denied` |
+| Baud matrix, `flash_id` and a 256-byte read | **verified** at 115200, 230400, 460800 and 921600 after the baud poll moved from 200 ms to 20 ms; 5/5 `flash-id` at 460800 with esptool 4.7 and 5/5 with 5.7 |
+| esptool stub flash reads | **verified on the phone** over the CH343: 256 B, 4 KB, and 16 KB reads match a `--no-stub` SHA-256 at 115200, 460800, and 921600 baud, and 4 MB reads produce the same SHA-256 at all three rates. Synchronous timed USB reads were cancelling and dropping partial packets; the bridge now keeps an async bulk-IN URB outstanding. A single 4 MB `--no-stub` read stops at the 2 MB boundary with a ROM CRC error; smaller no-stub reads and all stub reads verify |
+| Lazy-ESP32 backup (option 6) | **verified**: `lazy_esp.py` option 6 reads through the esptool stub at 460800 into `backup_esp32_*.bin`; the saved image's 16 KB app slice (`af50f70d…`) and 4 MB slice at `0x10000` (`6e2d76a6…`) match the reference SHA-256 values. Lazy picks 8 MB because its size check matches esptool's `Embedded PSRAM 8MB` line (Lazy itself was not modified) |
+| Board recovery | **verified**: after Lazy's factory reset erased the flash and stopped at the missing `arduino-cli`, the sketch was restored with `esptool --no-stub write_flash` (bootloader/partitions/app, `Hash of data verified`) |
+| `arduino-cli` missing | Lazy's factory reset step 2 shells out to `arduino-cli`, which was not installed in the `ubuntu` container (the ESP32 core 4.0.0 was, 6.6 GB), so the step failed with exit 127. Installed `arduino-cli 1.6.0` into `~/.local/bin` and linked it into `/usr/local/bin`, because the session's `PATH` has no `~/.local/bin` |
+| Factory reset, end to end | **verified** with Lazy-ESP32's own menu: `erase-flash` at 460800 (50 s), then `arduino-cli compile --clean --upload` wrote bootloader, partitions, `boot_app0` and app at 921600, every region `Hash of data verified`, then `erase_region` cleared NVS/OTA. The stub writes, reads and erases at 460800/921600 are fine |
+| Grandchild reattach | plumbing test: a `close_fds=True` grandchild opens the published pty and its RTS report reaches the chip's control request (`[1, 0, 2]`) |
+| Stale session | host test: with the bridge descriptor closed and no pty path, the shim lists no port instead of advertising one that opens with `EBADF` |
+| Stale device cache | observed on the phone: after the board re-enumerated (`001/005` → `001/002`) `lfa usb run` reported no visible device until `lfa usb refresh`; the next session used the new path |
 
 ## USB bridge, 2026-11-18
 

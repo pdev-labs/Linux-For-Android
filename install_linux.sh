@@ -62,6 +62,13 @@ if [ -f "$LFA_DIR/lib/lfa-adb.sh" ]; then
     . "$LFA_DIR/lib/lfa-adb.sh"
 fi
 
+# USB device classification (`lfa usb detect`, `run`, `auto`). Definitions
+# only; the USB bridge constants are resolved when a command runs.
+if [ -f "$LFA_DIR/lib/lfa-usb-classify.sh" ]; then
+    # shellcheck source=lib/lfa-usb-classify.sh
+    . "$LFA_DIR/lib/lfa-usb-classify.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -436,8 +443,8 @@ detect_environment() {
     # so script syntax can still be tested, but say so instead of silently
     # behaving differently.
     if [ "$ANDROID_SDK" = "0" ] && [ "${LFA_SDK_WARNED:-0}" != "1" ]; then
-        echo "[!] Could not read the Android version (getprop unavailable)."
-        echo "    Legacy-device handling is disabled for this run."
+        echo "[!] Could not read the Android version (getprop unavailable)." >&2
+        echo "    Legacy-device handling is disabled for this run." >&2
         LFA_SDK_WARNED=1
     fi
 
@@ -3043,6 +3050,8 @@ Usage: lfa usb <command> [options]
   status                   show Termux:API, USB host, bridge, and shim state
   list | ls | l [--json]   list real devices visible through Termux:API
   refresh | rf             re-read `termux-usb -l` and rebuild the guest view
+  detect | det [DEV]       search and identify: serial, storage, libusb, adb
+                           (--json, --wait, --watch, --scan/--no-scan)
   scan | sc [DEV...]       request permission and read real descriptors
   storage | sdcard [--json]
                            list storage cards Android exposes to apps
@@ -3058,11 +3067,17 @@ Usage: lfa usb <command> [options]
                            (short: at)
   tty [DEV] [-- CMD...]    open a session with /dev/ttyUSB0 (serial bridge)
                            (short: t)
+  run [DEV] -- CMD...      classify, then run CMD with tty/attach/storage
+                           (--dry-run, --json, --kind K)
   exec DEV -- COMMAND...   run COMMAND with the raw USB fd (no preload)
                            (short: x)
   flash | fl [--install] ARGS
                            flash ESP32/ESP8266 with esptool in the guest
-  auto | au                used by the launchers; not needed by hand
+  boot [DEV]               put an ESP32 in download mode over USB (no buttons)
+  reset | rst [DEV]        reset an ESP32 and run the installed firmware
+  run ... --boot -- CMD    serial: boot first, then run CMD with the
+                           pyserial shim so esptool/Lazy-ESP32 auto-detect
+  auto | au on|off|status  opt-in: classify at session start
   help | -h                show this help
 
 DEV is /dev/bus/usb/001/002, 001/002, or 001:002. The device path is exactly
@@ -3078,6 +3093,10 @@ Examples:
   lfa usb scan
   lfa usb enable -i ubuntu        # once: helpers and automatic mode
   lfa desktop -i ubuntu-5623      # USB already inside; no attach needed
+  lfa usb detect                  # what is plugged in, and what to use
+  lfa usb detect --json
+  lfa usb run -- python3 tool.py  # auto-select the view for one command
+  lfa usb auto on -i ubuntu       # classify at session start
   lfa usb attach                  # shell with a real /dev/bus/usb + sysfs
   lfa usb attach 001/002 -- lsusb -v
   lfa usb tty                     # shell with /dev/ttyUSB0
@@ -3116,7 +3135,7 @@ USBHELP
 }
 
 lfa_usb_list() {
-    local _json=0 _unknown=0 _shown=0 _row _b _d
+    local _json=0 _unknown=0 _shown=0 _row _b _d _line _kind _reason
     while [ $# -gt 0 ]; do
         case "$1" in
             -j|--json) _json=1; shift ;;
@@ -3155,16 +3174,23 @@ lfa_usb_list() {
             _ser="$(printf '%s' "$_row" | cut -f12)"
             _ifaces="$(printf '%s' "$_row" | cut -f13)"
             _src="$(printf '%s' "$_row" | cut -f14)"
+            _kind="unknown"; _reason=""
+            if declare -F lfa_usb_classify >/dev/null 2>&1; then
+                lfa_usb_classify "$_path"
+                _kind="${USB_KIND:-unknown}"
+                _reason="${USB_REASON:-}"
+            fi
             [ "$_first" = "1" ] || printf ','
             _first=0
-            printf '{"bus":"%s","dev":"%s","path":"%s","vid":"%s","pid":"%s","usb_version":"%s","class":"%s","subclass":"%s","protocol":"%s","manufacturer":"%s","product":"%s","serial":"%s","interfaces":"%s","source":"%s"}' \
+            printf '{"bus":"%s","dev":"%s","path":"%s","vid":"%s","pid":"%s","usb_version":"%s","class":"%s","subclass":"%s","protocol":"%s","manufacturer":"%s","product":"%s","serial":"%s","interfaces":"%s","source":"%s","kind":"%s","reason":"%s"}' \
                 "$(lfa_usb_json_escape "$_b")" "$(lfa_usb_json_escape "$_d")" \
                 "$(lfa_usb_json_escape "$_path")" "$(lfa_usb_json_escape "$_vid")" \
                 "$(lfa_usb_json_escape "$_pid")" "$(lfa_usb_json_escape "$_ver")" \
                 "$(lfa_usb_json_escape "$_cls")" "$(lfa_usb_json_escape "$_sub")" \
                 "$(lfa_usb_json_escape "$_proto")" "$(lfa_usb_json_escape "$_man")" \
                 "$(lfa_usb_json_escape "$_prod")" "$(lfa_usb_json_escape "$_ser")" \
-                "$(lfa_usb_json_escape "$_ifaces")" "$(lfa_usb_json_escape "$_src")"
+                "$(lfa_usb_json_escape "$_ifaces")" "$(lfa_usb_json_escape "$_src")" \
+                "$(lfa_usb_json_escape "$_kind")" "$(lfa_usb_json_escape "$_reason")"
         done < "$LFA_USB_BRIDGE/devices.tsv"
         printf ']\n'
         return 0
@@ -3174,7 +3200,14 @@ lfa_usb_list() {
         _b="$(printf '%s' "$_row" | cut -f1)"
         _d="$(printf '%s' "$_row" | cut -f2)"
         [ -n "$_b" ] && [ -n "$_d" ] || continue
-        lfa_usb_line_for "$_b" "$_d" || true
+        _line="$(lfa_usb_line_for "$_b" "$_d" 2>/dev/null || true)"
+        [ -n "$_line" ] || _line="/dev/bus/usb/$_b/$_d"
+        if declare -F lfa_usb_classify >/dev/null 2>&1; then
+            lfa_usb_classify "$(lfa_usb_normalize_dev "$_b/$_d")"
+            printf '%s [%s]\n' "$_line" "${USB_KIND:-unknown}"
+        else
+            printf '%s\n' "$_line"
+        fi
         _shown=$((_shown + 1))
         [ -n "$(printf '%s' "$_row" | cut -f4)" ] || _unknown=$((_unknown + 1))
     done < "$LFA_USB_BRIDGE/devices.tsv"
@@ -3193,6 +3226,7 @@ lfa_usb_status() {
     local _api="missing" _app="not detected" _host _count=0 _described=0
     local _inst _shims="not enabled" _last="never" _fd_now="no" _root=""
     local _export="no" _refresh="no" _preload="not installed" _arch="unknown"
+    local _type_mode _last_kind _last_dev
     lfa_usb_api_ok && _api="installed"
     lfa_android_pm_has 'com.termux.api' && _app="installed"
     lfa_usb_export_ok && _export="yes"
@@ -3235,6 +3269,14 @@ lfa_usb_status() {
     echo "  bridge directory:   $LFA_USB_BRIDGE"
     echo "  guest helpers:      $_shims"
     echo "  automatic mode:     $(lfa_usb_conf_get USB_AUTO | grep -qx 1 && echo "on (sessions get the device)" || echo "off")"
+    _type_mode="$(lfa_usb_conf_get USB_TYPE_MODE)"
+    [ -n "$_type_mode" ] || _type_mode=off
+    echo "  type detection:     $_type_mode (lfa usb auto on|off)"
+    if [ -r "$LFA_USB_BRIDGE/last-decision.env" ]; then
+        _last_kind="$(sed -n 's/^USB_LAST_KIND="\(.*\)"$/\1/p' "$LFA_USB_BRIDGE/last-decision.env" 2>/dev/null | tail -n1)"
+        _last_dev="$(sed -n 's/^USB_LAST_DEVICE="\(.*\)"$/\1/p' "$LFA_USB_BRIDGE/last-decision.env" 2>/dev/null | tail -n1)"
+        [ -n "$_last_kind" ] && echo "  last decision:      $_last_kind${_last_dev:+ ($_last_dev)}"
+    fi
     _vols="$(lfa_usb_storage_rows 2>/dev/null)"
     if [ -n "$_vols" ]; then
         echo "  storage cards:      $(printf '%s\n' "$_vols" | awk -F '\t' '{ printf "%s%s (%s, %s)", (n++ ? ", " : ""), $1, $3, $6 }') -> /mnt/card"
@@ -3357,14 +3399,16 @@ lfa_usb_scan() {
             *) _devs+=("$1"); shift ;;
         esac
     done
-    lfa_usb_api_ok || {
-        echo "[!] termux-usb is not installed. Run: lfa android install" >&2
-        return 1
-    }
-    if ! lfa_usb_export_ok; then
-        echo "[!] This termux-api cannot export a USB descriptor (-E)." >&2
-        echo "    Update it first: pkg upgrade termux-api" >&2
-        return 1
+    if [ -z "$_fd" ]; then
+        lfa_usb_api_ok || {
+            echo "[!] termux-usb is not installed. Run: lfa android install" >&2
+            return 1
+        }
+        if ! lfa_usb_export_ok; then
+            echo "[!] This termux-api cannot export a USB descriptor (-E)." >&2
+            echo "    Update it first: pkg upgrade termux-api" >&2
+            return 1
+        fi
     fi
     lfa_usb_pick_instance "$_inst" || return 1
     _id="$INSTANCE_NAME"
@@ -3897,14 +3941,16 @@ lfa_usb_exec() {
         echo "Usage: lfa usb exec DEV -- COMMAND..." >&2
         return 2
     }
-    lfa_usb_api_ok || {
-        echo "[!] termux-usb is not installed. Run: lfa android install" >&2
-        return 1
-    }
-    if ! lfa_usb_export_ok; then
-        echo "[!] This termux-api cannot export a USB descriptor (-E)." >&2
-        echo "    Update it first: pkg upgrade termux-api" >&2
-        return 1
+    if [ -z "$_fd" ]; then
+        lfa_usb_api_ok || {
+            echo "[!] termux-usb is not installed. Run: lfa android install" >&2
+            return 1
+        }
+        if ! lfa_usb_export_ok; then
+            echo "[!] This termux-api cannot export a USB descriptor (-E)." >&2
+            echo "    Update it first: pkg upgrade termux-api" >&2
+            return 1
+        fi
     fi
     lfa_usb_pick_instance "$_inst" || return 1
     _id="$INSTANCE_NAME"
@@ -3967,6 +4013,10 @@ lfa_usb_print_changes() {  # $1 old list, $2 new list
         _dev="$(lfa_usb_pad3 "${_bd##* }")"
         _line="$(lfa_usb_line_for "$_bus" "$_dev" 2>/dev/null || true)"
         [ -n "$_line" ] || _line="$_path"
+        if declare -F lfa_usb_classify >/dev/null 2>&1; then
+            lfa_usb_classify "$_path" 2>/dev/null || true
+            [ -n "${USB_KIND:-}" ] && [ "$USB_KIND" != "unknown" ] &&                 _line="$_line [$USB_KIND]"
+        fi
         echo "[+] $_line"
         printf '%s added %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$_path" \
             >> "$LFA_USB_BRIDGE/events.log" 2>/dev/null || true
@@ -4043,6 +4093,8 @@ LFA_USB_TTY_SRC="$LFA_DIR/lib/lfa-usb-tty.py"
 LFA_USB_BUILD="$LFA_USB_CACHE/build"
 LFA_USB_SHIM_GUEST="/usr/local/lib/lfa-usb-node.so"
 LFA_USB_TTY_GUEST="/usr/local/libexec/lfa-usb-tty.py"
+LFA_USB_PY_GUEST="/usr/local/lib/lfa-usb/python"
+LFA_USB_PY_SRC="$LFA_DIR/lib/python/sitecustomize.py"
 
 lfa_usb_elf_arch() {  # $1 = rootfs; prints aarch64, arm, x86_64, i386, unknown
     local _root="$1" _elf _class _lo _hi _mach
@@ -4123,6 +4175,19 @@ lfa_usb_stage_tty() {  # $1 = rootfs
     mkdir -p "$(dirname "$_dst")" 2>/dev/null || return 1
     cp -f "$LFA_USB_TTY_SRC" "$_dst" 2>/dev/null || return 1
     chmod 755 "$_dst" 2>/dev/null || true
+}
+
+lfa_usb_stage_pyshim() {  # $1 = rootfs: pyserial sees /dev/ttyUSB0
+    local _dst="$1$LFA_USB_PY_GUEST"
+    [ -f "$LFA_USB_PY_SRC" ] || return 0
+    mkdir -p "$_dst" 2>/dev/null || return 1
+    cp -f "$LFA_USB_PY_SRC" "$_dst/sitecustomize.py" 2>/dev/null || return 1
+    chmod 644 "$_dst/sitecustomize.py" 2>/dev/null || true
+    # The bridge publishes its pty path and a line-report file here so a
+    # process that dropped the session descriptors (Python subprocess closes
+    # every fd above 2) can still reach the port; keep it writable.
+    mkdir -p "$_dst/../run" 2>/dev/null || true
+    chmod 1777 "$_dst/../run" 2>/dev/null || true
 }
 
 lfa_usb_prepare_nodes() {  # $1 rootfs, $2 bus, $3 dev, $4 tty(0/1)
@@ -4722,13 +4787,16 @@ AUTO
     chmod 755 "$PREFIX/bin/lfa-usb-auto" 2>/dev/null || true
 }
 
-lfa_usb_write_auto_script() {  # dst preload bind devbind BBB/DDD -- command...
-    local _dst="$1" _preload="$2" _bind="$3" _devbind="$4" _map="$5"
-    shift 5
+lfa_usb_write_auto_script() {  # dst preload bind devbind BBB/DDD marker -- command...
+    local _dst="$1" _preload="$2" _bind="$3" _devbind="$4" _map="$5" _marker="$6"
+    shift 6
     [ $# -gt 0 ] || return 1
     {
         printf '#!/bin/bash\n'
         printf '# Generated by lfa usb auto; deleted when the session ends.\n'
+        # The caller runs termux-usb as a child so a missing device is not a
+        # dead end. This marker tells it the callback really started.
+        printf 'touch %q 2>/dev/null || true\n' "$_marker"
         # termux-usb captures the callback's stdout, so keep the session on
         # the terminal unless both streams are redirected by the caller.
         printf 'if [ ! -t 1 ] && [ -t 2 ]; then exec >&2; fi\n'
@@ -4745,13 +4813,52 @@ lfa_usb_write_auto_script() {  # dst preload bind devbind BBB/DDD -- command...
     chmod 700 "$_dst" 2>/dev/null || true
 }
 
+lfa_usb_write_auto_tty_script() {  # dst installer inst mode baud fallback marker -- cmd...
+    local _dst="$1" _installer="$2" _inst="$3" _mode="$4" _baud="$5" _fallback="$6" _marker="$7"
+    shift 7
+    [ $# -gt 0 ] || return 1
+    {
+        printf '#!/bin/bash\n'
+        printf '# Generated by lfa usb auto (serial); deleted when the session ends.\n'
+        printf 'touch %q 2>/dev/null || true\n' "$_marker"
+        # termux-usb captures the callback's stdout, so keep the session on
+        # the terminal unless both streams are redirected by the caller.
+        printf 'if [ ! -t 1 ] && [ -t 2 ]; then exec >&2; fi\n'
+        printf 'export LFA_USB_AUTO_DONE=1\n'
+        # The outer termux-usb already opened the device; hand the fd to the
+        # tty bridge so it does not ask for permission a second time.
+        printf 'export LFA_USB_TTY_FD="$TERMUX_USB_FD"\n'
+        printf '%q --cli usb tty -i %q' "$_installer" "$_inst"
+        case "$_mode" in
+            root) printf ' --root' ;;
+            *) printf ' -u %q' "$_mode" ;;
+        esac
+        printf ' -b %q --' "$_baud"
+        printf ' %q' "$@"
+        printf '\n_rc=$?\n'
+        # A CDC-ACM device can be owned by Android's cdc_acm, which Termux
+        # cannot detach without root. Never strand the user without a shell:
+        # fall back to the launcher with the USB hook disabled.
+        printf 'if [ "$_rc" -ne 0 ]; then\n'
+        printf '    echo "[!] USB serial session unavailable; starting without /dev/ttyUSB0." >&2\n'
+        printf '    exec %q\n' "$_fallback"
+        printf 'fi\nexit 0\n'
+    } > "$_dst" 2>/dev/null || return 1
+    chmod 700 "$_dst" 2>/dev/null || true
+}
+
 lfa_usb_auto() {  # -- COMMAND... : session entrypoint used by the launchers
     local _inst _dev _bd _bus _devn _root _user _shim _preload="" _speed
-    local _bind="" _devbind="" _script_host
+    local _bind="" _devbind="" _script_host _is_term=0 _baud=""
+    local _type_mode _tmode _installer _j _fallback _marker _rc _live
+    local -a _targs=()
     while [ $# -gt 0 ]; do
         case "$1" in
             -h|--help) echo "Usage: lfa usb auto -- COMMAND..." >&2; return 0 ;;
-            --) shift; break ;;
+            # The launchers pass `--` and the generated wrapper adds another
+            # one for the CLI. Strip every leading separator so the real
+            # command (and its first argument) is what classification sees.
+            --) shift ;;
             *) break ;;
         esac
     done
@@ -4774,7 +4881,8 @@ lfa_usb_auto() {  # -- COMMAND... : session entrypoint used by the launchers
     # Anything that cannot be prepared must still start the session: a
     # missing device is not an error for a desktop or a shell.
     if [ "${LFA_USB_AUTO_DONE:-}" = "1" ] || \
-       [ "$(lfa_usb_conf_get USB_AUTO)" != "1" ]; then
+       { [ "$(lfa_usb_conf_get USB_AUTO)" != "1" ] && \
+         [ "$(lfa_usb_conf_get USB_TYPE_MODE)" != "session" ]; }; then
         LFA_USB_AUTO_DONE=1 exec "$@"
     fi
     _inst="$(lfa_usb_conf_instance)"
@@ -4783,6 +4891,19 @@ lfa_usb_auto() {  # -- COMMAND... : session entrypoint used by the launchers
         LFA_USB_AUTO_DONE=1 exec "$@"
     fi
     _dev="$(lfa_usb_normalize_dev "$_dev")"
+    # devices.tsv is a cache. A device that was unplugged since the last scan
+    # must not be handed to termux-usb: it prints "No such device." and the
+    # session would never start.
+    _live="$(lfa_usb_live_names 2>/dev/null || true)"
+    if [ -z "$_dev" ] || ! printf '%s\n' "$_live" | grep -qxF "$_dev"; then
+        lfa_usb_refresh >/dev/null 2>&1 || true
+        _dev="$(lfa_usb_default_dev)"
+        _live="$(lfa_usb_live_names 2>/dev/null || true)"
+    fi
+    if [ -z "$_dev" ] || ! printf '%s\n' "$_live" | grep -qxF "$_dev"; then
+        echo "[*] USB: no device is attached; starting without USB." >&2
+        LFA_USB_AUTO_DONE=1 exec "$@"
+    fi
     _bd="$(lfa_usb_bus_dev "$_dev")"
     _root="$(pd_rootfs "$_inst" 2>/dev/null || true)"
     if [ -z "$_bd" ] || [ -z "$_root" ] || [ ! -d "$_root" ]; then
@@ -4791,6 +4912,83 @@ lfa_usb_auto() {  # -- COMMAND... : session entrypoint used by the launchers
     _bus="$(lfa_usb_pad3 "${_bd%% *}")"
     _devn="$(lfa_usb_pad3 "${_bd##* }")"
     _user="$(lfa_appimage_user "$_inst" 2>/dev/null || echo user)"
+    # Opt-in type detection. libusb keeps the existing path; storage,
+    # unsupported, and adb need no claim; serial opens the tty bridge for a
+    # terminal session. A desktop serial session is the next step (C2).
+    _type_mode="$(lfa_usb_conf_get USB_TYPE_MODE)"
+    if [ "$_type_mode" = "session" ] && declare -F lfa_usb_classify >/dev/null 2>&1; then
+        lfa_usb_classify "$_dev" 2>/dev/null || true
+        lfa_usb_class_record_decision "$USB_KIND" "$USB_REASON" "$_dev" 2>/dev/null || true
+        case "$USB_KIND" in
+            storage|unsupported|adb)
+                echo "[*] USB: $_bus/$_devn is $USB_KIND; no claim in this session." >&2
+                LFA_USB_AUTO_DONE=1 exec "$@"
+                ;;
+            serial)
+                case "${1:-}" in
+                    *terminal-linux*) _is_term=1 ;;
+                esac
+                if [ "$_is_term" != "1" ]; then
+                    echo "[*] USB: $_bus/$_devn is serial; desktop sessions need:" >&2
+                    echo "      lfa usb tty -i $_inst" >&2
+                    LFA_USB_AUTO_DONE=1 exec "$@"
+                fi
+                # terminal-linux picks root unless --user is passed and can
+                # override the instance. Honour both in the serial session.
+                _targs=("$@")
+                _tmode=root
+                _j=1
+                while [ "$_j" -lt "${#_targs[@]}" ]; do
+                    case "${_targs[$_j]}" in
+                        --root) _tmode=root ;;
+                        --user) _tmode=user ;;
+                        -i|--instance)
+                            _j=$((_j + 1))
+                            [ -n "${_targs[$_j]:-}" ] && _inst="${_targs[$_j]}" ;;
+                    esac
+                    _j=$((_j + 1))
+                done
+                # The launcher may target a different instance than the one
+                # saved in USB_INSTANCE. Pick that instance's login user
+                # instead of the configured instance's user.
+                [ "$_tmode" = "user" ] && \
+                    _tmode="$(lfa_appimage_user "$_inst" 2>/dev/null || echo user)"
+                _baud="$(lfa_usb_conf_get USB_TTY_BAUD)"
+                [ -n "$_baud" ] || _baud=115200
+                _installer="$LFA_RUNTIME/install_linux.sh"
+                [ -f "$_installer" ] || _installer="$LFA_DIR/install_linux.sh"
+                _fallback="$LFA_USB_BRIDGE/auto-fallback-$$.sh"
+                {
+                    printf '#!/bin/bash\n'
+                    printf 'export LFA_USB_AUTO_DONE=1\n'
+                    printf 'exec'
+                    printf ' %q' "$@"
+                    printf '\n'
+                } > "$_fallback" 2>/dev/null || {
+                    LFA_USB_AUTO_DONE=1 exec "$@"
+                }
+                chmod 700 "$_fallback" 2>/dev/null || true
+                _marker="$LFA_USB_BRIDGE/auto-ran-$$"
+                rm -f "$_marker" 2>/dev/null || true
+                _script_host="$LFA_USB_BRIDGE/auto-tty-$$.sh"
+                if ! lfa_usb_write_auto_tty_script "$_script_host" \
+                    "$_installer" "$_inst" "$_tmode" "$_baud" "$_fallback" \
+                    "$_marker" /bin/bash -l; then
+                    LFA_USB_AUTO_DONE=1 exec "$@"
+                fi
+                echo "[*] USB: $_bus/$_devn serial in this session (/dev/ttyUSB0 @ $_baud)" >&2
+                _rc=0
+                termux-usb -r -E -e "$_script_host" "$_dev" || _rc=$?
+                if [ ! -e "$_marker" ]; then
+                    echo "[!] USB: the device could not be opened; starting without /dev/ttyUSB0." >&2
+                    rm -f "$_script_host" "$_fallback" "$_marker" 2>/dev/null || true
+                    LFA_USB_AUTO_DONE=1 exec "$@"
+                fi
+                rm -f "$_script_host" "$_fallback" "$_marker" 2>/dev/null || true
+                exit "$_rc"
+                ;;
+        esac
+    fi
     lfa_usb_stage_desc "$_root" 2>/dev/null || true
     lfa_usb_stage_tty "$_root" 2>/dev/null || true
     _shim="$(lfa_usb_build_shim "$_root" 2>/dev/null || true)"
@@ -4818,11 +5016,21 @@ lfa_usb_auto() {  # -- COMMAND... : session entrypoint used by the launchers
     if [ -z "$_preload" ] || [ -z "$_bind" ]; then
         LFA_USB_AUTO_DONE=1 exec "$@"
     fi
+    _marker="$LFA_USB_BRIDGE/auto-ran-$$"
+    rm -f "$_marker" 2>/dev/null || true
     _script_host="$LFA_USB_BRIDGE/auto-$$.sh"
     lfa_usb_write_auto_script "$_script_host" "$_preload" "$_bind" "$_devbind" \
-        "$_bus/$_devn" "$@" || { LFA_USB_AUTO_DONE=1 exec "$@"; }
+        "$_bus/$_devn" "$_marker" "$@" || { LFA_USB_AUTO_DONE=1 exec "$@"; }
     echo "[*] USB: $_bus/$_devn available in this session (auto mode)"
-    exec termux-usb -r -E -e "$_script_host" "$_dev"
+    _rc=0
+    termux-usb -r -E -e "$_script_host" "$_dev" || _rc=$?
+    if [ ! -e "$_marker" ]; then
+        echo "[!] USB: the device could not be opened; starting without the USB view." >&2
+        rm -f "$_script_host" "$_marker" 2>/dev/null || true
+        LFA_USB_AUTO_DONE=1 exec "$@"
+    fi
+    rm -f "$_script_host" "$_marker" 2>/dev/null || true
+    exit "$_rc"
 }
 
 lfa_usb_attach() {
@@ -4876,6 +5084,19 @@ lfa_usb_attach() {
         echo "[*] Using $_dev (the only visible device)."
     fi
     _dev="$(lfa_usb_normalize_dev "$_dev")"
+    # devices.tsv is a cache. A device that was unplugged since the last scan
+    # must not be handed to termux-usb: it prints "No such device." and the
+    # session would never start.
+    _live="$(lfa_usb_live_names 2>/dev/null || true)"
+    if [ -z "$_dev" ] || ! printf '%s\n' "$_live" | grep -qxF "$_dev"; then
+        lfa_usb_refresh >/dev/null 2>&1 || true
+        _dev="$(lfa_usb_default_dev)"
+        _live="$(lfa_usb_live_names 2>/dev/null || true)"
+    fi
+    if [ -z "$_dev" ] || ! printf '%s\n' "$_live" | grep -qxF "$_dev"; then
+        echo "[*] USB: no device is attached; starting without USB." >&2
+        LFA_USB_AUTO_DONE=1 exec "$@"
+    fi
     _bd="$(lfa_usb_bus_dev "$_dev")"
     if [ -z "$_bd" ]; then
         echo "[!] '$_dev' is not a usbdevfs device path." >&2
@@ -4883,14 +5104,16 @@ lfa_usb_attach() {
     fi
     _bus="$(lfa_usb_pad3 "${_bd%% *}")"
     _devn="$(lfa_usb_pad3 "${_bd##* }")"
-    lfa_usb_api_ok || {
-        echo "[!] termux-usb is not installed. Run: lfa android install" >&2
-        return 1
-    }
-    if ! lfa_usb_export_ok; then
-        echo "[!] This termux-api cannot export a USB descriptor (-E)." >&2
-        echo "    Update it first: pkg upgrade termux-api" >&2
-        return 1
+    if [ -z "$_fd" ]; then
+        lfa_usb_api_ok || {
+            echo "[!] termux-usb is not installed. Run: lfa android install" >&2
+            return 1
+        }
+        if ! lfa_usb_export_ok; then
+            echo "[!] This termux-api cannot export a USB descriptor (-E)." >&2
+            echo "    Update it first: pkg upgrade termux-api" >&2
+            return 1
+        fi
     fi
     lfa_usb_pick_instance "$_inst" || return 1
     _id="$INSTANCE_NAME"
@@ -4980,7 +5203,8 @@ lfa_usb_attach() {
 
 lfa_usb_tty() {
     local _inst="" _user="" _root _id _dev="" _cwd="" _perm=1 _baud=115200 _rc=0
-    local _devbind=""
+    local _action="none"
+    local _devbind="" _fd=""
     local _bd _bus _devn _shim _preload="" _script_host _script_guest
     local -a _cmd=()
     while [ $# -gt 0 ]; do
@@ -4991,6 +5215,7 @@ lfa_usb_tty() {
             -C|--cwd) _cwd="${2:-}"; shift 2 ;;
             -d|--device) _dev="${2:-}"; shift 2 ;;
             -b|--baud) _baud="${2:-}"; shift 2 ;;
+            --action) _action="${2:-}"; shift 2 ;;
             --no-permission) _perm=0; shift ;;
             -h|--help) lfa_usb_usage; return 0 ;;
             --) shift; break ;;
@@ -5011,6 +5236,7 @@ lfa_usb_tty() {
             -C|--cwd) _cwd="${2:-}"; shift 2 ;;
             -d|--device) _dev="${2:-}"; shift 2 ;;
             -b|--baud) _baud="${2:-}"; shift 2 ;;
+            --action) _action="${2:-}"; shift 2 ;;
             --no-permission) _perm=0; shift ;;
             -h|--help) lfa_usb_usage; return 0 ;;
             --) shift; break ;;
@@ -5019,6 +5245,13 @@ lfa_usb_tty() {
         esac
     done
     _cmd=("$@")
+    case "$_action" in
+        none|boot|reset) ;;
+        *) echo "[!] --action must be boot or reset." >&2; return 2 ;;
+    esac
+    # A session wrapper already owns a descriptor from the outer termux-usb
+    # call. Reuse it instead of prompting for permission a second time.
+    _fd="${LFA_USB_TTY_FD:-${TERMUX_USB_FD:-}}"
     case "$_baud" in ''|*[!0-9]*) echo "[!] --baud must be a number." >&2; return 2 ;; esac
     if [ -z "$_dev" ]; then
         _dev="$(lfa_usb_default_dev)"
@@ -5029,6 +5262,19 @@ lfa_usb_tty() {
         echo "[*] Using $_dev (the only visible device)."
     fi
     _dev="$(lfa_usb_normalize_dev "$_dev")"
+    # devices.tsv is a cache. A device that was unplugged since the last scan
+    # must not be handed to termux-usb: it prints "No such device." and the
+    # session would never start.
+    _live="$(lfa_usb_live_names 2>/dev/null || true)"
+    if [ -z "$_dev" ] || ! printf '%s\n' "$_live" | grep -qxF "$_dev"; then
+        lfa_usb_refresh >/dev/null 2>&1 || true
+        _dev="$(lfa_usb_default_dev)"
+        _live="$(lfa_usb_live_names 2>/dev/null || true)"
+    fi
+    if [ -z "$_dev" ] || ! printf '%s\n' "$_live" | grep -qxF "$_dev"; then
+        echo "[*] USB: no device is attached; starting without USB." >&2
+        LFA_USB_AUTO_DONE=1 exec "$@"
+    fi
     _bd="$(lfa_usb_bus_dev "$_dev")"
     if [ -z "$_bd" ]; then
         echo "[!] '$_dev' is not a usbdevfs device path." >&2
@@ -5036,14 +5282,16 @@ lfa_usb_tty() {
     fi
     _bus="$(lfa_usb_pad3 "${_bd%% *}")"
     _devn="$(lfa_usb_pad3 "${_bd##* }")"
-    lfa_usb_api_ok || {
-        echo "[!] termux-usb is not installed. Run: lfa android install" >&2
-        return 1
-    }
-    if ! lfa_usb_export_ok; then
-        echo "[!] This termux-api cannot export a USB descriptor (-E)." >&2
-        echo "    Update it first: pkg upgrade termux-api" >&2
-        return 1
+    if [ -z "$_fd" ]; then
+        lfa_usb_api_ok || {
+            echo "[!] termux-usb is not installed. Run: lfa android install" >&2
+            return 1
+        }
+        if ! lfa_usb_export_ok; then
+            echo "[!] This termux-api cannot export a USB descriptor (-E)." >&2
+            echo "    Update it first: pkg upgrade termux-api" >&2
+            return 1
+        fi
     fi
     lfa_usb_pick_instance "$_inst" || return 1
     _id="$INSTANCE_NAME"
@@ -5059,6 +5307,7 @@ lfa_usb_tty() {
         echo "[!] lib/lfa-usb-tty.py is missing; reinstall Linux-for-Android." >&2
         return 1
     }
+    lfa_usb_stage_pyshim "$_root" 2>/dev/null || true
     _shim="$(lfa_usb_build_shim "$_root" 2>/dev/null || true)"
     if [ -n "$_shim" ] && lfa_usb_stage_shim "$_root" "$_shim"; then
         _preload="$LFA_USB_SHIM_GUEST"
@@ -5080,15 +5329,29 @@ lfa_usb_tty() {
         # proot-distro v5 drops LD_PRELOAD from the environment; set it in
         # the guest so the tty node map and DTR/RTS forwarding work.
         [ -n "$_preload" ] && printf 'export LD_PRELOAD=%q\n' "$_preload"
+        # pyserial tools (esptool, Lazy-ESP32, PlatformIO) discover ports
+        # through this shim; the bridge adds LFA_USB_PORT/VIDPID per session.
+        printf 'PYTHONPATH=%q${PYTHONPATH:+:$PYTHONPATH}\n' "$LFA_USB_PY_GUEST"
+        printf 'export PYTHONPATH\n'
+        [ -n "${LFA_USB_DEBUG:-}" ] && \
+            printf 'export LFA_USB_DEBUG=%q\n' "$LFA_USB_DEBUG"
+        [ -n "${LFA_USB_FORCE_CDC:-}" ] && \
+            printf 'export LFA_USB_FORCE_CDC=%q\n' "$LFA_USB_FORCE_CDC"
+        [ -n "${LFA_USB_CH343_CDC:-}" ] && \
+            printf 'export LFA_USB_CH343_CDC=%q\n' "$LFA_USB_CH343_CDC"
         lfa_usb_fd_prelude
-        printf 'exec python3 %q --fd "$TERMUX_USB_FD" --node /dev/ttyUSB0 --baud %q --' \
-            "$LFA_USB_TTY_GUEST" "$_baud"
+        printf 'exec python3 %q --fd "$TERMUX_USB_FD" --node /dev/ttyUSB0 --baud %q --action %q --' \
+            "$LFA_USB_TTY_GUEST" "$_baud" "$_action"
         [ ${#_cmd[@]} -gt 0 ] && printf ' %q' "${_cmd[@]}"
         printf '\n'
     } > "$_script_host" 2>/dev/null || return 1
     chmod 700 "$_script_host" 2>/dev/null || true
 
-    echo "[*] USB serial session for $_id"
+    if [ "$_action" != "none" ]; then
+        echo "[*] ESP32 $_action: driving EN/IO0 through DTR/RTS"
+    else
+        echo "[*] USB serial session for $_id"
+    fi
     echo "    device: $_dev"
     echo "    node:   /dev/ttyUSB0 (pty bridged to the real bulk endpoints)"
     echo "    baud:   $_baud"
@@ -5107,7 +5370,10 @@ lfa_usb_tty() {
         export LFA_USB_DEV="$_devn"
         export LFA_USB_PRELOAD="$_preload"
         export LFA_USB_DEVBIND="$_devbind"
-        if [ "$_perm" = "1" ]; then
+        if [ -n "$_fd" ]; then
+            TERMUX_USB_FD="$_fd"; export TERMUX_USB_FD
+            "$LFA_USB_CALLBACK"
+        elif [ "$_perm" = "1" ]; then
             lfa_android_timeout 0 termux-usb -r -E -e "$LFA_USB_CALLBACK" "$_dev"
         else
             lfa_android_timeout 0 termux-usb -E -e "$LFA_USB_CALLBACK" "$_dev"
@@ -5119,11 +5385,14 @@ lfa_usb_tty() {
 
 lfa_usb_flash() {
     local _install=0 _baud=115200 _inst="" _dev="" _rc=0 _i=0 _a
-    local _wrapper_host _wrapper_guest _port_seen=0
+    local _wrapper_host _wrapper_guest _port_seen=0 _boot=1 _reset=1
+    local _usb_reset="" _clsdev="" _before_seen=0 _after_seen=0
     local -a _args=() _tty_args=() _fwd=()
     while [ $# -gt 0 ]; do
         case "$1" in
             --install) _install=1; shift ;;
+            --no-boot) _boot=0; shift ;;
+            --no-reset) _reset=0; shift ;;
             -b|--baud) _baud="${2:-}"; shift 2 ;;
             -i|--instance) _inst="${2:-}"; shift 2 ;;
             -d|--device) _dev="${2:-}"; shift 2 ;;
@@ -5151,6 +5420,8 @@ lfa_usb_flash() {
             --port|-p|--port=*) _port_seen=1; _fwd+=("$_a") ;;
             --baud) _baud="${_args[$((_i + 1))]:-$_baud}"; _i=$((_i + 1)) ;;
             --baud=*) _baud="${_a#--baud=}" ;;
+            --before|--before=*) _before_seen=1; _fwd+=("$_a") ;;
+            --after|--after=*) _after_seen=1; _fwd+=("$_a") ;;
             *) _fwd+=("$_a") ;;
         esac
         _i=$((_i + 1))
@@ -5160,6 +5431,19 @@ lfa_usb_flash() {
     if [ ${#_args[@]} -eq 0 ]; then
         lfa_usb_flash_usage
         return 1
+    fi
+    # ESP32-S2/S3/C3 native USB needs esptool's USB-JTAG reset; the UART
+    # sequence would release IO0 high and boot the app instead.
+    _usb_reset=""
+    if declare -F lfa_usb_classify >/dev/null 2>&1; then
+        _clsdev="$_dev"
+        [ -n "$_clsdev" ] || _clsdev="$(lfa_usb_default_dev 2>/dev/null || true)"
+        if [ -n "$_clsdev" ]; then
+            lfa_usb_classify "$_clsdev" 2>/dev/null || true
+            case "${USB_VIDPID:-}" in
+                303a:*) _usb_reset=1 ;;
+            esac
+        fi
     fi
     mkdir -p "$LFA_USB_BRIDGE" 2>/dev/null || true
     _wrapper_host="$LFA_USB_BRIDGE/esptool-$$.sh"
@@ -5191,6 +5475,16 @@ lfa_usb_flash() {
         if [ "$_port_seen" = 0 ]; then
             printf ' --port /dev/ttyUSB0 --baud %q' "$_baud"
         fi
+        if [ "$_before_seen" = 0 ]; then
+            if [ "$_boot" = 0 ]; then
+                printf ' --before no_reset'
+            elif [ -n "$_usb_reset" ]; then
+                printf ' --before usb_reset'
+            fi
+        fi
+        if [ "$_after_seen" = 0 ] && [ "$_reset" = 0 ]; then
+            printf ' --after no_reset'
+        fi
         printf ' "$@"\n'
     } > "$_wrapper_host" 2>/dev/null || return 1
     chmod 700 "$_wrapper_host" 2>/dev/null || true
@@ -5198,6 +5492,9 @@ lfa_usb_flash() {
     _tty_args=(--baud "$_baud")
     [ -n "$_inst" ] && _tty_args+=(-i "$_inst")
     [ -n "$_dev" ] && _tty_args+=(--device "$_dev")
+    # esptool's own DTR/RTS reset now reaches the chip: the session preload
+    # forwards the line requests to the bridge. So the default flow needs no
+    # extra reset pass, and the app starts after a successful write.
     lfa_usb_tty "${_tty_args[@]}" -- /bin/bash "$_wrapper_guest" "${_args[@]}" || _rc=$?
     rm -f "$_wrapper_host" 2>/dev/null || true
     return "$_rc"
@@ -5212,6 +5509,10 @@ The USB endpoints are bridged to /dev/ttyUSB0, so this runs esptool inside
 the distribution, exactly like on a desktop Linux machine.
 
   --install           install esptool inside the guest with pip
+  --no-boot           the chip is already in the bootloader: add
+                      --before no_reset
+  --no-reset          leave the chip in the bootloader after flashing:
+                      add --after no_reset
   --device DEV        pick the Android device (default: the only one)
   --baud N            baud rate for the bridge and esptool (default 115200)
   probe               read the chip ID (esptool flash_id)
@@ -5228,10 +5529,25 @@ Examples:
 Firmware paths are guest paths. /sdcard is shared with the guest, so it is
 the easiest place to keep a .bin file.
 
-If the board does not reset automatically, hold BOOT while plugging it in;
-esptool still synchronises and flashes.
+The bridge forwards DTR/RTS to the chip, so esptool resets the board and
+starts the new firmware on its own: BOOT/EN are normally not needed. If the
+board has no auto-reset circuit, hold BOOT, tap EN, release BOOT, then pass
+--no-boot. Use `lfa usb boot`/`lfa usb reset` to drive the lines by hand.
 FLASHHELP
 }
+lfa_usb_reset_action() {  # $1 = boot|reset, rest are lfa_usb_tty options
+    local _what="${1:-}"
+    [ $# -gt 0 ] && shift || true
+    case "$_what" in
+        boot|reset) ;;
+        *) echo "[!] unknown reset action: $_what" >&2; return 2 ;;
+    esac
+    lfa_usb_tty --action "$_what" "$@"
+}
+
+lfa_usb_boot() { lfa_usb_reset_action boot "$@"; }
+lfa_usb_reset() { lfa_usb_reset_action reset "$@"; }
+
 lfa_cli_usb() {
     local _sub="${1:-status}"
     [ $# -gt 0 ] && shift || true
@@ -5246,9 +5562,12 @@ lfa_cli_usb() {
         t) _sub="tty" ;;
         x) _sub="exec" ;;
         fl) _sub=flash ;;
+        boot|b) _sub=boot ;;
+        rst) _sub=reset ;;
         bt) _sub=bot ;;
         blk) _sub=block ;;
         au) _sub=auto ;;
+        det|id) _sub=detect ;;
     esac
     case "$_sub" in
         status) lfa_usb_status "$@" ;;
@@ -5268,11 +5587,15 @@ lfa_cli_usb() {
                 write) shift; lfa_usb_block_write "$@" ;;
                 *) lfa_usb_block "$@" ;;
             esac ;;
-        auto) lfa_usb_auto "$@" ;;
-        exec|run) lfa_usb_exec "$@" ;;
+        detect) lfa_usb_detect "$@" ;;
+        run) lfa_usb_run "$@" ;;
+        auto) lfa_usb_auto_cmd "$@" ;;
+        exec|x) lfa_usb_exec "$@" ;;
         attach|shell) lfa_usb_attach "$@" ;;
         tty|serial) lfa_usb_tty "$@" ;;
         flash) lfa_usb_flash "$@" ;;
+        boot) lfa_usb_boot "$@" ;;
+        reset) lfa_usb_reset "$@" ;;
         help|-h|--help) lfa_usb_usage ;;
         *) echo "Unknown usb command: $_sub" >&2; lfa_usb_usage >&2; return 2 ;;
     esac
@@ -8869,6 +9192,10 @@ EOF
     if [ -f "$LFA_DIR/lib/lfa-adb.sh" ]; then
         cp -f "$LFA_DIR/lib/lfa-adb.sh" "$PREFIX/bin/lfa-adb.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-adb.sh" 2>/dev/null || true
+    fi
+    if [ -f "$LFA_DIR/lib/lfa-usb-classify.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-usb-classify.sh" "$PREFIX/bin/lfa-usb-classify.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-usb-classify.sh" 2>/dev/null || true
     fi
     echo "[*] Generating Universal Quick-Launch Scripts..."
     cat << 'EOF' > $PREFIX/bin/start-linux
