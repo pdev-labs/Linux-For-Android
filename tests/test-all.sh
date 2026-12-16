@@ -4036,34 +4036,46 @@ chmod +x "$PREFIX/bin/adb"
 
 cat > "$T/y25bin/scrcpy" <<'FAKESCRCPY'
 #!/bin/sh
-python3 - "$LFA_CAMERA_SHM" <<'PY'
-import struct, sys
-path = sys.argv[1]
-width, height = 320, 240
-frame = width * height * 3 // 2
-slot = 155648
-off = 4096
-total = off + slot * 3
-with open(path, "wb") as f:
-    f.truncate(total)
-    hdr = struct.pack("<12I3I20I", 0x4c464156, 1, width, height,
-                      0x32315559, width, frame, 3, slot, off, 30, 1,
-                      3, 1, 0, *([0] * 20))
-    f.seek(0)
-    f.write(hdr)
-    for i in range(3):
-        f.seek(140 + i * 24)
-        f.write(struct.pack("<IIQQ", i + 1, frame, 0, 0))
-        data = bytearray(frame)
-        data[:width * height] = bytes([80 + i]) * (width * height)
-        data[width * height:] = bytes([16 + i * 20]) * (frame - width * height)
-        f.seek(off + i * slot)
-        f.write(data)
-PY
-exec sleep 60
+[ -n "${CAMERA_SCRCPY_ARGS:-}" ] && printf '%s\n' "$*" > "$CAMERA_SCRCPY_ARGS"
+rec=""
+size="320x240"
+for a in "$@"; do
+    case "$a" in
+        --record=*) rec="${a#--record=}" ;;
+        --camera-size=*) size="${a#--camera-size=}" ;;
+    esac
+done
+[ -n "$rec" ] || { echo "fake scrcpy: no --record" >&2; exit 2; }
+python3 - "$rec" "$size" <<'PYFRAMES'
+import sys, time
+path, size = sys.argv[1], sys.argv[2]
+w, h = (int(x) for x in size.split("x"))
+frame = w * h * 3 // 2
+with open(path, "wb", buffering=0) as f:
+    for i in range(1200):
+        y = bytes([(80 + i) % 256]) * (w * h)
+        u = bytes([16]) * (w * h // 4)
+        v = bytes([200]) * (w * h // 4)
+        if f.write(y + u + v) != frame:
+            break
+        time.sleep(0.05)
+PYFRAMES
 FAKESCRCPY
-chmod +x "$T/y25bin/scrcpy"
+cat > "$T/y25bin/ffmpeg" <<'FAKEFFMPEG'
+#!/bin/sh
+prev=""
+input=""
+for a in "$@"; do
+    if [ "$prev" = "-i" ]; then input="$a"; break; fi
+    prev="$a"
+done
+[ -n "$input" ] || { echo "fake ffmpeg: no input" >&2; exit 2; }
+cat "$input"
+FAKEFFMPEG
+chmod +x "$T/y25bin/scrcpy" "$T/y25bin/ffmpeg"
 export PATH="$T/y25bin:$PATH"
+export CAMERA_SCRCPY_ARGS="$T/y25-scrcpy.args"
+: > "$CAMERA_SCRCPY_ARGS"
 
 C25() { timeout 45 bash "$REPO/install_linux.sh" --cli camera "$@"; }
 C25ROOT="$PREFIX/var/lib/proot-distro/containers/ubuntu/rootfs"
@@ -4135,6 +4147,8 @@ if [ -n "$CC_BIN" ]; then
     if "$CC_BIN" -std=c11 -shared -fPIC -O2 -o "$Y25/lfa-camera-v4l2.so" \
         "$REPO/lib/lfa-camera-v4l2.c" > "$Y25/cc.log" 2>&1 && \
        "$CC_BIN" -O2 -o "$Y25/camtest" "$REPO/tests/camera-v4l2-test.c" \
+        >> "$Y25/cc.log" 2>&1 && \
+       "$CC_BIN" -std=c11 -O2 -o "$Y25/pump" "$REPO/lib/lfa-camera-pump.c" \
         >> "$Y25/cc.log" 2>&1; then
         pass=$((pass+1))
     else
@@ -4145,16 +4159,23 @@ else
 fi
 export LFA_CAMERA_SINK_SO="$Y25/lfa-camera-v4l2.so"
 export LFA_CAMERA_GUEST_SO="$Y25/lfa-camera-v4l2.so"
+export LFA_CAMERA_PUMP="$Y25/pump"
 
-C25 start --camera front --size 320x240 --fps 15 > "$Y25/start.log" 2>&1; rc=$?
+C25 start --camera front --size 320x240 --fps 15 --torch > "$Y25/start.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 start exit $rc"; cat "$Y25/start.log" >&2; }
 check "Y25 start message" 'Camera server started' "$Y25/start.log"
 check "Y25 start device" 'Guest device: /dev/video0' "$Y25/start.log"
+check "Y25 start records to a FIFO" '--record=' "$T/y25-scrcpy.args"
+check "Y25 start FIFO path" '/stream.fifo' "$T/y25-scrcpy.args"
+check_absent "Y25 start does not need v4l2-sink" '--v4l2-sink' "$T/y25-scrcpy.args"
+check "Y25 start is headless" '--no-window' "$T/y25-scrcpy.args"
+check "Y25 start forces Matroska" '--record-format=mkv' "$T/y25-scrcpy.args"
+check "Y25 start passes torch" '--camera-torch' "$T/y25-scrcpy.args"
 C25 status > "$Y25/status.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 status exit $rc"; }
 check "Y25 status adb" '127.0.0.1:5555' "$Y25/status.log"
 check "Y25 status server" 'camera server:    running' "$Y25/status.log"
-check "Y25 status stream" '320x240 @ 30 fps' "$Y25/status.log"
+check "Y25 status stream" '320x240 @ 15 fps' "$Y25/status.log"
 check "Y25 status honest limit" 'no kernel /dev/video* node' "$Y25/status.log"
 C25 status --json > "$Y25/status.json" 2> "$Y25/status.err"
 if python3 - "$Y25/status.json" <<'PY25S'

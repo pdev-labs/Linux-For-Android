@@ -953,13 +953,18 @@ lfa camera doctor -i NAME
 lfa camera status -i NAME
 ```
 
-The live stream needs both a paired adb device and `scrcpy`:
+The live stream needs a paired adb device plus `scrcpy` and `ffmpeg`:
 
 ```bash
 lfa adb status                 # must show a device, not "none"
-pkg install scrcpy
+pkg install scrcpy ffmpeg
 lfa camera start
 ```
+
+Termux's scrcpy prints `V4L2 (--v4l2-sink) is disabled` if asked for a V4L2
+sink; that build option is absent. `lfa camera start` does not use it: it
+records into a FIFO, so this error only appears if you run scrcpy yourself
+with `--v4l2-sink`.
 
 If adb says `none`, enable Developer options > Wireless debugging and run
 `lfa adb pair` once, then retry. The camera must not be held by another app.

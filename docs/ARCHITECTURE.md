@@ -261,14 +261,14 @@ route for guests where the preload cannot be built.
 ### Camera bridge
 
 ```
-Android Camera2 ── framework ──> scrcpy camera source
-      │                               │
-      │                               ▼  decoded YUV420P
-      │                        ffmpeg v4l2 muxer
-      │                               │  open("/dev/video0") + write()
+Android Camera2 ── framework ──> scrcpy --video-source=camera
+      │                               │  --record=FIFO (Matroska)
       │                               ▼
-      │                     liblfa-camera-v4l2.so (role=sink)
-      │                               │
+      │                        ffmpeg (decode, scale, yuv420p)
+      │                               │  rawvideo on stdout
+      │                               ▼
+      │                        lfa-camera-pump
+      │                               │  shared-memory slots
       │                               ▼
       │                     /tmp/lfa-camera/v4l2.shm ring
       │                               │
@@ -280,10 +280,12 @@ Termux:API stills/torch      liblfa-camera-v4l2.so (role=capture)
 ```
 
 The live path uses `scrcpy --video-source=camera` over the same local adb
-connection as `lfa adb`. scrcpy's v4l2 sink opens `/dev/video0`; the sink role
-of the shim intercepts that open and turns every `write()` into a slot in a
-shared-memory ring under `$PREFIX/tmp/lfa-camera`, which guests see as
-`/tmp/lfa-camera`. The capture role is loaded into guest processes by
+connection as `lfa adb`. Termux's scrcpy has no `--v4l2-sink`, so it records
+Matroska into a FIFO; `ffmpeg` decodes that to the requested raw YUV420P size,
+and `lfa-camera-pump` copies each frame into a slot in a shared-memory ring
+under `$PREFIX/tmp/lfa-camera`, which guests see as `/tmp/lfa-camera`. (The
+shim also still implements a V4L2 sink role for scrcpy builds that include
+`--v4l2-sink`; it intercepts `open()` and `write()` in the same ring.) The capture role is loaded into guest processes by
 `/etc/ld.so.preload`; it serves `open`, the common V4L2 ioctls, MMAP buffers,
 `poll`, `read`, and a fake `/sys/class/video4linux/video0` view. YUV420P
 source frames are converted to YUYV, UYVY, NV12, YUV420, RGB24, or BGR24 on

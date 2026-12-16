@@ -9587,6 +9587,10 @@ EOF
         cp -f "$LFA_DIR/lib/lfa-camera-v4l2.c" "$PREFIX/bin/lfa-camera-v4l2.c" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-camera-v4l2.c" 2>/dev/null || true
     fi
+    if [ -f "$LFA_DIR/lib/lfa-camera-pump.c" ]; then
+        cp -f "$LFA_DIR/lib/lfa-camera-pump.c" "$PREFIX/bin/lfa-camera-pump.c" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-camera-pump.c" 2>/dev/null || true
+    fi
     echo "[*] Generating Universal Quick-Launch Scripts..."
     cat << 'EOF' > $PREFIX/bin/start-linux
 #!/bin/bash

@@ -14,6 +14,7 @@ set -eu
 
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 src="$here/lfa-camera-v4l2.c"
+pump_src="$here/lfa-camera-pump.c"
 out_dir="$here/prebuilt"
 target=${1:-}
 
@@ -40,6 +41,7 @@ fi
 arch=${target%-*}
 libc=${target##*-}
 out="$out_dir/lfa-camera-v4l2-$arch-$libc.so"
+pump_out="$out_dir/lfa-camera-pump-$arch-$libc"
 
 case "$libc" in
     glibc)
@@ -56,7 +58,10 @@ case "$libc" in
             exit 1
         fi
         "$cc" -std=c11 -shared -fPIC -O2 -Wl,-soname,liblfa-camera-v4l2.so \
-            -o "$out" "$src" ;;
+            -o "$out" "$src"
+        if [ -f "$pump_src" ]; then
+            "$cc" -std=c11 -O2 -o "$pump_out" "$pump_src"
+        fi ;;
     bionic)
         if command -v clang >/dev/null 2>&1; then
             cc=clang
@@ -66,10 +71,15 @@ case "$libc" in
             echo "build-camera-shim: no compiler for bionic" >&2
             exit 1
         fi
-        "$cc" -shared -fPIC -O2 -o "$out" "$src" ;;
+        "$cc" -shared -fPIC -O2 -o "$out" "$src"
+        if [ -f "$pump_src" ]; then
+            "$cc" -std=c11 -O2 -o "$pump_out" "$pump_src"
+        fi ;;
     *)
         echo "build-camera-shim: libc must be glibc or bionic" >&2
         exit 2 ;;
 esac
 
 echo "built $out"
+[ -x "$pump_out" ] && echo "built $pump_out"
+exit 0

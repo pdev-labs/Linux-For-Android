@@ -16,7 +16,9 @@ tag names, define the order. See the table at the bottom.
 ### Added
 
 - `lfa camera` now gives guests a **userspace V4L2 camera**: `lfa camera start`
-  captures the phone's real camera through `scrcpy --video-source=camera` and
+  records the phone's real camera through `scrcpy --video-source=camera`
+  (Termux's scrcpy has no `--v4l2-sink`), decodes it with ffmpeg, and pumps
+  raw YUV420P into shared memory;
   `lfa camera enable -i NAME` installs a preload shim that exposes
   `/dev/video0` plus `/sys/class/video4linux/video0` to normal applications
   (Chromium, Firefox, ffmpeg, OBS, meeting clients). MMAP streaming supports

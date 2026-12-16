@@ -7,9 +7,12 @@ Termux:API helpers for still photos, camera metadata, and the LED torch.
 
 There are two honest layers:
 
-- `scrcpy --video-source=camera` captures the real Android camera through the
-  framework and decodes it on the Termux side.
-- `liblfa-camera-v4l2.so` publishes those frames as a userspace V4L2 device.
+- `scrcpy --video-source=camera --record=FIFO` captures the real Android
+  camera through the framework. Termux's scrcpy is built without
+  `--v4l2-sink`, so its recording goes into a FIFO; ffmpeg decodes that to raw
+  YUV420P and a small pump publishes the frames in shared memory.
+- `liblfa-camera-v4l2.so` serves those frames to guests as a userspace V4L2
+  device.
   It is loaded into guests through `/etc/ld.so.preload` and also serves the
   sysfs entries that libudev/Chromium/Firefox expect.
 
@@ -22,7 +25,8 @@ what makes unmodified camera consumers work.
 ## Requirements
 
 - Android 12 or newer for `scrcpy` camera mirroring.
-- The `scrcpy` package in Termux: `pkg install scrcpy`.
+- The `scrcpy` and `ffmpeg` packages in Termux:
+  `pkg install scrcpy ffmpeg`.
 - A paired adb connection from Termux to the phone itself. Enable
   **Developer options > Wireless debugging**, then run `lfa adb pair` once.
   `lfa adb status` should show a device.
@@ -30,6 +34,8 @@ what makes unmodified camera consumers work.
   `pkg install termux-api`.
 - The camera must not be in use by another app. A capture starts the camera
   each time, so the Android privacy indicator appears.
+- Termux's scrcpy does not include `--v4l2-sink`. LFA does not need it: it
+  records into a FIFO and uses ffmpeg plus a tiny pump instead.
 
 ## Start the stream
 
@@ -42,8 +48,8 @@ lfa camera status
 lfa camera stop
 ```
 
-`lfa camera status` shows the adb device, scrcpy, the shim, the server, and the
-shared frame ring. `lfa camera doctor` checks the same pieces and prints the
+`lfa camera status` shows the adb device, scrcpy, ffmpeg, the frame pump, the
+shim, the server, and the shared frame ring. `lfa camera doctor` checks the same pieces and prints the
 next step for anything missing.
 
 The stream defaults to the back camera. A numeric id comes from

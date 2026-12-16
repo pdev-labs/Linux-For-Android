@@ -1,6 +1,6 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=1497 FAIL=0`.
+> Current development suite: `PASS=1503 FAIL=0`.
 
 ## Android camera V4L2 bridge, 2026-12-16
 
@@ -10,12 +10,12 @@ debugging session and a phone-side run.
 
 | Check | Result |
 |---|---|
-| Host suite (`./tests/test-all.sh`) | **host-verified**: Y25 covers help, status/doctor, info (text/JSON/filter/error), photo (path, JSON/SHA-256, failure cleanup), torch, start/stop with a fake adb + fake scrcpy frame ring, guest enable/disable, non-LFA preservation, and the CLI help row |
+| Host suite (`./tests/test-all.sh`) | **host-verified**: Y25 covers help, status/doctor, info (text/JSON/filter/error), photo (path, JSON/SHA-256, failure cleanup), torch, start/stop with a fake adb, a fake scrcpy record FIFO, the real pump, guest enable/disable, non-LFA preservation, and the CLI help row |
 | Shim (`Y25` direct) | **host-verified**: a sink process writes three 320x240 YUV420P frames; a separate capture process opens `/dev/video0`, enumerates formats, uses two MMAP buffers, polls, dequeues, and receives the expected YUYV frame; `stat` reports a character device; the fake sysfs name is readable |
 | Guests | **host-verified**: shim and LFA marker installed under `usr/local/lib`, `/etc/ld.so.preload` updated, `disable` removes only LFA files, existing user files win |
 | Guest preload on the phone | **phone-verified** with a synthetic host frame ring: Ubuntu 24.04 loaded the shim from `/etc/ld.so.preload` with no environment, `stat` reported a character device, `cat /sys/class/video4linux/video0/name` worked, `ls /dev` showed `video0`, and the guest capture test received the frames |
 | Real V4L2 consumer on the phone | **phone-verified** with synthetic frames: Ubuntu 24.04 `ffmpeg -f v4l2 -i /dev/video0 -frames:v 1` wrote a 1280x720 PNG, with no `LD_PRELOAD` on the command line (the shim came from `/etc/ld.so.preload`) |
-| Real phone camera through `lfa camera start` | **pending**: needs Wireless debugging paired (`lfa adb pair`) and `scrcpy`; the Termux side already has both the adb client and scrcpy package installed |
+| Live camera end-to-end | **phone-verified**: `lfa camera start --camera front` published 1280x720 @ 30 fps frames through the record/ffmpeg/pump path; Ubuntu 24.04 `ffmpeg -f v4l2 -i /dev/video0 -frames:v 1` wrote a 1280x720 PNG with real camera content. `lfa camera stop` removed the runner and left no scrcpy, ffmpeg, or pump processes across repeated starts |
 | Termux:API stills/torch | **phone-verified**: `termux-camera-info` reports the back and front cameras; `termux-camera-photo` writes a JPEG; `termux-torch` exists |
 | Honest limit | userspace V4L2 interposition; no kernel `/dev/video*` node, no v4l2loopback, no raw sensor controls |
 

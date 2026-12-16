@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1497` checks with 0 failures. The same suite runs on the
+> The test suite runs `1503` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -416,7 +416,8 @@ as experimental only.
   `run` applies that choice to one command; `auto on` opts a session into
   the same classification.
 - `lfa camera` gives guests a userspace V4L2 `/dev/video0` backed by the
-  phone's real camera: `start` captures through `scrcpy --video-source=camera`,
+  phone's real camera: `start` records `scrcpy --video-source=camera` into a
+  FIFO, decodes it with ffmpeg, and pumps the frames into shared memory,
   `enable -i NAME` installs an `LD_PRELOAD` shim plus the sysfs entries udev
   expects, and apps such as Chromium, Firefox, ffmpeg, OBS, and meeting
   clients can select it. `info`, `photo`, and `torch` keep the smaller
@@ -684,8 +685,8 @@ ffmpeg -f v4l2 -i /dev/video0 -frames:v 1 shot.png
 The shim is loaded through `/etc/ld.so.preload` and serves both the V4L2
 ioctls and `/sys/class/video4linux/video0`, so libudev-based applications
 (Chromium, Firefox, meeting clients) can enumerate it. Source frames come from
-`scrcpy --video-source=camera`; there is no kernel module and no real
-character node. Statically linked programs and applications that ignore
+`scrcpy --video-source=camera --record=FIFO`, decoded with ffmpeg and pumped
+into the shared ring; there is no kernel module and no real character node. Statically linked programs and applications that ignore
 `/etc/ld.so.preload` cannot see the shim. `info`, `photo`, and `torch` remain
 available through Termux:API for stills and the LED. Full setup, files, and
 limits are in [docs/CAMERA.md](docs/CAMERA.md).
@@ -2098,7 +2099,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1497 FAIL=0
+./tests/test-all.sh   # expect: PASS=1503 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

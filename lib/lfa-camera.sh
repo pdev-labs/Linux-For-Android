@@ -6,8 +6,9 @@
 #   * `lfa camera info|photo|torch` uses Termux:API directly for still
 #     pictures, camera metadata, and the LED torch.
 #
-#   * `lfa camera start|enable` starts scrcpy's camera source and publishes
-#     its decoded frames through a userspace V4L2 shim.  A guest sees a normal
+#   * `lfa camera start|enable` starts scrcpy's camera source, decodes its
+#     recording with ffmpeg, and publishes the frames through a userspace
+#     V4L2 shim.  A guest sees a normal
 #     /dev/video0 plus the sysfs entries udev expects, so applications that
 #     read V4L2 (browsers, meeting clients, ffmpeg, GStreamer, OpenCV) can use
 #     the phone camera without a kernel module.
@@ -56,15 +57,16 @@ How applications see the camera:
   /dev/video0                       V4L2 capture, YUYV/NV12/YUV420/RGB
   /sys/class/video4linux/video0     name, index, dev, uevent for udev
 
-The stream is source YUV420P from `scrcpy --video-source=camera`, decoded and
-delivered through shared memory.  The guest shim is loaded via
+The stream comes from `scrcpy --video-source=camera --record=FIFO`; ffmpeg
+decodes it to raw YUV420P and a small pump publishes frames in shared memory.
+(Termux's scrcpy is built without --v4l2-sink, so --record is the live path.)  The guest shim is loaded via
 /etc/ld.so.preload; restart applications after `enable`.  There is still no
 kernel /dev/video* node, no v4l2loopback module, and no raw camera sensor
 access: this is a userspace V4L2 device for normal camera consumers.
 
 The stream needs a paired adb connection to the phone itself (Wireless
-debugging, `lfa adb pair`) and the `scrcpy` package.  `lfa camera doctor`
-checks both.  Still photos and torch work without adb.
+debugging, `lfa adb pair`), `scrcpy`, and `ffmpeg`.  `lfa camera doctor`
+checks all three.  Still photos and torch work without adb.
 CAMERAHELP
 }
 
@@ -259,7 +261,50 @@ lfa_camera_sink_so() {
             return 0
         fi
     fi
-    lfa_camera_error "Camera sink shim is not available (need clang or lib/prebuilt)."
+    lfa_camera_error "Camera V4L2 shim is not available (need clang or lib/prebuilt)."
+    return 1
+}
+
+lfa_camera_pump_bin() {
+    # The pump turns ffmpeg's raw YUV stream into the shared frame ring.  It
+    # is a tiny standalone binary; Termux's scrcpy cannot write V4L2 itself,
+    # so this is the piece that makes --record -> /dev/video0 work.
+    local _src="$PREFIX/bin/lfa-camera-pump.c" _bin="$PREFIX/bin/lfa-camera-pump"
+    local _arch _pre
+    _arch="$(uname -m)"
+    case "$_arch" in
+        arm64) _arch=aarch64 ;;
+        amd64) _arch=x86_64 ;;
+    esac
+    _pre="$LFA_DIR/lib/prebuilt/lfa-camera-pump-$_arch-$(lfa_camera_host_libc)"
+    if [ -n "${LFA_CAMERA_PUMP:-}" ] && [ -x "$LFA_CAMERA_PUMP" ]; then
+        printf '%s\n' "$LFA_CAMERA_PUMP"
+        return 0
+    fi
+    if [ ! -f "$_src" ] && [ -f "$LFA_DIR/lib/lfa-camera-pump.c" ]; then
+        _src="$LFA_DIR/lib/lfa-camera-pump.c"
+    fi
+    if [ -x "$_bin" ] && { [ ! -f "$_src" ] || [ "$_bin" -nt "$_src" ]; }; then
+        printf '%s\n' "$_bin"
+        return 0
+    fi
+    if [ -f "$_src" ] && lfa_camera_have clang; then
+        mkdir -p "$PREFIX/bin" 2>/dev/null || true
+        if clang -O2 -o "$_bin" "$_src" >/dev/null 2>&1; then
+            printf '%s\n' "$_bin"
+            return 0
+        fi
+    fi
+    if [ -x "$_pre" ]; then
+        mkdir -p "$PREFIX/bin" 2>/dev/null || true
+        cp -f "$_pre" "$_bin" 2>/dev/null || true
+        chmod 755 "$_bin" 2>/dev/null || true
+        if [ -x "$_bin" ]; then
+            printf '%s\n' "$_bin"
+            return 0
+        fi
+    fi
+    lfa_camera_error "Camera frame pump is not available (need clang or lib/prebuilt)."
     return 1
 }
 
@@ -398,31 +443,45 @@ lfa_camera_adb_device() {
 }
 
 lfa_camera_stop() {
-    local _pid _i
-    # Tell readers to stop waiting even if scrcpy is killed before its V4L2
-    # muxer can close the sink gracefully.  active is at byte offset 52.
+    local _pid _i _grouped=0
+    # Tell readers to stop waiting even if the pipeline dies before the pump
+    # can clear the flag gracefully.  active is at byte offset 52.
     if [ -s "$LFA_CAMERA_SHM" ]; then
-        printf '\000\000\000\000' | dd of="$LFA_CAMERA_SHM" bs=1 seek=52             conv=notrunc count=4 2>/dev/null || true
+        printf '\000\000\000\000' | dd of="$LFA_CAMERA_SHM" bs=1 seek=52 \
+            conv=notrunc count=4 2>/dev/null || true
     fi
+    [ -f "$LFA_CAMERA_DIR/grouped" ] && _grouped=1
     if _pid="$(lfa_camera_server_pid 2>/dev/null)"; then
-        kill "$_pid" 2>/dev/null || true
+        if [ "$_grouped" = "1" ]; then
+            kill -TERM -- "-$_pid" 2>/dev/null || kill -TERM "$_pid" 2>/dev/null || true
+        else
+            kill -TERM "$_pid" 2>/dev/null || true
+        fi
         _i=0
         while kill -0 "$_pid" 2>/dev/null && [ "$_i" -lt 50 ]; do
             sleep 0.1
             _i=$((_i + 1))
         done
-        kill -9 "$_pid" 2>/dev/null || true
+        if kill -0 "$_pid" 2>/dev/null; then
+            if [ "$_grouped" = "1" ]; then
+                kill -KILL -- "-$_pid" 2>/dev/null || kill -KILL "$_pid" 2>/dev/null || true
+            else
+                kill -KILL "$_pid" 2>/dev/null || true
+            fi
+        fi
         echo "Camera server stopped (pid $_pid)."
     else
         echo "Camera server is not running."
     fi
-    rm -f "$LFA_CAMERA_PID" "$LFA_CAMERA_SHM" 2>/dev/null || true
+    rm -f "$LFA_CAMERA_PID" "$LFA_CAMERA_SHM" "$LFA_CAMERA_DIR/stream.fifo" \
+        "$LFA_CAMERA_DIR/grouped" 2>/dev/null || true
     return 0
 }
 
 lfa_camera_start() {
     local _camera="back" _size="1280x720" _fps="30" _torch=0
-    local _adb _serial _scrcpy _so _pid _i _magic _args _camarg _logtail
+    local _adb _serial _scrcpy _pump _pid _i _magic _seq _logtail
+    local _camarg _torcharg="" _w _h _fifo _run _rc
 
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -438,6 +497,15 @@ lfa_camera_start() {
         [0-9]*x[0-9]*) ;;
         *) lfa_camera_error "Camera size must look like 1280x720."; return 2 ;;
     esac
+    _w="${_size%x*}"
+    _h="${_size#*x}"
+    case "$_w$_h" in
+        ''|*[!0-9]*) lfa_camera_error "Camera size must look like 1280x720."; return 2 ;;
+    esac
+    if [ $((_w % 2)) -ne 0 ] || [ $((_h % 2)) -ne 0 ]; then
+        lfa_camera_error "Camera width and height must be even."
+        return 2
+    fi
     case "$_fps" in
         ''|*[!0-9]*) lfa_camera_error "Camera fps must be a number."; return 2 ;;
     esac
@@ -453,7 +521,11 @@ lfa_camera_start() {
         lfa_camera_error "scrcpy is not installed. In Termux run: pkg install scrcpy"
         return 1
     fi
-    _so="$(lfa_camera_sink_so)" || return 1
+    if ! lfa_camera_have ffmpeg; then
+        lfa_camera_error "ffmpeg is not installed. In Termux run: pkg install ffmpeg"
+        return 1
+    fi
+    _pump="$(lfa_camera_pump_bin)" || return 1
     if ! _serial="$(lfa_camera_adb_device)"; then
         lfa_camera_error "No adb device. Enable Wireless debugging and pair once: lfa adb pair"
         lfa_camera_error "Then retry: lfa camera start"
@@ -467,34 +539,96 @@ lfa_camera_start() {
         ''|*[!0-9]*) lfa_camera_error "Camera must be back, front, external, or an id from 'lfa camera info'."; return 2 ;;
         *) _camarg="--camera-id=$_camera" ;;
     esac
+    [ "$_torch" = "1" ] && _torcharg="--camera-torch"
 
     mkdir -p "$LFA_CAMERA_DIR" 2>/dev/null || true
-    rm -f "$LFA_CAMERA_SHM" "$LFA_CAMERA_PID" 2>/dev/null || true
+    rm -f "$LFA_CAMERA_SHM" "$LFA_CAMERA_PID" "$LFA_CAMERA_DIR/grouped" 2>/dev/null || true
     : > "$LFA_CAMERA_LOG" 2>/dev/null || true
 
-    _args="--serial $_serial --video-source=camera $_camarg --camera-size=$_size --camera-fps=$_fps --no-video-playback --no-audio --v4l2-sink=/dev/video0 --v4l2-buffer=0"
-    [ "$_torch" = "1" ] && _args="$_args --camera-torch"
+    # Termux's scrcpy is built without --v4l2-sink.  The supported path is
+    # scrcpy --record into a FIFO, ffmpeg decodes to raw YUV420P, and the
+    # pump publishes frames in the shared ring.  --no-window avoids SDL and
+    # lets this run over plain SSH; --no-control keeps it headless.
+    _fifo="$LFA_CAMERA_DIR/stream.fifo"
+    _run="$LFA_CAMERA_DIR/pipeline.sh"
+    rm -f "$_fifo" 2>/dev/null || true
+    if ! mkfifo "$_fifo" 2>/dev/null; then
+        lfa_camera_error "Could not create the camera FIFO: $_fifo"
+        return 1
+    fi
+    cat > "$_run" <<'LFA_CAMERA_RUNNER'
+#!/bin/sh
+# Generated by `lfa camera start`.  State stays in the caller's arguments so
+# the script carries no configuration of its own.
+fifo=$1; log=$2; shm=$3; w=$4; h=$5; fps=$6; pump=$7; scrcpy=$8
+pidfile=$9; grouped=${10}
+shift 10
+# Record the real runner PID: setsid may fork, so the PID returned by the
+# shell can be a short-lived parent.  The session leader is also our process
+# group, which lets stop terminate scrcpy, ffmpeg, and the pump together.
+pgid=$(cut -d ' ' -f5 "/proc/$$/stat" 2>/dev/null || true)
+echo "$$" > "$pidfile"
+if [ -n "$pgid" ] && [ "$pgid" = "$$" ]; then
+    echo "$$" > "$grouped"
+else
+    rm -f "$grouped" 2>/dev/null || true
+fi
+sp=0
+pp=0
+cleanup() {
+    trap - TERM INT HUP
+    [ "$pp" -gt 0 ] && kill "$pp" 2>/dev/null
+    [ "$sp" -gt 0 ] && kill "$sp" 2>/dev/null
+    exit 0
+}
+trap cleanup TERM INT HUP
+"$scrcpy" "$@" --record="$fifo" >"$log" 2>&1 &
+sp=$!
+# ffmpeg reads scrcpy's Matroska stream and writes exact-size YUV420P.
+ffmpeg -hide_banner -loglevel warning -fflags nobuffer -f matroska -i "$fifo" \
+    -an -vf "scale=$w:$h" -pix_fmt yuv420p -f rawvideo - 2>>"$log" | \
+    "$pump" --width "$w" --height "$h" --fps "$fps" --shm "$shm" 2>>"$log" &
+pp=$!
+# Wait for the pump: it only exits when ffmpeg sees EOF or fails.
+wait "$pp"
+kill "$sp" 2>/dev/null
+wait "$sp" 2>/dev/null
+exit 0
+LFA_CAMERA_RUNNER
+    chmod 755 "$_run" 2>/dev/null || true
 
-    # shellcheck disable=SC2086  # _args is a deliberately built word list
-    {
-        if lfa_camera_have setsid; then
-            setsid env LD_PRELOAD="$_so" LFA_CAMERA_ROLE=sink LFA_CAMERA_SINK=1 \
-                LFA_CAMERA_SHM="$LFA_CAMERA_SHM" "$_scrcpy" $_args \
-                >"$LFA_CAMERA_LOG" 2>&1 &
-        else
-            env LD_PRELOAD="$_so" LFA_CAMERA_ROLE=sink LFA_CAMERA_SINK=1 \
-                LFA_CAMERA_SHM="$LFA_CAMERA_SHM" "$_scrcpy" $_args \
-                >"$LFA_CAMERA_LOG" 2>&1 &
-        fi
-        echo $! > "$LFA_CAMERA_PID"
-    }
-
-    _pid="$(cat "$LFA_CAMERA_PID" 2>/dev/null || true)"
+    if lfa_camera_have setsid; then
+        setsid sh "$_run" "$_fifo" "$LFA_CAMERA_LOG" "$LFA_CAMERA_SHM" \
+            "$_w" "$_h" "$_fps" "$_pump" "$_scrcpy" \
+            "$LFA_CAMERA_PID" "$LFA_CAMERA_DIR/grouped" \
+            --serial "$_serial" --video-source=camera "$_camarg" \
+            --camera-size="$_size" --camera-fps="$_fps" $_torcharg \
+            --record-format=mkv --no-window --no-audio --no-control \
+            >/dev/null 2>&1 &
+    else
+        sh "$_run" "$_fifo" "$LFA_CAMERA_LOG" "$LFA_CAMERA_SHM" \
+            "$_w" "$_h" "$_fps" "$_pump" "$_scrcpy" \
+            "$LFA_CAMERA_PID" "$LFA_CAMERA_DIR/grouped" \
+            --serial "$_serial" --video-source=camera "$_camarg" \
+            --camera-size="$_size" --camera-fps="$_fps" $_torcharg \
+            --record-format=mkv --no-window --no-audio --no-control \
+            >/dev/null 2>&1 &
+    fi
     _i=0
-    while [ "$_i" -lt 120 ]; do
+    while [ ! -s "$LFA_CAMERA_PID" ] && [ "$_i" -lt 40 ]; do
+        sleep 0.05
+        _i=$((_i + 1))
+    done
+    _pid="$(lfa_camera_server_pid 2>/dev/null || true)"
+
+    _i=0
+    while [ "$_i" -lt 160 ]; do
         if [ -s "$LFA_CAMERA_SHM" ]; then
             _magic="$(od -An -tx4 -N4 "$LFA_CAMERA_SHM" 2>/dev/null | tr -d ' \n')"
-            [ "$_magic" = "4c464156" ] && break
+            _seq="$(od -An -tu4 -j 48 -N4 "$LFA_CAMERA_SHM" 2>/dev/null | tr -d ' \n')"
+            if [ "$_magic" = "4c464156" ] && [ "${_seq:-0}" -gt 0 ] 2>/dev/null; then
+                break
+            fi
         fi
         if [ -n "$_pid" ] && ! kill -0 "$_pid" 2>/dev/null; then
             break
@@ -502,13 +636,17 @@ lfa_camera_start() {
         sleep 0.25
         _i=$((_i + 1))
     done
-    if [ ! -s "$LFA_CAMERA_SHM" ] || \
-       [ "$(od -An -tx4 -N4 "$LFA_CAMERA_SHM" 2>/dev/null | tr -d ' \n')" != "4c464156" ]; then
+    _magic=""
+    _seq=0
+    if [ -s "$LFA_CAMERA_SHM" ]; then
+        _magic="$(od -An -tx4 -N4 "$LFA_CAMERA_SHM" 2>/dev/null | tr -d ' \n')"
+        _seq="$(od -An -tu4 -j 48 -N4 "$LFA_CAMERA_SHM" 2>/dev/null | tr -d ' \n')"
+    fi
+    if [ "$_magic" != "4c464156" ] || [ "${_seq:-0}" -le 0 ] 2>/dev/null; then
         _logtail="$(tail -n 8 "$LFA_CAMERA_LOG" 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
         lfa_camera_error "Camera server did not publish frames."
-        [ -n "$_logtail" ] && lfa_camera_error "scrcpy: $_logtail"
-        [ -n "$_pid" ] && kill "$_pid" 2>/dev/null || true
-        rm -f "$LFA_CAMERA_PID" "$LFA_CAMERA_SHM" 2>/dev/null || true
+        [ -n "$_logtail" ] && lfa_camera_error "pipeline: $_logtail"
+        lfa_camera_stop >/dev/null 2>&1 || true
         return 1
     fi
     lfa_camera_state_set CAMERA_ID "$_camera"
@@ -550,8 +688,10 @@ lfa_camera_status() {
     echo "  camera-photo:     $(lfa_camera_have termux-camera-photo && echo available || echo missing)"
     echo "  torch:            $(lfa_camera_have termux-torch && echo available || echo missing)"
     echo "  scrcpy:           $(command -v scrcpy 2>/dev/null || echo missing)"
+    echo "  ffmpeg:           $(command -v ffmpeg 2>/dev/null || echo missing)"
+    echo "  frame pump:       $(lfa_camera_pump_bin 2>/dev/null || echo missing)"
     echo "  adb device:       $(lfa_camera_adb_device 2>/dev/null || echo none)"
-    echo "  sink shim:        $([ -n "$(lfa_camera_sink_so 2>/dev/null)" ] && echo available || echo missing)"
+    echo "  v4l2 shim:        $([ -n "$(lfa_camera_sink_so 2>/dev/null)" ] && echo available || echo missing)"
     if _pid="$(lfa_camera_server_pid 2>/dev/null)"; then
         echo "  camera server:    running (pid $_pid)"
     else
@@ -595,7 +735,7 @@ lfa_camera_status() {
 }
 
 lfa_camera_doctor() {
-    local _rc=0 _inst="" _root
+    local _rc=0 _inst="" _root _pump
     while [ $# -gt 0 ]; do
         case "$1" in
             -i|--instance) _inst="${2:-}"; shift 2 ;;
@@ -613,10 +753,20 @@ lfa_camera_doctor() {
     else
         echo "  [!]  scrcpy missing: pkg install scrcpy"; _rc=1
     fi
-    if lfa_camera_sink_so >/dev/null 2>&1; then
-        echo "  [ok] sink shim can be built"
+    if command -v ffmpeg >/dev/null 2>&1; then
+        echo "  [ok] ffmpeg: $(command -v ffmpeg)"
     else
-        echo "  [!]  sink shim missing (clang and lib/prebuilt)"; _rc=1
+        echo "  [!]  ffmpeg missing: pkg install ffmpeg"; _rc=1
+    fi
+    if _pump="$(lfa_camera_pump_bin 2>/dev/null)"; then
+        echo "  [ok] frame pump: $_pump"
+    else
+        echo "  [!]  frame pump missing (clang and lib/prebuilt)"; _rc=1
+    fi
+    if lfa_camera_sink_so >/dev/null 2>&1; then
+        echo "  [ok] V4L2 shim can be built"
+    else
+        echo "  [!]  V4L2 shim missing (clang and lib/prebuilt)"; _rc=1
     fi
     if _serial="$(lfa_camera_adb_device 2>/dev/null)"; then
         echo "  [ok] adb device: $_serial"
