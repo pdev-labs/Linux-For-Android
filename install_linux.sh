@@ -69,6 +69,13 @@ if [ -f "$LFA_DIR/lib/lfa-usb-classify.sh" ]; then
     . "$LFA_DIR/lib/lfa-usb-classify.sh"
 fi
 
+# Android camera access (`lfa camera`). Definitions only; nothing starts
+# until a subcommand asks for it.
+if [ -f "$LFA_DIR/lib/lfa-camera.sh" ]; then
+    # shellcheck source=lib/lfa-camera.sh
+    . "$LFA_DIR/lib/lfa-camera.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1612,6 +1619,7 @@ Usage: lfa <command> [options]
   android                  inspect or enable the Termux:API bridge
   adb                      Wireless debugging, wired OTG (termux-usb), guest client
   usb                      real USB devices: list, scan, attach, tty, flash
+  camera                   Android camera: /dev/video0 V4L2 bridge, stills, torch
   storage                  Android shared storage: status, repair, run helpers
   web                      share the desktop with a browser on the LAN
   codec                    hardware video decode with Android MediaCodec
@@ -1626,8 +1634,8 @@ Usage: lfa <command> [options]
   help (-h)                show this help
 
 Short commands exist only where they cannot be confused with another one:
-status, stop, usb, storage, web and android stay spelled out; `desktop` is a
-synonym for `start`.
+status, stop, usb, camera, storage, web and android stay spelled out; `desktop`
+is a synonym for `start`.
 
 Global short option:
   -i, --instance NAME
@@ -1687,6 +1695,9 @@ Examples:
   lfa appimage list
   lfa appimage run Foo
   lfa run ~/Foo.AppImage
+  lfa camera info
+  lfa camera start
+  lfa camera enable -i ubuntu
   lfa notice off
 HELP
 }
@@ -7111,6 +7122,7 @@ lfa_cli() {
             web) lfa_cli_web --help ;;
             codec) lfa_cli_codec --help ;;
             gpu) lfa_cli_gpu --help ;;
+            camera) lfa_camera_usage ;;
             *) lfa_cli_usage ;;
         esac
         return 0
@@ -7252,6 +7264,7 @@ lfa_cli() {
         android) lfa_android_cmd "$@" ;;
         adb) lfa_adb_cmd "$@" ;;
         usb) lfa_cli_usb "$@" ;;
+        camera) lfa_camera_cmd "$@" ;;
         appimage|app) lfa_cli_appimage "$@" ;;
         storage) lfa_cli_storage "$@" ;;
         web) lfa_cli_web "$@" ;;
@@ -9565,6 +9578,14 @@ EOF
     if [ -f "$LFA_DIR/lib/lfa-usb-classify.sh" ]; then
         cp -f "$LFA_DIR/lib/lfa-usb-classify.sh" "$PREFIX/bin/lfa-usb-classify.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-usb-classify.sh" 2>/dev/null || true
+    fi
+    if [ -f "$LFA_DIR/lib/lfa-camera.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-camera.sh" "$PREFIX/bin/lfa-camera.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-camera.sh" 2>/dev/null || true
+    fi
+    if [ -f "$LFA_DIR/lib/lfa-camera-v4l2.c" ]; then
+        cp -f "$LFA_DIR/lib/lfa-camera-v4l2.c" "$PREFIX/bin/lfa-camera-v4l2.c" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-camera-v4l2.c" 2>/dev/null || true
     fi
     echo "[*] Generating Universal Quick-Launch Scripts..."
     cat << 'EOF' > $PREFIX/bin/start-linux

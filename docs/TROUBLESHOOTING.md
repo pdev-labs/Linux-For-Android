@@ -940,6 +940,50 @@ location/clipboard). The guest sees `/tmp/...` because LFA uses `--shared-tmp`.
 Termux:API exposes Android framework data; it does not create
 `/dev/video*`, `/dev/iio`, TUN/TAP, or GPU devices.
 
+### 5.0c The guest has no `/dev/video0`, or a meeting app cannot see the camera
+
+Symptom: `lfa camera start` reports frames, but a guest has no `/dev/video0`,
+Chromium/Firefox shows no camera, or an application opens the device and gets
+`ENODEV`/`EINVAL`.
+
+Run the host checks first:
+
+```bash
+lfa camera doctor -i NAME
+lfa camera status -i NAME
+```
+
+The live stream needs both a paired adb device and `scrcpy`:
+
+```bash
+lfa adb status                 # must show a device, not "none"
+pkg install scrcpy
+lfa camera start
+```
+
+If adb says `none`, enable Developer options > Wireless debugging and run
+`lfa adb pair` once, then retry. The camera must not be held by another app.
+`lfa camera start` waits for the first shared frame; if it prints scrcpy's log
+tail, fix that first.
+
+For a guest, install the shim and restart the application:
+
+```bash
+lfa camera enable -i NAME
+lfa camera status -i NAME      # guest NAME: enabled
+```
+
+The shim is loaded with `/etc/ld.so.preload`; a process that was already
+running before `enable` still has the old address space. Close and reopen the
+browser or meeting app. Statically linked programs and programs that ignore
+`ld.so.preload` cannot use the shim — that is a userspace limitation, not a
+configuration error.
+
+If only directory enumeration is missing but `/dev/video0` opens, the app is
+scanning `/dev` with raw syscalls; point it at `/dev/video0` explicitly or use
+its udev/sysfs source. `ffmpeg -f v4l2 -i /dev/video0 ...` is a quick check.
+The full model and limits are in [CAMERA.md](CAMERA.md).
+
 ### 5.1 Electron apps do nothing at all
 
 Symptom: `code`, `chromium` or `antigravity` returns immediately, prints

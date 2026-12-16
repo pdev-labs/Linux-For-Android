@@ -15,6 +15,16 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- `lfa camera` now gives guests a **userspace V4L2 camera**: `lfa camera start`
+  captures the phone's real camera through `scrcpy --video-source=camera` and
+  `lfa camera enable -i NAME` installs a preload shim that exposes
+  `/dev/video0` plus `/sys/class/video4linux/video0` to normal applications
+  (Chromium, Firefox, ffmpeg, OBS, meeting clients). MMAP streaming supports
+  YUYV, UYVY, NV12, YUV420, RGB24, and BGR24, with blocking/nonblocking
+  dequeue, poll, and read. It is a userspace device, not a kernel node: there
+  is no v4l2loopback module and no raw sensor control. `info`, `photo`, and
+  `torch` keep the Termux:API still-photo/LED helpers. See
+  [docs/CAMERA.md](docs/CAMERA.md).
 - Guest `/proc` and `/dev` bridge. `lfa bridge` keeps proot-distro's
   per-container `/dev/shm` (mode 1777), binds synthetic `/proc`
   memory/CPU/swap/boot-id/hostname files,

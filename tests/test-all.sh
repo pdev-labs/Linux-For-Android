@@ -3988,6 +3988,267 @@ grep -qF 'LFA_USB_LINES' "$REPO/lib/lfa-usb-tty.py" \
 grep -qF 'lfa_is_tty_fd_path' "$REPO/lib/lfa-usb-node.c" \
     && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 ioctl path tracking missing"; }
 
+echo "===== Y25: lfa camera (userspace V4L2 webcam) ====="
+fresh_env
+Y25="$T/y25"
+mkdir -p "$Y25" "$T/y25bin"
+export CAMERA_CALLS="$T/y25-calls.log"
+: > "$CAMERA_CALLS"
+
+cat > "$T/fakebin/termux-camera-info" <<'FAKECAMINFO'
+#!/bin/sh
+printf '%s\n' '[{"id":"0","facing":"back","jpeg_output_sizes":[{"width":1920,"height":1080},{"width":4080,"height":3060}]},{"id":"1","facing":"front","jpeg_output_sizes":[{"width":3264,"height":2448}]}]'
+FAKECAMINFO
+cat > "$T/fakebin/termux-camera-photo" <<'FAKECAMPHOTO'
+#!/bin/sh
+printf 'photo %s\n' "$*" >> "${CAMERA_CALLS:-/dev/null}"
+_out=""
+for _a in "$@"; do _out="$_a"; done
+if [ "${CAMERA_PHOTO_FAIL:-0}" = "1" ]; then
+    [ -n "$_out" ] && : > "$_out"
+    echo "camera busy" >&2
+    exit 1
+fi
+printf 'FAKEJPEG-DATA' > "$_out"
+FAKECAMPHOTO
+cat > "$T/fakebin/termux-torch" <<'FAKETORCH'
+#!/bin/sh
+printf 'torch %s\n' "$*" >> "${CAMERA_CALLS:-/dev/null}"
+[ "${TORCH_FAIL:-0}" = "1" ] && exit 1
+exit 0
+FAKETORCH
+cat > "$T/fakebin/termux-open" <<'FAKEOPEN'
+#!/bin/sh
+printf 'open %s\n' "$*" >> "${CAMERA_CALLS:-/dev/null}"
+FAKEOPEN
+chmod +x "$T/fakebin/termux-camera-info" "$T/fakebin/termux-camera-photo" \
+         "$T/fakebin/termux-torch" "$T/fakebin/termux-open"
+
+cat > "$PREFIX/bin/adb" <<'FAKEADB'
+#!/bin/sh
+case "$1" in
+    start-server) exit 0 ;;
+    devices) printf 'List of devices attached\n127.0.0.1:5555\tdevice\n' ;;
+    *) exit 0 ;;
+esac
+FAKEADB
+chmod +x "$PREFIX/bin/adb"
+
+cat > "$T/y25bin/scrcpy" <<'FAKESCRCPY'
+#!/bin/sh
+python3 - "$LFA_CAMERA_SHM" <<'PY'
+import struct, sys
+path = sys.argv[1]
+width, height = 320, 240
+frame = width * height * 3 // 2
+slot = 155648
+off = 4096
+total = off + slot * 3
+with open(path, "wb") as f:
+    f.truncate(total)
+    hdr = struct.pack("<12I3I20I", 0x4c464156, 1, width, height,
+                      0x32315559, width, frame, 3, slot, off, 30, 1,
+                      3, 1, 0, *([0] * 20))
+    f.seek(0)
+    f.write(hdr)
+    for i in range(3):
+        f.seek(140 + i * 24)
+        f.write(struct.pack("<IIQQ", i + 1, frame, 0, 0))
+        data = bytearray(frame)
+        data[:width * height] = bytes([80 + i]) * (width * height)
+        data[width * height:] = bytes([16 + i * 20]) * (frame - width * height)
+        f.seek(off + i * slot)
+        f.write(data)
+PY
+exec sleep 60
+FAKESCRCPY
+chmod +x "$T/y25bin/scrcpy"
+export PATH="$T/y25bin:$PATH"
+
+C25() { timeout 45 bash "$REPO/install_linux.sh" --cli camera "$@"; }
+C25ROOT="$PREFIX/var/lib/proot-distro/containers/ubuntu/rootfs"
+mkdir -p "$C25ROOT"/{etc,usr/local/lib,lib/aarch64-linux-gnu}
+
+C25 help > "$Y25/help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 help exit $rc"; }
+check "Y25 help usage" 'Usage: lfa camera' "$Y25/help.log"
+check "Y25 help start" 'start [--camera back|front|ID]' "$Y25/help.log"
+check "Y25 help enable" 'enable | en [-i NAME]' "$Y25/help.log"
+check "Y25 help device" '/dev/video0' "$Y25/help.log"
+check "Y25 help honest limit" 'userspace V4L2 device' "$Y25/help.log"
+
+C25 info > "$Y25/info.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 info exit $rc"; }
+check "Y25 info count" 'Android cameras (2)' "$Y25/info.log"
+check "Y25 info back max" 'camera 0: back, max JPEG 4080x3060' "$Y25/info.log"
+check "Y25 info front max" 'camera 1: front, max JPEG 3264x2448' "$Y25/info.log"
+C25 info -c 1 > "$Y25/info-one.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 info -c exit $rc"; }
+check "Y25 info filter" 'camera 1: front' "$Y25/info-one.log"
+check_absent "Y25 info filter excludes back" 'camera 0:' "$Y25/info-one.log"
+C25 info -c 9 > "$Y25/info-miss.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 info missing exit $rc"; }
+check "Y25 info missing id" "No camera with id '9'." "$Y25/info-miss.log"
+C25 info --json > "$Y25/info.json" 2> "$Y25/info.err"; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 info --json exit $rc"; }
+if python3 - "$Y25/info.json" <<'PY25'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+assert [c["id"] for c in data] == ["0", "1"], data
+PY25
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y25 info --json payload"; fi
+
+C25 photo "$Y25/shot.jpg" > "$Y25/photo.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 photo exit $rc"; }
+check "Y25 photo saved" "Saved: $Y25/shot.jpg (13 bytes)" "$Y25/photo.log"
+check "Y25 photo content" 'FAKEJPEG-DATA' "$Y25/shot.jpg"
+check "Y25 photo call" 'photo -c 0 ' "$CAMERA_CALLS"
+C25 photo --json "$Y25/shot2.jpg" > "$Y25/photo.json" 2> "$Y25/photo.err"; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 photo --json exit $rc"; }
+if python3 - "$Y25/photo.json" "$Y25/shot2.jpg" <<'PY25J'
+import hashlib, json, os, sys
+obj = json.load(open(sys.argv[1], encoding="utf-8"))
+path = sys.argv[2]
+assert obj["camera"] == "0", obj
+assert obj["bytes"] == os.path.getsize(path) == 13, obj
+assert obj["sha256"] == hashlib.sha256(open(path, "rb").read()).hexdigest(), obj
+PY25J
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y25 photo --json receipt"; fi
+CAMERA_PHOTO_FAIL=1 C25 photo "$Y25/fail.jpg" > "$Y25/photo-fail.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 photo failure exit $rc"; }
+check "Y25 photo failure message" 'Camera capture failed: camera busy' "$Y25/photo-fail.log"
+[ ! -e "$Y25/fail.jpg" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 failed photo left behind"; }
+
+C25 torch on > "$Y25/torch-on.log" 2>&1
+check "Y25 torch on" 'Torch: on' "$Y25/torch-on.log"
+C25 torch status > "$Y25/torch-status.log" 2>&1
+check "Y25 torch status" 'torch: on (last command through LFA)' "$Y25/torch-status.log"
+C25 torch toggle > "$Y25/torch-toggle.log" 2>&1
+check "Y25 torch toggle" 'Torch: off' "$Y25/torch-toggle.log"
+check "Y25 torch calls" 'torch on' "$CAMERA_CALLS"
+TORCH_FAIL=1 C25 torch on > "$Y25/torch-fail.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 torch failure exit $rc"; }
+check "Y25 torch failure" 'termux-torch on failed' "$Y25/torch-fail.log"
+
+CC_BIN="$(command -v cc 2>/dev/null || command -v clang 2>/dev/null || true)"
+if [ -n "$CC_BIN" ]; then
+    if "$CC_BIN" -std=c11 -shared -fPIC -O2 -o "$Y25/lfa-camera-v4l2.so" \
+        "$REPO/lib/lfa-camera-v4l2.c" > "$Y25/cc.log" 2>&1 && \
+       "$CC_BIN" -O2 -o "$Y25/camtest" "$REPO/tests/camera-v4l2-test.c" \
+        >> "$Y25/cc.log" 2>&1; then
+        pass=$((pass+1))
+    else
+        fail=$((fail+1)); echo "FAIL: Y25 camera shim compile"; cat "$Y25/cc.log" >&2
+    fi
+else
+    fail=$((fail+1)); echo "FAIL: Y25 no C compiler for camera shim"
+fi
+export LFA_CAMERA_SINK_SO="$Y25/lfa-camera-v4l2.so"
+export LFA_CAMERA_GUEST_SO="$Y25/lfa-camera-v4l2.so"
+
+C25 start --camera front --size 320x240 --fps 15 > "$Y25/start.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 start exit $rc"; cat "$Y25/start.log" >&2; }
+check "Y25 start message" 'Camera server started' "$Y25/start.log"
+check "Y25 start device" 'Guest device: /dev/video0' "$Y25/start.log"
+C25 status > "$Y25/status.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 status exit $rc"; }
+check "Y25 status adb" '127.0.0.1:5555' "$Y25/status.log"
+check "Y25 status server" 'camera server:    running' "$Y25/status.log"
+check "Y25 status stream" '320x240 @ 30 fps' "$Y25/status.log"
+check "Y25 status honest limit" 'no kernel /dev/video* node' "$Y25/status.log"
+C25 status --json > "$Y25/status.json" 2> "$Y25/status.err"
+if python3 - "$Y25/status.json" <<'PY25S'
+import json, sys
+obj = json.load(open(sys.argv[1], encoding="utf-8"))
+assert obj["running"] is True, obj
+assert obj["device"] == "/dev/video0", obj
+assert obj["sequence"] >= 3, obj
+PY25S
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y25 status --json payload"; fi
+C25 start > "$Y25/start2.log" 2>&1
+check "Y25 start idempotent" 'Camera server already running' "$Y25/start2.log"
+C25 stop > "$Y25/stop.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 stop exit $rc"; }
+check "Y25 stop message" 'Camera server stopped' "$Y25/stop.log"
+[ ! -e "$PREFIX/tmp/lfa-camera/v4l2.shm" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 stop left the shared frames"; }
+C25 status > "$Y25/status2.log" 2>&1
+check "Y25 status stopped" 'camera server:    stopped' "$Y25/status2.log"
+
+# The V4L2 shim itself: sink writes three frames, capture reads one.
+LFA_CAMERA_ROLE=sink LFA_CAMERA_SINK=1 LFA_CAMERA_SHM="$Y25/shim.shm" \
+    LD_PRELOAD="$Y25/lfa-camera-v4l2.so" timeout 20 "$Y25/camtest" sink \
+    > "$Y25/sink.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 V4L2 sink exit $rc"; cat "$Y25/sink.log" >&2; }
+check "Y25 sink saw a V4L2 fd" 'fstat mode=100' "$Y25/sink.log"
+LFA_CAMERA_ROLE=capture LFA_CAMERA_SHM="$Y25/shim.shm" \
+    LD_PRELOAD="$Y25/lfa-camera-v4l2.so" timeout 20 "$Y25/camtest" capture \
+    > "$Y25/capture.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 V4L2 capture exit $rc"; cat "$Y25/capture.log" >&2; }
+check "Y25 capture driver" 'driver=lfa-camera card=Android Camera (LFA)' "$Y25/capture.log"
+check "Y25 capture size" 'size=320x240 fmt=YUYV' "$Y25/capture.log"
+check "Y25 capture frame" 'sum=10598400 first=82 56 82 56' "$Y25/capture.log"
+LFA_CAMERA_ROLE=capture LFA_CAMERA_SHM="$Y25/shim.shm" \
+    LD_PRELOAD="$Y25/lfa-camera-v4l2.so" timeout 20 stat -c %F /dev/video0 \
+    > "$Y25/stat.log" 2>&1
+check "Y25 stat sees a character device" 'character special file' "$Y25/stat.log"
+mkdir -p "$Y25/sysfs/video0" "$Y25/fake-dev"
+printf 'Android Camera (LFA)\n' > "$Y25/sysfs/video0/name"
+printf '81:0\n' > "$Y25/sysfs/video0/dev"
+LFA_CAMERA_ROLE=capture LFA_CAMERA_FAKE_SYSFS="$Y25/sysfs" \
+    LFA_CAMERA_FAKE_DEV="$Y25/fake-dev" LFA_CAMERA_SHM="$Y25/shim.shm" \
+    LD_PRELOAD="$Y25/lfa-camera-v4l2.so" timeout 20 cat \
+    /sys/class/video4linux/video0/name > "$Y25/sysfs-name.log" 2>&1
+check "Y25 sysfs name" 'Android Camera (LFA)' "$Y25/sysfs-name.log"
+
+# Guest installation and preservation of user files.
+C25 enable -i ubuntu --no-start > "$Y25/enable.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 enable exit $rc"; cat "$Y25/enable.log" >&2; }
+check "Y25 enable shim" 'Guest camera shim installed in ubuntu' "$Y25/enable.log"
+[ -x "$C25ROOT/usr/local/lib/liblfa-camera-v4l2.so" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 guest shim missing"; }
+check "Y25 guest preload" '/usr/local/lib/liblfa-camera-v4l2.so' "$C25ROOT/etc/ld.so.preload"
+[ -f "$C25ROOT/usr/local/lib/liblfa-camera-v4l2.lfa" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 guest marker missing"; }
+C25 status -i ubuntu > "$Y25/status-guest.log" 2>&1
+check "Y25 status guest enabled" 'guest ubuntu:      enabled' "$Y25/status-guest.log"
+C25 doctor -i ubuntu > "$Y25/doctor.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 doctor exit $rc"; }
+check "Y25 doctor adb" '[ok] adb device: 127.0.0.1:5555' "$Y25/doctor.log"
+check "Y25 doctor guest" "[ok] ubuntu loads /usr/local/lib/liblfa-camera-v4l2.so" "$Y25/doctor.log"
+
+C25 disable -i ubuntu > "$Y25/disable.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 disable exit $rc"; }
+check "Y25 disable removes" 'guest shim removed: yes' "$Y25/disable.log"
+[ ! -e "$C25ROOT/usr/local/lib/liblfa-camera-v4l2.so" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 disable left the shim"; }
+[ ! -e "$C25ROOT/etc/ld.so.preload" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 disable left ld.so.preload"; }
+
+printf '#!/bin/sh\necho custom camera\n' > "$C25ROOT/usr/local/lib/liblfa-camera-v4l2.so"
+chmod +x "$C25ROOT/usr/local/lib/liblfa-camera-v4l2.so"
+C25 enable -i ubuntu --no-start > "$Y25/keep.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 keep non-LFA exit $rc"; }
+check "Y25 keep non-LFA" 'Keeping existing non-LFA file: /usr/local/lib/liblfa-camera-v4l2.so' "$Y25/keep.log"
+check "Y25 keep content" 'echo custom camera' "$C25ROOT/usr/local/lib/liblfa-camera-v4l2.so"
+C25 disable -i ubuntu > "$Y25/keep-disable.log" 2>&1
+check "Y25 disable keeps non-LFA" 'guest shim removed: no' "$Y25/keep-disable.log"
+check "Y25 non-LFA survives" 'echo custom camera' "$C25ROOT/usr/local/lib/liblfa-camera-v4l2.so"
+
+C25 bogus > "$Y25/badcmd.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 bad command exit $rc"; }
+check "Y25 bad command" 'Unknown camera command: bogus' "$Y25/badcmd.log"
+bash -n "$REPO/lib/lfa-camera.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 camera module syntax"; }
+[ "$(grep -c 'lfa-camera.sh' "$REPO/install_linux.sh")" -ge 2 ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y25 camera module is not sourced and copied"; }
+bash "$REPO/install_linux.sh" --cli help > "$Y25/clihelp.log" 2>&1
+check "Y25 CLI help lists camera" 'camera                   Android camera: /dev/video0 V4L2 bridge' "$Y25/clihelp.log"
+
+echo "===== Y25b: camera documentation ====="
+[ -s "$REPO/docs/CAMERA.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25b camera guide missing"; }
+check "Y25b guide V4L2" '/dev/video0' "$REPO/docs/CAMERA.md"
+check "Y25b guide scrcpy" 'scrcpy --video-source=camera' "$REPO/docs/CAMERA.md"
+check "Y25b guide preload" '/etc/ld.so.preload' "$REPO/docs/CAMERA.md"
+check "Y25b guide honest limit" 'userspace' "$REPO/docs/CAMERA.md"
+check "Y25b README link" 'docs/CAMERA.md' "$REPO/README.md"
+check "Y25b docs index" 'CAMERA.md' "$REPO/docs/README.md"
+check "Y25b incompatible" 'lfa camera' "$REPO/docs/INCOMPATIBLE.md"
+
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
 grep -qF 'docs/TROUBLESHOOTING.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z README does not link the troubleshooting guide"; }

@@ -258,6 +258,44 @@ bulk interface and bridges it to a pty, with baud and DTR/RTS forwarded, so
 serial tools see `/dev/ttyUSB0`. `lfa usb exec` remains the raw-descriptor
 route for guests where the preload cannot be built.
 
+### Camera bridge
+
+```
+Android Camera2 ── framework ──> scrcpy camera source
+      │                               │
+      │                               ▼  decoded YUV420P
+      │                        ffmpeg v4l2 muxer
+      │                               │  open("/dev/video0") + write()
+      │                               ▼
+      │                     liblfa-camera-v4l2.so (role=sink)
+      │                               │
+      │                               ▼
+      │                     /tmp/lfa-camera/v4l2.shm ring
+      │                               │
+      ▼                               ▼
+Termux:API stills/torch      liblfa-camera-v4l2.so (role=capture)
+                                      │
+                                      ▼
+                         guest app: /dev/video0 + sysfs
+```
+
+The live path uses `scrcpy --video-source=camera` over the same local adb
+connection as `lfa adb`. scrcpy's v4l2 sink opens `/dev/video0`; the sink role
+of the shim intercepts that open and turns every `write()` into a slot in a
+shared-memory ring under `$PREFIX/tmp/lfa-camera`, which guests see as
+`/tmp/lfa-camera`. The capture role is loaded into guest processes by
+`/etc/ld.so.preload`; it serves `open`, the common V4L2 ioctls, MMAP buffers,
+`poll`, `read`, and a fake `/sys/class/video4linux/video0` view. YUV420P
+source frames are converted to YUYV, UYVY, NV12, YUV420, RGB24, or BGR24 on
+demand.
+
+This is interposition, not a kernel driver. The guest sees a character device
+for `stat`, but no real node exists. Static binaries and programs that ignore
+`ld.so.preload` cannot use it; there is no raw sensor control, and Android
+still owns camera arbitration. `lfa camera info`, `photo`, and `torch` remain
+direct Termux:API operations for stills and the LED. See
+[docs/CAMERA.md](CAMERA.md).
+
 ## Storage model
 
 Android shared storage is at `/storage/emulated/0`. proot binds it at the

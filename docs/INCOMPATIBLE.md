@@ -32,7 +32,7 @@ on a fast phone.
 | WireGuard, OpenVPN, Tailscale/ZeroTier **inside the guest** | no `/dev/net/tun` or TUN/TAP. Userspace proxies are the only workaround. |
 | CUDA, ROCm/HIP, OpenCL, GPU compute through the vendor runtime | no CUDA, ROCm, or OpenCL runtime for the guest, and no GPU device passthrough to the proot guest. Vulkan compute over Venus is a separate experimental probe, not a stable compute runtime. See [GPU acceleration vs GPU compute](#gpu-acceleration-vs-gpu-compute). |
 | VA-API, V4L2, NVDEC, hardware video encode/decode | `lfa codec` provides VA-API decode through Android MediaCodec (H.264, HEVC, VP9, VP8) for mpv, VLC, and ffmpeg. There are no V4L2 codec devices, no NVDEC, no hardware encode, and no dmabuf export; Chromium and Firefox stay on software decode. |
-| Bluetooth/BlueZ, NFC, GPS as kernel devices, camera as `/dev/video*`, sensors, USB host as `/dev/bus/usb`, IR, fingerprint, telephony, Wi-Fi control | Android owns the hardware. Termux:API can expose some **Android framework** data (battery, location, camera files, sensor values), not kernel devices. |
+| Bluetooth/BlueZ, NFC, GPS as kernel devices, a real kernel camera node, sensors, USB host as `/dev/bus/usb`, IR, fingerprint, telephony, Wi-Fi control | Android owns the hardware. Termux:API can expose some **Android framework** data (battery, location, camera files, sensor values), not kernel devices. `lfa camera` presents a **userspace** V4L2 `/dev/video0` and sysfs view for normal camera applications; it is not a kernel driver and has no raw sensor access. |
 | Real reboot/shutdown/suspend/hibernate, `fastboot`/flashing, ADB host, Magisk modules, real root | an app cannot control the Android system or bootloader. |
 | Simultaneous X11 + VNC, or multiple displays | LFA uses display `:1` and VNC port `5901` only. |
 | Foreign-architecture binaries: x86 on ARM, ARM on x86, ARM64 on 32-bit ARM | there is no CPU emulation. The guest runs at the phone's architecture. |
@@ -145,7 +145,7 @@ It is not a kernel or root bridge.
 |---|---|---|
 | Battery / AC state | yes | real data for the `upower` shim |
 | Location / GPS | yes | JSON bridge file |
-| Camera | yes | a photo file, not `/dev/video0` |
+| Camera | yes | still photos and torch via `lfa camera`; live frames through a userspace `/dev/video0` V4L2 shim, not a kernel node |
 | Sensors | yes | readings, not `/dev/iio` |
 | Microphone / speaker | yes | recordings and Android playback, not ALSA/PulseAudio devices |
 | Clipboard, notifications, vibrate, torch, share | yes | Android-side actions |

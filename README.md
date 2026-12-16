@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1411` checks with 0 failures. The same suite runs on the
+> The test suite runs `1497` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -415,6 +415,12 @@ as experimental only.
   (serial, storage, libusb, adb, unsupported) from its descriptors, and
   `run` applies that choice to one command; `auto on` opts a session into
   the same classification.
+- `lfa camera` gives guests a userspace V4L2 `/dev/video0` backed by the
+  phone's real camera: `start` captures through `scrcpy --video-source=camera`,
+  `enable -i NAME` installs an `LD_PRELOAD` shim plus the sysfs entries udev
+  expects, and apps such as Chromium, Firefox, ffmpeg, OBS, and meeting
+  clients can select it. `info`, `photo`, and `torch` keep the smaller
+  Termux:API helpers. This is a userspace device, not a kernel driver.
 - `lfa adb` pairs the phone with its own Wireless debugging, then leaves the
   real adb command working in Termux. `lfa adb guest on` installs a distro
   adb and points it at the Termux server, so the desktop terminal can install
@@ -537,6 +543,7 @@ is accepted.
 | `lfa android` | check, install, test, and enable the Termux:API bridge |
 | `lfa adb` | wireless pairing, wired USB OTG through `termux-usb`, and real adb in Termux or the guest |
 | `lfa usb` | detect, identify (info/types), run, list, scan, attach, tty, flash, backup, and exec real USB devices through Termux:API |
+| `lfa camera` | Android camera as `/dev/video0` V4L2: live stream, guest shim, stills, and torch |
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
@@ -550,8 +557,8 @@ is accepted.
 | `lfa check-update` | ask GitHub for a newer manager release; prints it and posts an Android notification through Termux:API |
 
 Short commands exist only where they cannot be confused with another one:
-`status`, `stop`, `usb`, `storage`, `web`, and `android` stay spelled out. The
-long forms always work.
+`status`, `stop`, `usb`, `camera`, `storage`, `web`, and `android` stay spelled
+out. The long forms always work.
 
 Examples:
 
@@ -573,6 +580,9 @@ lfa usb status
 lfa usb scan
 lfa usb enable -i ubuntu
 lfa usb exec 001/002 -- lfa-usb desc
+lfa camera info
+lfa camera start
+lfa camera enable -i ubuntu
 lfa appimage add ~/Foo.AppImage
 lfa appimage run Foo
 lfa storage status
@@ -648,6 +658,37 @@ node are not faked: AppImages are extracted, squashfs images use
 and Vulkan/OpenCL fall back to lavapipe/pocl. Static binaries and Go programs
 that bypass libc keep the host view of `/proc`; FUSE mounts, PID namespaces,
 and raw DRM ioctls still need kernel support Android does not expose.
+
+### Android camera
+
+`lfa camera` gives a guest the phone's real camera as a V4L2 capture device,
+`/dev/video0`, so ordinary Linux applications can use it for video calls,
+recording, snapshots, and computer vision.
+
+```bash
+lfa adb pair                    # one-time: Wireless debugging pairing
+lfa camera start                # back camera -> userspace V4L2 stream
+lfa camera start --camera front --size 640x480 --fps 15
+lfa camera enable -i ubuntu     # install the guest shim and start
+lfa camera status -i ubuntu
+lfa camera stop
+```
+
+Inside the guest:
+
+```bash
+ls -l /dev/video0
+ffmpeg -f v4l2 -i /dev/video0 -frames:v 1 shot.png
+```
+
+The shim is loaded through `/etc/ld.so.preload` and serves both the V4L2
+ioctls and `/sys/class/video4linux/video0`, so libudev-based applications
+(Chromium, Firefox, meeting clients) can enumerate it. Source frames come from
+`scrcpy --video-source=camera`; there is no kernel module and no real
+character node. Statically linked programs and applications that ignore
+`/etc/ld.so.preload` cannot see the shim. `info`, `photo`, and `torch` remain
+available through Termux:API for stills and the LED. Full setup, files, and
+limits are in [docs/CAMERA.md](docs/CAMERA.md).
 
 ### USB devices
 
@@ -1729,8 +1770,8 @@ short list is:
 - CUDA, ROCm, vendor GPU compute, hardware video encode (decode is available
   through `lfa codec`)
 - kernel modules, real `mount`/`chroot`/`unshare`, real root/SELinux control
-- Bluetooth/BlueZ, NFC, camera as `/dev/video*`, sensors, USB host as device
-  nodes (`lfa usb` provides userspace access instead)
+- Bluetooth/BlueZ, NFC, a real kernel camera node, sensors, USB host as
+  device nodes (`lfa usb` and `lfa camera` provide userspace access instead)
 - Wayland compositors, simultaneous X11 + VNC, foreign-architecture binaries
 
 Full reasons, the "works with caveats" list, Android 5/6/7 differences, and
@@ -2057,7 +2098,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1411 FAIL=0
+./tests/test-all.sh   # expect: PASS=1497 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.
