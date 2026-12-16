@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1411` checks with 0 failures. The same suite runs on the
+> The test suite runs `1507` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -537,6 +537,7 @@ is accepted.
 | `lfa android` | check, install, test, and enable the Termux:API bridge |
 | `lfa adb` | wireless pairing, wired USB OTG through `termux-usb`, and real adb in Termux or the guest |
 | `lfa usb` | detect, identify (info/types), run, list, scan, attach, tty, flash, backup, and exec real USB devices through Termux:API |
+| `lfa containers` | optional userspace OCI runtimes in a guest: configure Podman (vfs, crun `--cgroup-manager=disabled`) or udocker (proot-safe env) without root |
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
@@ -573,6 +574,8 @@ lfa usb status
 lfa usb scan
 lfa usb enable -i ubuntu
 lfa usb exec 001/002 -- lfa-usb desc
+lfa containers setup -i ubuntu --engine udocker
+lfa containers status -i ubuntu
 lfa appimage add ~/Foo.AppImage
 lfa appimage run Foo
 lfa storage status
@@ -612,10 +615,31 @@ Android side: it exposes real framework data through files in `$PREFIX/tmp`
 disabled without losing hardware data, and the risky parts are easier to
 audit.
 
-Neither layer provides a kernel feature. Docker, Podman, Flatpak,
+Neither layer provides a kernel feature. Docker/Podman daemons, Flatpak,
 TUN/TAP, iptables, CUDA, ROCm, KVM, and kernel modules remain unavailable.
 The full list, with reasons, is in
 [docs/INCOMPATIBLE.md](docs/INCOMPATIBLE.md).
+
+### Userspace OCI containers
+
+For running Docker/OCI images **without** a daemon, `lfa containers setup`
+optionally configures a userspace runtime inside a guest:
+
+```bash
+lfa containers setup -i ubuntu --engine udocker --install   # recommended on proot
+lfa containers setup -i ubuntu --engine podman --install    # vfs + crun cgroups off
+lfa containers status -i ubuntu
+lfa containers disable -i ubuntu
+```
+
+The Podman setup writes a `vfs` storage config, disables container cgroups and
+`pivot_root`, and wraps `podman` so `crun` receives
+`--cgroup-manager=disabled`. The udocker setup installs with `pip --user` and
+pre-sets `UDOCKER_DIR`, `UDOCKER_TMPDIR`, `PROOT_NO_SECCOMP=1`, and
+`PROOT_TMP_DIR`. Both wrappers carry an LFA marker and a manifest entry, so
+`disable` removes only LFA files. This is not Docker: there is no daemon, no
+Docker socket, and no security boundary. [docs/CONTAINERS.md](docs/CONTAINERS.md)
+documents usage, files, and limits.
 
 ### Guest `/proc` and `/dev` bridge
 
@@ -1724,7 +1748,9 @@ service manager, and no amount of userspace shimming can provide those. The
 short list is:
 
 - `systemd`, `snapd`, Flatpak and bubblewrap sandboxes
-- Docker, Podman, LXC/LXD, libvirt, VirtualBox, QEMU/KVM, Waydroid
+- Docker daemons, containerd, LXC/LXD, libvirt, VirtualBox, QEMU/KVM, Waydroid
+  (userspace OCI images can use optional `lfa containers` with Podman config or
+  udocker; see [docs/CONTAINERS.md](docs/CONTAINERS.md))
 - WireGuard/OpenVPN/TUN/TAP, raw packet capture, iptables/nftables enforcement
 - CUDA, ROCm, vendor GPU compute, hardware video encode (decode is available
   through `lfa codec`)
@@ -2057,7 +2083,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1411 FAIL=0
+./tests/test-all.sh   # expect: PASS=1507 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

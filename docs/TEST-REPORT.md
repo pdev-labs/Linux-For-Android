@@ -1,6 +1,20 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=1411 FAIL=0`.
+> Current development suite: `PASS=1507 FAIL=0`.
+
+## Userspace containers, 2026-12-16
+
+Host verification of `lfa containers` with fake rootfs trees and fake
+`proot-distro`, so the complete CLI path runs without installing packages or
+touching a phone.
+
+| Check | Result |
+|---|---|
+| Host suite (`./tests/test-all.sh`) | **host-verified**: containers setup/status/disable/dry-run/help cases including Podman vfs + crun flags, udocker env, non-LFA file preservation, and docs links |
+| Podman setup | writes `/usr/local/bin/{podman,lfa-podman}`, `~/.config/lfa-containers/{storage.conf,containers.conf}`, and `/etc/profile.d/lfa-containers.sh`; wrapper passes `--storage-driver=vfs --cgroup-manager=cgroupfs --events-backend=file --runtime=crun --runtime-flag cgroup-manager=disabled`; config sets `driver = "vfs"`, `cgroups = "disabled"`, `no_pivot_root = true`, `cgroup_manager = "cgroupfs"` |
+| udocker setup | writes wrappers and `~/.config/lfa-containers/udocker.env` with `UDOCKER_DIR`, `UDOCKER_TMPDIR`, `PROOT_NO_SECCOMP=1`, and `PROOT_TMP_DIR`; `--install` pipes through `python3 -m pip install --user --upgrade udocker` |
+| Safety | dry-run writes nothing; existing non-LFA wrapper is kept and reported; manifest tracks every LFA file; disable removes only LFA files and keeps packages and user data |
+| Real phone runtime | **not yet run**: Podman namespace behaviour and udocker image pull/run on a device are pending |
 
 ## adb control, 2026-12-10
 

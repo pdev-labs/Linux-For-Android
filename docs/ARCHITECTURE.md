@@ -169,9 +169,12 @@ LFA's own notices (`ui_ok`, `ui_warn`, `ui_err`, and the release check) call
 messages reach Android even when no guest session is running. The guest
 bridge queues notifications for `lfa android pump` instead.
 
-Neither layer may fake a kernel facility. Docker, Podman, Flatpak, TUN/TAP,
-iptables, CUDA, ROCm, KVM, and modules are listed as unsupported by
-`lfa compat list` and explained by `lfa compat explain`.
+Neither layer may fake a kernel facility. Docker/Podman daemons, Flatpak,
+TUN/TAP, iptables, CUDA, ROCm, KVM, and modules are listed as unsupported by
+`lfa compat list` and explained by `lfa compat explain`. A separate optional
+layer, `lfa containers`, configures userspace OCI runtimes (Podman with vfs
+storage and crun cgroups disabled, or udocker with proot-safe environment); it
+provides no daemon, namespaces, or isolation. See [CONTAINERS.md](CONTAINERS.md).
 
 ## adb control layer
 

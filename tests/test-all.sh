@@ -3988,6 +3988,166 @@ grep -qF 'LFA_USB_LINES' "$REPO/lib/lfa-usb-tty.py" \
 grep -qF 'lfa_is_tty_fd_path' "$REPO/lib/lfa-usb-node.c" \
     && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 ioctl path tracking missing"; }
 
+echo "===== Y24: lfa containers (userspace OCI runtimes) ====="
+fresh_env
+C24() { timeout 60 bash "$REPO/install_linux.sh" --cli containers "$@"; }
+C24ROOT="$T/prefix/var/lib/proot-distro/installed-rootfs/ubuntu"
+
+C24 help > "$T/y24-help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 help exit $rc"; }
+check "Y24 help usage" 'Usage: lfa containers' "$T/y24-help.log"
+check "Y24 help podman vfs" 'storage driver vfs' "$T/y24-help.log"
+check "Y24 help crun flag" 'passes --cgroup-manager=disabled to crun' "$T/y24-help.log"
+check "Y24 help udocker env" 'PROOT_NO_SECCOMP=1' "$T/y24-help.log"
+check "Y24 help honest limit" 'no kernel namespaces or cgroups' "$T/y24-help.log"
+
+C24 status > "$T/y24-nodistro.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 no-distro exit $rc"; }
+check "Y24 no distributions" 'No distributions installed.' "$T/y24-nodistro.log"
+
+mkdir -p "$C24ROOT/etc" "$C24ROOT/home/dev/.local/bin" "$C24ROOT/usr/bin" \
+         "$C24ROOT/usr/local/bin"
+printf 'DISTRO="ubuntu"\nUSER_NAME="dev"\n' > "$C24ROOT/etc/termux-linux-manager.conf"
+printf '#!/bin/sh\necho fake podman\n' > "$C24ROOT/usr/bin/podman"
+printf '#!/bin/sh\necho fake crun\n' > "$C24ROOT/usr/bin/crun"
+printf '#!/bin/sh\necho fake apt-get\n' > "$C24ROOT/usr/bin/apt-get"
+printf '#!/bin/sh\necho fake udocker\n' > "$C24ROOT/home/dev/.local/bin/udocker"
+chmod +x "$C24ROOT/usr/bin/podman" "$C24ROOT/usr/bin/crun" \
+         "$C24ROOT/usr/bin/apt-get" "$C24ROOT/home/dev/.local/bin/udocker"
+
+C24 status -i ubuntu > "$T/y24-status0.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 status before exit $rc"; }
+check "Y24 status podman installed" 'podman:     installed (/usr/bin/podman)' "$T/y24-status0.log"
+check "Y24 status crun installed" 'crun:       installed (/usr/bin/crun)' "$T/y24-status0.log"
+check "Y24 status udocker installed" 'udocker:    installed (/home/dev/.local/bin/udocker)' "$T/y24-status0.log"
+check "Y24 status no engine yet" 'engine:     none' "$T/y24-status0.log"
+check "Y24 status next step" 'lfa containers setup -i ubuntu --engine podman --install' "$T/y24-status0.log"
+
+C24 setup -i ubuntu --engine podman --install --dry-run > "$T/y24-dry.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 dry-run exit $rc"; }
+check "Y24 dry-run install plan" 'apt-get install -y podman crun' "$T/y24-dry.log"
+check "Y24 dry-run vfs" 'driver=vfs' "$T/y24-dry.log"
+check "Y24 dry-run crun flag" '--runtime-flag cgroup-manager=disabled' "$T/y24-dry.log"
+check "Y24 dry-run unchanged" 'no files were changed' "$T/y24-dry.log"
+[ ! -e "$C24ROOT/usr/local/bin/podman" ] && [ ! -e "$C24ROOT/usr/local/bin/lfa-podman" ] && \
+    pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 dry-run wrote wrappers"; }
+[ ! -e "$C24ROOT/var/lib/lfa-containers" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 dry-run wrote state"; }
+[ ! -e "$HOME/pd-calls.log" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 dry-run called proot-distro"; }
+
+C24 setup -i ubuntu --engine podman --install > "$T/y24-podman.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 podman setup exit $rc"; }
+check "Y24 podman install call" 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y podman crun' "$HOME/pd-calls.log"
+check "Y24 podman configured" 'Containers configured for ubuntu (podman, user dev)' "$T/y24-podman.log"
+[ -x "$C24ROOT/usr/local/bin/podman" ] && [ -x "$C24ROOT/usr/local/bin/lfa-podman" ] && \
+    pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 podman wrappers missing"; }
+sh -n "$C24ROOT/usr/local/bin/podman" && sh -n "$C24ROOT/usr/local/bin/lfa-podman" && \
+    pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 podman wrapper syntax"; }
+check "Y24 podman wrapper marker" '# LFA containers wrapper' "$C24ROOT/usr/local/bin/podman"
+check "Y24 podman wrapper storage flag" '--storage-driver=vfs --cgroup-manager=cgroupfs' "$C24ROOT/usr/local/bin/podman"
+check "Y24 podman wrapper events flag" '--events-backend=file --runtime=crun' "$C24ROOT/usr/local/bin/podman"
+check "Y24 podman wrapper crun flag" '--runtime-flag cgroup-manager=disabled' "$C24ROOT/usr/local/bin/podman"
+check "Y24 podman wrapper config env" 'CONTAINERS_STORAGE_CONF:=$HOME/.config/lfa-containers/storage.conf' "$C24ROOT/usr/local/bin/podman"
+check "Y24 podman storage driver" 'driver = "vfs"' "$C24ROOT/home/dev/.config/lfa-containers/storage.conf"
+check "Y24 podman storage graphroot" 'graphroot = "/home/dev/.local/share/containers/storage"' "$C24ROOT/home/dev/.config/lfa-containers/storage.conf"
+check "Y24 podman storage chown" 'ignore_chown_errors = "true"' "$C24ROOT/home/dev/.config/lfa-containers/storage.conf"
+check "Y24 podman config runtime" 'runtime = "crun"' "$C24ROOT/home/dev/.config/lfa-containers/containers.conf"
+check "Y24 podman config cgroups off" 'cgroups = "disabled"' "$C24ROOT/home/dev/.config/lfa-containers/containers.conf"
+check "Y24 podman config cgroup manager" 'cgroup_manager = "cgroupfs"' "$C24ROOT/home/dev/.config/lfa-containers/containers.conf"
+check "Y24 podman config no pivot" 'no_pivot_root = true' "$C24ROOT/home/dev/.config/lfa-containers/containers.conf"
+check "Y24 podman config events" 'events_logger = "file"' "$C24ROOT/home/dev/.config/lfa-containers/containers.conf"
+sh -n "$C24ROOT/etc/profile.d/lfa-containers.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 profile syntax"; }
+check "Y24 profile marker" '# LFA containers: user paths' "$C24ROOT/etc/profile.d/lfa-containers.sh"
+check "Y24 profile udocker env" 'PROOT_NO_SECCOMP:=1' "$C24ROOT/etc/profile.d/lfa-containers.sh"
+check "Y24 profile path" 'PATH="$HOME/.local/bin:$PATH"' "$C24ROOT/etc/profile.d/lfa-containers.sh"
+check "Y24 state engine podman" 'ENGINE="podman"' "$C24ROOT/var/lib/lfa-containers/state.conf"
+check "Y24 manifest marker" '# LFA containers manifest' "$C24ROOT/var/lib/lfa-containers/manifest"
+grep -Fxq 'usr/local/bin/podman' "$C24ROOT/var/lib/lfa-containers/manifest" && \
+    pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 manifest misses podman wrapper"; }
+[ -d "$C24ROOT/home/dev/.local/share/containers/storage" ] && \
+    [ -d "$C24ROOT/home/dev/.local/share/containers/runroot" ] && \
+    pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 podman storage dirs missing"; }
+
+C24 status -i ubuntu > "$T/y24-status1.log" 2>&1
+check "Y24 status configured podman" 'engine:     podman (configured)' "$T/y24-status1.log"
+check "Y24 status podman wrapper" 'wrapper:    /usr/local/bin/podman (LFA)' "$T/y24-status1.log"
+check "Y24 status config path" 'podman:     config /home/dev/.config/lfa-containers/storage.conf (vfs, crun)' "$T/y24-status1.log"
+check "Y24 status profile" '/etc/profile.d/lfa-containers.sh' "$T/y24-status1.log"
+
+C24 setup -i ubuntu --engine udocker --install > "$T/y24-udocker.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 udocker setup exit $rc"; }
+check "Y24 udocker install call" 'python3 -m pip install --user --upgrade udocker' "$HOME/pd-calls.log"
+check "Y24 udocker configured" 'Containers configured for ubuntu (udocker, user dev)' "$T/y24-udocker.log"
+[ -x "$C24ROOT/usr/local/bin/udocker" ] && [ -x "$C24ROOT/usr/local/bin/lfa-udocker" ] && \
+    pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 udocker wrappers missing"; }
+sh -n "$C24ROOT/usr/local/bin/udocker" && sh -n "$C24ROOT/usr/local/bin/lfa-udocker" && \
+    pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 udocker wrapper syntax"; }
+check "Y24 udocker wrapper marker" '# LFA containers wrapper' "$C24ROOT/usr/local/bin/udocker"
+check "Y24 udocker wrapper seccomp" ': "${PROOT_NO_SECCOMP:=1}"' "$C24ROOT/usr/local/bin/udocker"
+check "Y24 udocker wrapper tmp" 'PROOT_TMP_DIR:=$UDOCKER_TMPDIR/proot' "$C24ROOT/usr/local/bin/udocker"
+check "Y24 udocker env marker" '# LFA containers: udocker environment' "$C24ROOT/home/dev/.config/lfa-containers/udocker.env"
+check "Y24 udocker env dir" 'UDOCKER_DIR="$HOME/.udocker"' "$C24ROOT/home/dev/.config/lfa-containers/udocker.env"
+check "Y24 udocker env seccomp" 'PROOT_NO_SECCOMP=1' "$C24ROOT/home/dev/.config/lfa-containers/udocker.env"
+check "Y24 udocker env tmp" 'PROOT_TMP_DIR="$HOME/.udocker/tmp/proot"' "$C24ROOT/home/dev/.config/lfa-containers/udocker.env"
+check "Y24 udocker env export" 'export UDOCKER_DIR UDOCKER_TMPDIR PROOT_NO_SECCOMP PROOT_TMP_DIR' "$C24ROOT/home/dev/.config/lfa-containers/udocker.env"
+[ -d "$C24ROOT/home/dev/.udocker/tmp/proot" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 udocker tmp dir missing"; }
+check "Y24 state engine udocker" 'ENGINE="udocker"' "$C24ROOT/var/lib/lfa-containers/state.conf"
+C24 status -i ubuntu > "$T/y24-status2.log" 2>&1
+check "Y24 status configured udocker" 'engine:     udocker (configured)' "$T/y24-status2.log"
+check "Y24 status udocker wrapper" 'wrapper:    /usr/local/bin/udocker (LFA)' "$T/y24-status2.log"
+check "Y24 status udocker env path" 'udocker:    env /home/dev/.config/lfa-containers/udocker.env' "$T/y24-status2.log"
+
+C24 disable -i ubuntu > "$T/y24-disable.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 disable exit $rc"; }
+check "Y24 disable reports removal" 'Removed' "$T/y24-disable.log"
+[ ! -e "$C24ROOT/usr/local/bin/podman" ] && [ ! -e "$C24ROOT/usr/local/bin/lfa-podman" ] && \
+    [ ! -e "$C24ROOT/usr/local/bin/udocker" ] && [ ! -e "$C24ROOT/usr/local/bin/lfa-udocker" ] && \
+    [ ! -e "$C24ROOT/etc/profile.d/lfa-containers.sh" ] && \
+    [ ! -e "$C24ROOT/home/dev/.config/lfa-containers/storage.conf" ] && \
+    [ ! -e "$C24ROOT/home/dev/.config/lfa-containers/containers.conf" ] && \
+    [ ! -e "$C24ROOT/home/dev/.config/lfa-containers/udocker.env" ] && \
+    [ ! -e "$C24ROOT/var/lib/lfa-containers" ] && pass=$((pass+1)) || \
+    { fail=$((fail+1)); echo "FAIL: Y24 disable left LFA files"; }
+[ -x "$C24ROOT/usr/bin/podman" ] && [ -x "$C24ROOT/home/dev/.local/bin/udocker" ] && \
+    [ -d "$C24ROOT/home/dev/.local/share/containers/storage" ] && \
+    [ -d "$C24ROOT/home/dev/.udocker/tmp/proot" ] && pass=$((pass+1)) || \
+    { fail=$((fail+1)); echo "FAIL: Y24 disable removed packages or user data"; }
+C24 disable -i ubuntu > "$T/y24-disable2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 disable twice exit $rc"; }
+check "Y24 disable twice message" 'No LFA containers files are configured for ubuntu.' "$T/y24-disable2.log"
+
+printf '#!/bin/sh\necho custom podman\n' > "$C24ROOT/usr/local/bin/podman"
+chmod +x "$C24ROOT/usr/local/bin/podman"
+C24 setup -i ubuntu --engine podman > "$T/y24-keep.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 keep non-LFA exit $rc"; }
+check "Y24 keeps user file notice" 'Keeping existing non-LFA file: /usr/local/bin/podman' "$T/y24-keep.log"
+check "Y24 user file untouched" 'echo custom podman' "$C24ROOT/usr/local/bin/podman"
+[ -x "$C24ROOT/usr/local/bin/lfa-podman" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 lfa-podman missing after conflict"; }
+grep -Fxq 'usr/local/bin/podman' "$C24ROOT/var/lib/lfa-containers/manifest" && \
+    { fail=$((fail+1)); echo "FAIL: Y24 manifest claims user file"; } || pass=$((pass+1))
+C24 disable -i ubuntu > "$T/y24-keep-disable.log" 2>&1
+[ -f "$C24ROOT/usr/local/bin/podman" ] && check "Y24 disable keeps user file" 'echo custom podman' "$C24ROOT/usr/local/bin/podman"
+[ ! -e "$C24ROOT/usr/local/bin/lfa-podman" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 disable left managed wrapper"; }
+
+C24 setup -i ubuntu --engine lxc > "$T/y24-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 bad engine exit $rc"; }
+check "Y24 bad engine message" "Unknown engine 'lxc'" "$T/y24-bad.log"
+
+bash -n "$REPO/lib/lfa-containers.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24 module syntax"; }
+[ "$(grep -c 'lfa-containers.sh' "$REPO/install_linux.sh")" -ge 3 ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y24 module is not sourced and copied"; }
+bash "$REPO/install_linux.sh" --cli help > "$T/y24-clihelp.log" 2>&1
+check "Y24 CLI help lists containers" 'containers               optional userspace OCI runtimes' "$T/y24-clihelp.log"
+
+echo "===== Y24b: containers documentation ====="
+[ -s "$REPO/docs/CONTAINERS.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y24b containers guide missing"; }
+check "Y24b guide podman flags" '--runtime-flag cgroup-manager=disabled' "$REPO/docs/CONTAINERS.md"
+check "Y24b guide vfs" 'driver = "vfs"' "$REPO/docs/CONTAINERS.md"
+check "Y24b guide udocker env" 'PROOT_NO_SECCOMP=1' "$REPO/docs/CONTAINERS.md"
+check "Y24b guide honest limit" 'kernel namespaces' "$REPO/docs/CONTAINERS.md"
+check "Y24b README link" 'docs/CONTAINERS.md' "$REPO/README.md"
+check "Y24b docs index" 'CONTAINERS.md' "$REPO/docs/README.md"
+check "Y24b incompatible points to containers" 'CONTAINERS.md' "$REPO/docs/INCOMPATIBLE.md"
+
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
 grep -qF 'docs/TROUBLESHOOTING.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z README does not link the troubleshooting guide"; }
