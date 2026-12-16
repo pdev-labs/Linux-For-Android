@@ -1,6 +1,6 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=1389 FAIL=0`.
+> Current development suite: `PASS=1411 FAIL=0`.
 
 ## adb control, 2026-12-10
 
@@ -47,11 +47,11 @@ its precedence are exercised without hardware.
 | Check | Result |
 |---|---|
 | Host suite (`./tests/test-all.sh`) | `PASS=1370 FAIL=0` |
-| Detection | each fixture is classified as `serial`, `storage`, `libusb`, `adb`, `unsupported`, or `unknown`; `--json` carries `kind`, `reason`, `suggest`, and `verified` |
+| Detection | each fixture is classified as `serial`, `storage`, `libusb`, `adb`, `unknown`, or `unsupported` (a `skip` override); `--json` carries `kind`, `reason`, `suggest`, and `verified` |
 | Precedence | adb interface before storage; mass storage before CDC; vendor UART table before raw CDC; composite storage+CDC reported as storage |
 | Honesty | unknown vendor without interfaces stays `unknown` and asks for `lfa usb scan`; `--no-scan` never claims a descriptor; `verified` is false without an interface list |
 | Overrides | `USB_DEVICE_<vid>:<pid>` wins over every heuristic and reports the override |
-| `run` dispatch | serial prints the tty command with baud; storage prints the guest login; adb, unsupported, and unknown exit 3 with the right next command; `--kind` forces a view; `--dry-run`/`--json` print without executing |
+| `run` dispatch | serial prints the tty command with baud; storage prints the guest login; adb and unknown exit 3 with the right next command; every other class prints or executes the libusb attach command, including HID, audio, webcam, printer, Bluetooth and hub fixtures; `--kind` forces a view; `--dry-run`/`--json` print without executing |
 | Multi-device | an interactive run prompts; a non-interactive run lists the devices and exits 2 instead of guessing |
 | Instance policy | a missing instance is refused with the `-i NAME` hint; a saved instance is reused |
 | Session auto | `auto on` persists `USB_TYPE_MODE=session`, the instance, and the baud, leaves the `lfa usb enable` opt-in alone, and installs the launcher hook; `auto off` returns to libusb-only behavior; `auto status` shows mode, instance, baud, overrides, and the last decision |
@@ -100,6 +100,7 @@ tool. The bridge now publishes the pty path and a line-report file instead.
 | Stale session | host test: with the bridge descriptor closed and no pty path, the shim lists no port instead of advertising one that opens with `EBADF` |
 | Stale device cache | observed on the phone: after the board re-enumerated (`001/005` → `001/002`) `lfa usb run` reported no visible device until `lfa usb refresh`; the next session used the new path |
 | USB backup profiles | **host-verified**: `lfa usb boards`, board-specific default baud, `--size`/auto size detection, `read-flash` wrapper, and SHA-256 receipt; a phone run is pending |
+| Universal USB identification | **host-verified** with fake descriptors: `lfa usb info` and `--json` report type/vendor/class/interfaces/action for serial, storage, ADB, HID, audio, webcam, printer, Bluetooth, hub, vendor, RP2040, STM32 DFU, Arduino and iPhone rows; `lfa usb types` lists every recognised class. **Phone-verified** against cached real descriptors: the CH343 shows as `CH343 USB-UART bridge` and the ESP32 as `Espressif ESP32 USB-JTAG serial`, with interfaces and actions. **Phone-verified** compatibility routing: the same cached rows now produce `lfa usb tty` for the CH343 and ESP32, and every non-serial/storage/adb class produces a libusb attach command; a live HID/audio device is still pending |
 
 ## USB bridge, 2026-11-18
 

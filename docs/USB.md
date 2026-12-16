@@ -107,24 +107,57 @@ lfa usb detect                  # every device, what it is, what to use
 lfa usb detect --json           # machine-readable array
 lfa usb detect --no-scan        # never claim a device; cached rows only
 lfa usb detect --wait 60        # wait for a device to appear
+lfa usb info                    # full report for every attached device
+lfa usb info 001/002 --json     # type, vendor, class, interfaces, action
+lfa usb types                   # every class LFA can name
 lfa usb watch                   # keep printing add/remove events
 ```
 
-| Kind | Meaning | Use |
-| --- | --- | --- |
-| `serial` | a USB-UART bridge or CDC ACM interface | `lfa usb tty` |
-| `storage` | mass storage or PTP; Android already mounts it | the mounted files, or `lfa usb storage` |
-| `libusb` | vendor-specific, DFU, HID, or unknown but claimable | `lfa usb attach` |
-| `adb` | an Android debug target | `lfa adb otg on` |
-| `unsupported` | hub, audio, video, printer, wireless: Android owns the driver | none |
-| `unknown` | vendor device with no descriptors yet | `lfa usb scan` once |
+Detection is not limited to storage and serial boards. Every device gets a
+human type from its class/subclass/protocol descriptors, and well-known
+families are labelled by VID:PID even before a scan:
+
+| Device | Class | Kind | LFA view |
+| --- | --- | --- | --- |
+| USB-UART bridge (CH34x, CP210x, FTDI, PL2303) | 02/0a | `serial` | `lfa usb tty` |
+| Arduino, ESP32, STM32 VCP | 02/ff | `serial` | `lfa usb tty` |
+| mass storage, RP2040 BOOTSEL | 08 | `storage` | Android mount, `lfa usb storage` |
+| camera, iPhone/iPad (PTP/MTP) | 06 | `storage` | Android mount |
+| Android debug target | ff/42 | `adb` | `lfa adb otg on` |
+| keyboard, mouse, HID receiver | 03 | `libusb` | `lfa usb attach` (userspace) |
+| audio, headset, MIDI | 01 | `libusb` | `lfa usb attach` (userspace) |
+| webcam, printer, Bluetooth, smart card | 0e/07/e0/0b | `libusb` | `lfa usb attach` (userspace) |
+| DFU / ST-LINK / USBasp / vendor | fe/ff | `libusb` | `lfa usb attach` (userspace) |
+| hub, billboard, Type-C bridge | 09/11/12 | `libusb` | `lfa usb attach` (userspace) |
+
+The kind is the transport LFA can open: `serial`, `storage`, `libusb`, `adb`,
+`unknown` (descriptors not read yet), or `unsupported` (only when a
+`USB_DEVICE_<vid>:<pid>=skip` override asks to ignore the device). The report
+also names the device itself, so an audio headset, printer, keyboard or hub is
+still identified instead of being reported as a generic unknown. Unknown
+devices are typed by their class codes; `lfa usb info DEV` prints the
+interfaces and endpoints, and `lfa usb scan DEV` fills in descriptors.
+
+Every device is compatible through one of four transports. Serial devices get
+`/dev/ttyUSB0`, storage uses the Android mount (or the raw BOT bridge), an
+Android target uses `lfa adb`, and every other class gets a real
+`/dev/bus/usb/BBB/DDD` node through `lfa usb attach`/`lfa usb run`. Android
+does not load USB class drivers inside proot, so ALSA audio, V4L2 webcam and
+CUPS queues are not created; the raw device is still available to libusb,
+pyusb and other userspace tools in the guest.
+
+Android 11+ may hide `/sys/bus/usb/devices` from apps. LFA then builds the
+live list from `termux-usb -l` and reads descriptors only after the Android
+permission prompt (`lfa usb scan`, or the automatic scan when an instance is
+configured). Detection still covers every device Termux:API exposes; a device
+the API itself does not list cannot be opened from a guest.
 
 The order is fixed: a `USB_DEVICE_<vid>:<pid>` override wins, then an adb
 interface (`ff/42/01` or a phone vendor), then mass storage, then CDC/UART
 (including CH340/CH341/CH343/CH9102, CP210x, FTDI, PL2303, and Arduino),
-then HID as `libusb`, then classes Android owns, and finally vendor-specific
-as `libusb`. A composite device with both mass storage and CDC is reported as
-`storage`, because Android mounts it.
+then everything else as `libusb` with a userspace claim. A composite device
+with both mass storage and CDC is reported as `storage`, because Android
+mounts it.
 
 `lfa usb run` applies that decision to one command:
 
@@ -212,7 +245,9 @@ Limits of automatic mode:
 
 ```
 lfa usb status                   Termux:API, host feature, bridge, preload state
-lfa usb detect | det [DEV]       identify serial/storage/libusb/adb/unsupported
+lfa usb detect | det [DEV]       identify every device and its type
+lfa usb info | show [DEV]         full report: type, vendor, class, interfaces
+lfa usb types | classes           every USB class LFA recognises
 lfa usb run [DEV] -- CMD...      classify, then run CMD in the right view
 lfa usb auto | au on|off|status  opt-in: classify at session start
 lfa usb list | ls | l [--json]   live devices with a [kind] tag

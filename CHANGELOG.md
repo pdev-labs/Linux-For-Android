@@ -47,15 +47,30 @@ tag names, define the order. See the table at the bottom.
   back to the stock server.
 
 - `lfa usb detect` searches the live list and identifies each device as
-  `serial`, `storage`, `libusb`, `adb`, or `unsupported` from its descriptors,
-  with `--json`, `--wait`, `--watch`, and `--scan`/`--no-scan`. `lfa usb run`
-  applies the decision to one command (`--dry-run`, `--json`, `--kind`,
-  `--baud`), and `lfa usb auto on` is an additive, opt-in session mode:
-  terminal sessions with a serial device get `/dev/ttyUSB0`, while storage,
-  adb, and unsupported devices are left unclaimed. `lfa usb list` now shows a
+  `serial`, `storage`, `libusb`, `adb`, `unknown`, or `unsupported` (a `skip`
+  override), with `--json`, `--wait`, `--watch`, and `--scan`/`--no-scan`.
+  `lfa usb run` applies the decision to one command (`--dry-run`, `--json`,
+  `--kind`, `--baud`), and `lfa usb auto on` is an additive, opt-in session
+  mode: terminal sessions with a serial device get `/dev/ttyUSB0`, while
+  storage and adb devices are left unclaimed. `lfa usb list` now shows a
   `[kind]` tag and JSON `kind`/`reason` fields. A `USB_DEVICE_<vid>:<pid>`
   override wins over every heuristic. Espressif's own USB (`303a:1001`) is
   reported as `serial (Espressif USB-JTAG serial)`.
+- USB detection is no longer limited to storage and serial boards.
+  `lfa usb info [DEV]` reports the type, vendor, class, interfaces, endpoints,
+  speed, driver and action for any device, with `--json`. Every class gets a
+  human label (HID keyboard/mouse, audio, MIDI, webcam, printer, Bluetooth,
+  smart card, hub, billboard, Type-C bridge, DFU, vendor), and known VID:PID
+  families are named before a scan: Espressif ESP32, Arduino, STM32/ST-LINK,
+  RP2040 BOOTSEL, AVR/USBasp, FTDI, CH34x/CH9102, CP210x, PL2303, Android
+  phones, iPhone/iPad, Logitech receivers, and common storage/Bluetooth
+  adapters. `lfa usb types` prints the reference table.
+- Every non-serial, non-storage, non-adb device now classifies as `libusb`
+  instead of `unsupported`, so HID, audio, video, printer, wireless, smart
+  card, hub, DFU and vendor devices can be opened with `lfa usb run` or
+  `lfa usb attach` as a real `/dev/bus/usb` node. Android still cannot load
+  USB class drivers inside proot, so ALSA audio, V4L2 webcam and CUPS queues
+  are not created; the raw device is available to userspace tools.
 - `lfa usb boards` lists microcontroller profiles, and `lfa usb backup`
   reads ESP32/ESP8266 flash through the tty bridge, auto-detects the size
   with `esptool flash-id`, and prints a SHA-256 receipt. `--board` selects

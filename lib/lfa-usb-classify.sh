@@ -12,8 +12,9 @@
 #   storage      mass storage; Android mounts it, so use the mounted files
 #   serial       CDC ACM or a known USB-UART bridge; the tty bridge gives
 #                /dev/ttyUSB0
-#   libusb       vendor-specific / DFU / HID / unknown; use /dev/bus/usb
-#   unsupported  audio, printer, video, hub, wireless: Android owns the driver
+#   libusb       HID / audio / video / printer / wireless / hub / DFU /
+#                vendor / unknown; real /dev/bus/usb userspace access
+#   unsupported  only a USB_DEVICE_<vid>:<pid>=skip override
 #
 # Nothing here claims a device except `lfa_usb_class_scan`, which calls the
 # existing `lfa usb scan` path and releases the descriptor afterwards.
@@ -189,13 +190,376 @@ lfa_usb_class_name() {  # $1 = class hex
         0e) printf 'video' ;;
         0f) printf 'personal healthcare' ;;
         10) printf 'audio/video' ;;
+        11) printf 'billboard' ;;
+        12) printf 'Type-C bridge' ;;
+        13) printf 'bulk display' ;;
+        14) printf 'MCTP' ;;
         dc) printf 'diagnostic' ;;
         e0) printf 'wireless' ;;
         ef) printf 'misc' ;;
+        fe) printf 'application-specific' ;;
         ff) printf 'vendor' ;;
         ''|00) printf 'unspecified' ;;
         *) printf 'class %s' "$1" ;;
     esac
+}
+
+# Human name for one interface descriptor: CLASS:SUB:PROTO.
+lfa_usb_class_iface_name() {  # $1 class, $2 subclass, $3 protocol
+    local _cls="${1:-}" _sub="${2:-}" _proto="${3:-}"
+    case "$_cls" in
+        01)
+            case "$_sub" in
+                01) printf 'audio control' ;;
+                02) printf 'audio streaming' ;;
+                03) printf 'MIDI' ;;
+                *) printf 'audio' ;;
+            esac ;;
+        02)
+            case "$_sub" in
+                02) printf 'CDC ACM serial' ;;
+                06) printf 'CDC Ethernet' ;;
+                0e) printf 'CDC MBIM modem' ;;
+                *) printf 'CDC communication' ;;
+            esac ;;
+        03)
+            case "$_sub:$_proto" in
+                01:01|00:01) printf 'HID keyboard' ;;
+                01:02|00:02) printf 'HID mouse' ;;
+                01:00) printf 'HID boot interface' ;;
+                *) printf 'HID input' ;;
+            esac ;;
+        05) printf 'physical/force feedback' ;;
+        06) printf 'still image (PTP/MTP)' ;;
+        07) printf 'printer' ;;
+        08)
+            case "$_sub" in
+                06) printf 'SCSI mass storage' ;;
+                05) printf 'SFF-8070i mass storage' ;;
+                04) printf 'UFI mass storage' ;;
+                *) printf 'mass storage' ;;
+            esac ;;
+        09) printf 'hub' ;;
+        0a) printf 'CDC data' ;;
+        0b) printf 'smart card' ;;
+        0d) printf 'content security' ;;
+        0e)
+            case "$_sub" in
+                01) printf 'video control' ;;
+                02) printf 'video streaming' ;;
+                03) printf 'video interface collection' ;;
+                *) printf 'video' ;;
+            esac ;;
+        0f) printf 'personal healthcare' ;;
+        10) printf 'audio/video' ;;
+        11) printf 'billboard' ;;
+        12) printf 'USB Type-C bridge' ;;
+        13) printf 'bulk display' ;;
+        14) printf 'MCTP' ;;
+        dc) printf 'diagnostic' ;;
+        e0)
+            case "$_sub:$_proto" in
+                01:01|01:00) printf 'Bluetooth' ;;
+                01:02) printf 'UWB radio' ;;
+                *) printf 'wireless radio' ;;
+            esac ;;
+        ef) printf 'miscellaneous' ;;
+        fe) printf 'application-specific (DFU/bootloader)' ;;
+        ff)
+            case "$_sub:$_proto" in
+                42:01|42:02|42:03) printf 'ADB/fastboot' ;;
+                *) printf 'vendor-specific' ;;
+            esac ;;
+        ''|00) printf 'unspecified' ;;
+        *) printf 'class %s' "$_cls" ;;
+    esac
+}
+
+# Render the TSV interface column (num:class:sub:proto:eps;...) as text.
+lfa_usb_class_ifaces_text() {  # $1 = interface column
+    local _ifaces="${1:-}" _if _rest _num _cls _sub _proto _eps _name
+    local _out="" _sep=""
+    local -a _arr=()
+    [ -n "$_ifaces" ] || return 0
+    IFS=';' read -r -a _arr <<< "$_ifaces"
+    for _if in "${_arr[@]}"; do
+        [ -n "$_if" ] || continue
+        _num="${_if%%:*}"
+        _rest="${_if#*:}"
+        _cls="${_rest%%:*}"
+        _rest="${_rest#*:}"
+        _sub="${_rest%%:*}"
+        _rest="${_rest#*:}"
+        _proto="${_rest%%:*}"
+        _rest="${_rest#*:}"
+        _eps="${_rest%%:*}"
+        case "$_eps" in ''|*[!0-9]*) _eps=0 ;; esac
+        _name="$(lfa_usb_class_iface_name "$_cls" "$_sub" "$_proto")"
+        _out="${_out}${_sep}${_num}: ${_name} (${_cls}/${_sub}/${_proto}, ${_eps} ep)"
+        _sep="; "
+    done
+    printf '%s' "$_out"
+}
+
+# Vendor name for a four-digit USB vendor ID.
+lfa_usb_class_vendor() {
+    case "${1:-}" in
+        0403) printf 'FTDI' ;;
+        045e) printf 'Microsoft' ;;
+        046d) printf 'Logitech' ;;
+        0483) printf 'STMicroelectronics' ;;
+        04d9) printf 'Holtek' ;;
+        04e8) printf 'Samsung' ;;
+        04f2) printf 'Chicony' ;;
+        04f3) printf 'Elan' ;;
+        050d) printf 'Belkin' ;;
+        054c) printf 'Sony' ;;
+        057e) printf 'Nintendo' ;;
+        058f) printf 'Alcor Micro' ;;
+        05ac) printf 'Apple' ;;
+        05c6) printf 'Qualcomm' ;;
+        05e3) printf 'Genesys Logic' ;;
+        067b) printf 'Prolific' ;;
+        06cb) printf 'Synaptics' ;;
+        0781) printf 'SanDisk' ;;
+        0951) printf 'Kingston' ;;
+        0a12) printf 'Cambridge Silicon Radio' ;;
+        0b05) printf 'ASUSTek' ;;
+        0bda) printf 'Realtek' ;;
+        0bc2) printf 'Seagate' ;;
+        0c45) printf 'Microdia' ;;
+        0e8d) printf 'MediaTek' ;;
+        0f0d) printf 'Hori' ;;
+        0fce) printf 'Sony Mobile' ;;
+        1004) printf 'LG Electronics' ;;
+        1058) printf 'Western Digital' ;;
+        10c4) printf 'Silicon Labs' ;;
+        12d1) printf 'Huawei' ;;
+        13fe) printf 'Phison' ;;
+        1532) printf 'Razer' ;;
+        16c0) printf 'Van Ooijen Technische Informatica' ;;
+        1782) printf 'Spreadtrum' ;;
+        18d1) printf 'Google' ;;
+        1a86) printf 'WCH (QinHeng)' ;;
+        1b1c) printf 'Corsair' ;;
+        1b4f) printf 'SparkFun' ;;
+        1d6b) printf 'Linux Foundation' ;;
+        1d50) printf 'OpenMoko' ;;
+        1f75) printf 'Innostor' ;;
+        20a0) printf 'Clay Logic' ;;
+        2341) printf 'Arduino' ;;
+        239a) printf 'Adafruit' ;;
+        2717) printf 'Xiaomi' ;;
+        28de) printf 'Valve' ;;
+        2a03) printf 'Arduino SA' ;;
+        2e8a) printf 'Raspberry Pi' ;;
+        303a) printf 'Espressif' ;;
+        8087) printf 'Intel' ;;
+        *) return 1 ;;
+    esac
+}
+
+# Well-known VID:PID pairs. These are only labels; the kind still comes from
+# the descriptors, so an unknown board with the same chip is handled too.
+lfa_usb_class_known_type() {  # $1 vid, $2 pid
+    case "${1:-}:${2:-}" in
+        1a86:5523) printf 'CH341 USB-UART bridge' ;;
+        1a86:55d3) printf 'CH343 USB-UART bridge' ;;
+        1a86:55d4) printf 'CH9102 USB-UART bridge' ;;
+        1a86:7523) printf 'CH340 USB-UART bridge' ;;
+        10c4:ea60|10c4:ea70|10c4:ea71) printf 'CP210x USB-UART bridge' ;;
+        0403:6001) printf 'FT232R USB-UART bridge' ;;
+        0403:6010) printf 'FT2232 USB-UART bridge' ;;
+        0403:6011) printf 'FT4232 USB-UART bridge' ;;
+        0403:6014) printf 'FT232H USB-UART bridge' ;;
+        0403:6015) printf 'FT230X USB-UART bridge' ;;
+        067b:2303) printf 'PL2303 USB-UART bridge' ;;
+        303a:1001) printf 'Espressif ESP32 USB-JTAG serial' ;;
+        303a:*) printf 'Espressif ESP32 USB device' ;;
+        2341:*|2a03:*) printf 'Arduino board (USB-UART or native USB)' ;;
+        0483:df11) printf 'STM32 DFU bootloader' ;;
+        0483:3748|0483:374b|0483:374e) printf 'ST-LINK debug probe' ;;
+        0483:5740) printf 'STM32 Virtual COM port' ;;
+        2e8a:0003) printf 'Raspberry Pi RP2040 bootloader (RPI-RP2)' ;;
+        2e8a:*) printf 'Raspberry Pi RP2040 device' ;;
+        03eb:2ff4|03eb:2ff0|03eb:2fee) printf 'AVR DFU bootloader (ATmega16U2)' ;;
+        16c0:05dc) printf 'USBasp AVR programmer' ;;
+        16c0:0483) printf 'Teensy AVR USB device' ;;
+        18d1:4ee7|18d1:4ee2|18d1:4ee1) printf 'Android debug target (ADB)' ;;
+        18d1:*) printf 'Android device (Google)' ;;
+        04e8:6860|04e8:685c|04e8:6865) printf 'Android device (Samsung)' ;;
+        2717:ff40|2717:ff48) printf 'Android device (Xiaomi)' ;;
+        05ac:12a8) printf 'Apple iPhone/iPad (PTP)' ;;
+        05ac:*) printf 'Apple USB device' ;;
+        046d:c52b) printf 'Logitech Unifying receiver (keyboard/mouse)' ;;
+        046d:c534|046d:c539) printf 'Logitech wireless receiver (keyboard/mouse)' ;;
+        046d:c31c) printf 'USB HID keyboard (Logitech)' ;;
+        046d:0a44) printf 'Logitech USB headset (audio)' ;;
+        0781:5581|0781:5583|0781:5567) printf 'SanDisk USB storage' ;;
+        0a12:0001) printf 'USB Bluetooth adapter (CSR)' ;;
+        *) return 1 ;;
+    esac
+}
+
+# Describe the whole device, not just the transport LFA will use.
+lfa_usb_class_type() {  # $1 vid, $2 pid
+    local _vid="${1:-}" _pid="${2:-}" _known _cls="${USB_CLASS:-}"
+    local _first_cls="" _first_sub="" _first_proto="" _if _rest _icls _isub _iproto
+    local -a _arr=()
+    _known="$(lfa_usb_class_known_type "$_vid" "$_pid" 2>/dev/null || true)"
+    if [ -n "$_known" ]; then
+        printf '%s' "$_known"
+        return 0
+    fi
+    if [ "${USB_KIND:-}" = "adb" ]; then
+        printf 'Android debug target (ADB)'
+        return 0
+    fi
+    if [ -n "${USB_IFACES:-}" ]; then
+        IFS=';' read -r -a _arr <<< "$USB_IFACES"
+        for _if in "${_arr[@]}"; do
+            [ -n "$_if" ] || continue
+            _icls="${_if%%:*}"
+            _rest="${_if#*:}"
+            _isub="${_rest%%:*}"
+            _rest="${_rest#*:}"
+            _iproto="${_rest%%:*}"
+            if [ -z "$_first_cls" ] && [ "$_icls" != "00" ]; then
+                _first_cls="$_icls"
+                _first_sub="$_isub"
+                _first_proto="$_iproto"
+            fi
+        done
+    fi
+    local _from_iface=0
+    if [ -z "$_cls" ] || [ "$_cls" = "00" ]; then
+        _cls="$_first_cls"
+        _from_iface=1
+    fi
+    local _sub="${USB_CLASS_SUB:-}"
+    local _proto="${USB_CLASS_PROTO:-}"
+    if [ "$_from_iface" = "1" ]; then
+        _sub="$_first_sub"
+        _proto="$_first_proto"
+    fi
+    [ -n "$_sub" ] || _sub="$_first_sub"
+    [ -n "$_proto" ] || _proto="$_first_proto"
+
+    case "${USB_KIND:-}" in
+        serial)
+            printf 'USB serial adapter (CDC ACM)'
+            return 0 ;;
+        storage)
+            if [ "$_cls" = "06" ]; then
+                printf 'USB camera (PTP/MTP)'
+            else
+                printf 'USB mass storage'
+            fi
+            return 0 ;;
+    esac
+
+    case "$_cls" in
+        01)
+            if [ "$_sub" = "03" ]; then
+                printf 'USB MIDI device'
+            else
+                printf 'USB audio device (headset/speaker/microphone)'
+            fi ;;
+        02)
+            case "$_sub" in
+                06) printf 'USB Ethernet adapter' ;;
+                0e) printf 'USB WWAN/MBIM modem' ;;
+                *) printf 'USB CDC serial device' ;;
+            esac ;;
+        03)
+            case "$_sub:$_proto" in
+                01:01|00:01) printf 'USB HID keyboard' ;;
+                01:02|00:02) printf 'USB HID mouse' ;;
+                *) printf 'USB HID input device' ;;
+            esac ;;
+        05) printf 'USB physical/force-feedback device' ;;
+        06) printf 'USB camera (PTP/MTP)' ;;
+        07) printf 'USB printer' ;;
+        08) printf 'USB mass storage' ;;
+        09) printf 'USB hub' ;;
+        0a) printf 'USB CDC data interface' ;;
+        0b) printf 'USB smart card reader' ;;
+        0d) printf 'USB content-security device' ;;
+        0e) printf 'USB video camera (webcam)' ;;
+        0f) printf 'USB personal healthcare device' ;;
+        10) printf 'USB audio/video device' ;;
+        11) printf 'USB billboard device' ;;
+        12) printf 'USB Type-C bridge' ;;
+        13) printf 'USB bulk display device' ;;
+        14) printf 'USB MCTP device' ;;
+        dc) printf 'USB diagnostic device' ;;
+        e0)
+            case "$_sub:$_proto" in
+                01:01|01:00) printf 'USB Bluetooth adapter' ;;
+                *) printf 'USB wireless adapter' ;;
+            esac ;;
+        ef) printf 'USB miscellaneous device' ;;
+        fe) printf 'USB application-specific device (DFU/bootloader)' ;;
+        ff) printf 'Vendor-specific USB device' ;;
+        ''|00) printf 'USB device' ;;
+        *) printf '%s device' "$(lfa_usb_class_name "$_cls")" ;;
+    esac
+}
+
+# Fill the descriptive fields from the values classify already read.
+lfa_usb_class_finalize() {
+    local _vid_l="" _pid_l=""
+    if [ -n "${USB_VIDPID:-}" ]; then
+        _vid_l="$(printf '%s' "${USB_VIDPID%%:*}" | tr 'A-F' 'a-f')"
+        _pid_l="$(printf '%s' "${USB_VIDPID##*:}" | tr 'A-F' 'a-f')"
+    fi
+    USB_VENDOR="$(lfa_usb_class_vendor "$_vid_l" 2>/dev/null || true)"
+    [ -n "$USB_VENDOR" ] || USB_VENDOR="${USB_MANUFACTURER:-}"
+    [ -n "$USB_VENDOR" ] || USB_VENDOR="Unknown"
+    USB_TYPE="$(lfa_usb_class_type "$_vid_l" "$_pid_l")"
+    USB_IFACE_TEXT="$(lfa_usb_class_ifaces_text "${USB_IFACES:-}")"
+}
+
+# Reference table used by `lfa usb types`.
+lfa_usb_class_types() {
+    cat <<'USBTYPES'
+LFA names every USB device from its class/subclass/protocol descriptors.
+This is what it recognises and how it can use each one:
+
+  TYPE                                  CLASS      LFA VIEW
+  serial / USB-UART bridge              02, 0a     lfa usb tty
+  mass storage                          08         Android mount, lfa usb storage
+  PTP/MTP camera                        06         Android mount, lfa usb storage
+  ADB / fastboot                         ff/42      lfa adb otg on
+  HID keyboard, mouse, input            03         lfa usb attach (userspace)
+  audio, headset, speaker, microphone   01         lfa usb attach (userspace)
+  MIDI                                  01/03      lfa usb attach (userspace)
+  webcam / video                        0e         lfa usb attach (userspace)
+  printer                               07         lfa usb attach (userspace)
+  Bluetooth / wireless radio            e0         lfa usb attach (userspace)
+  smart card reader                     0b         lfa usb attach (userspace)
+  Ethernet / MBIM modem                 02         lfa usb attach (userspace)
+  hub                                   09         lfa usb attach (descriptors only)
+  billboard, Type-C bridge              11, 12     lfa usb attach (userspace)
+  vendor-specific / DFU / bootloader    ff, fe     lfa usb attach (userspace)
+  application-specific / diagnostic     fe, dc     lfa usb attach (userspace)
+
+Every attached device gets a real userspace USB port through termux-usb and
+the libusb preload. Storage keeps the Android mount (or the raw BOT bridge),
+serial keeps /dev/ttyUSB0, adb keeps `lfa adb`, and every other class uses
+`lfa usb attach` with libusb or pyusb inside the guest. Android does not load
+kernel USB class drivers inside proot, so ALSA audio, V4L2 webcam and CUPS
+printer queues are not created; the raw device is still available to
+userspace tools.
+
+Known board and phone families are labelled by VID:PID even before a
+descriptor scan: Espressif ESP32, Arduino, STM32/ST-LINK, RP2040, AVR/USBasp,
+FTDI, CH34x/CH9102, CP210x, PL2303, Android phones, iPhone/iPad, Logitech
+input receivers, and common storage and Bluetooth adapters.
+
+Unknown devices are still identified by their class codes; run
+`lfa usb info DEV` for the full report or `lfa usb scan DEV` for descriptors.
+USBTYPES
 }
 
 lfa_usb_class_json_escape() {
@@ -220,7 +584,7 @@ lfa_usb_classify() {
     local _dev="${1:-}" _row _bus _devn _path _vid _pid _ver _cls _sub _proto
     local _man _prod _ser _ifaces _src _ov="" _vid_l _pid_l
     local _if _num _icls _isub _iproto _ieps _uart="" _esp_native="" _has_cdc=0 _has_msc=0
-    local _has_hid=0 _has_adb=0 _has_unsup="" _has_vendor=0 _ifarr=()
+    local _has_hid=0 _has_adb=0 _has_vendor=0 _ifarr=()
 
     USB_KIND="unknown"
     USB_REASON=""
@@ -232,12 +596,20 @@ lfa_usb_classify() {
     USB_MANUFACTURER=""
     USB_SERIAL=""
     USB_CLASS=""
+    USB_CLASS_SUB=""
+    USB_CLASS_PROTO=""
+    USB_USBVER=""
     USB_IFACES=""
     USB_VERIFIED=0
+    USB_SOURCE=""
+    USB_VENDOR=""
+    USB_TYPE=""
+    USB_IFACE_TEXT=""
 
     _row="$(lfa_usb_class_row "$_dev" 2>/dev/null || true)"
     if [ -z "$_row" ]; then
         USB_REASON="device is not in the cache"
+        lfa_usb_class_finalize
         return 0
     fi
 
@@ -254,7 +626,11 @@ lfa_usb_classify() {
     # shellcheck disable=SC2034  # part of the public result of classify
     USB_SERIAL="$_ser"
     USB_CLASS="$_cls"
+    USB_CLASS_SUB="$_sub"
+    USB_CLASS_PROTO="$_proto"
+    USB_USBVER="$_ver"
     USB_IFACES="$_ifaces"
+    USB_SOURCE="$_src"
     if [ -n "$_vid" ] && [ -n "$_pid" ]; then
         USB_VIDPID="${_vid}:${_pid}"
         if [ -n "$_ifaces" ]; then
@@ -271,21 +647,26 @@ lfa_usb_classify() {
             serial)
                 lfa_usb_class_set serial "override ${_vid_l}:${_pid_l}" \
                     "lfa usb tty" "lfa usb flash"
+                lfa_usb_class_finalize
                 return 0 ;;
             storage)
                 lfa_usb_class_set storage "override ${_vid_l}:${_pid_l}" \
                     "lfa usb storage" "lfa usb bot --probe"
+                lfa_usb_class_finalize
                 return 0 ;;
             libusb)
                 lfa_usb_class_set libusb "override ${_vid_l}:${_pid_l}" \
                     "lfa usb attach" "lfa usb enable"
+                lfa_usb_class_finalize
                 return 0 ;;
             adb)
                 lfa_usb_class_set adb "override ${_vid_l}:${_pid_l}" \
                     "lfa adb otg on" "lfa adb status"
+                lfa_usb_class_finalize
                 return 0 ;;
             skip)
                 lfa_usb_class_set unsupported "override: skipped"
+                lfa_usb_class_finalize
                 return 0 ;;
         esac
     fi
@@ -310,9 +691,6 @@ lfa_usb_classify() {
                         _has_adb=1
                     fi ;;
             esac
-            case "$_icls" in
-                01|07|09|0b|0d|0e|0f|10|dc|e0) _has_unsup="$_icls" ;;
-            esac
         done
     fi
 
@@ -333,7 +711,7 @@ lfa_usb_classify() {
         08) _has_msc=1 ;;
         02) _has_cdc=1 ;;
         03) _has_hid=1 ;;
-        01|07|09|0b|0d|0e|0f|10|dc|e0) _has_unsup="$_cls" ;;
+        01|07|09|0b|0d|0e|0f|10|dc|e0|11|12|13|14|dc|fe) ;;
         06) ;;
         ff|00|'') ;;
     esac
@@ -359,24 +737,23 @@ lfa_usb_classify() {
         lfa_usb_class_set storage "image/PTP device" \
             "lfa usb storage" "lfa usb bot --probe"
     elif [ "$_has_hid" = "1" ]; then
-        lfa_usb_class_set libusb "HID interface; Android may claim it" \
-            "lfa usb attach" "lfa usb enable"
-    elif [ -n "$_has_unsup" ]; then
-        lfa_usb_class_set unsupported \
-            "$(lfa_usb_class_name "$_has_unsup"); Android owns the driver"
+        lfa_usb_class_set libusb "HID interface; userspace claim" \
+            "lfa usb attach" "lfa usb info"
     elif [ "$_cls" = "ff" ] && [ -z "$_ifaces" ]; then
         lfa_usb_class_set unknown "vendor device without descriptors" \
             "lfa usb scan -i NAME"
         USB_REASON="vendor device without descriptors; run lfa usb scan"
         USB_SUGGEST="lfa usb scan"
     elif [ "$_cls" = "ff" ] || [ "$_has_vendor" = "1" ]; then
-        lfa_usb_class_set libusb "vendor-specific interface" \
-            "lfa usb attach" "lfa usb enable"
+        lfa_usb_class_set libusb "vendor-specific interface; userspace access" \
+            "lfa usb attach" "lfa usb info"
     else
-        lfa_usb_class_set libusb "$(lfa_usb_class_name "$_cls") device" \
-            "lfa usb attach" "lfa usb enable"
+        lfa_usb_class_set libusb \
+            "$(lfa_usb_class_name "$_cls") device; userspace USB access" \
+            "lfa usb attach" "lfa usb info"
     fi
 
+    lfa_usb_class_finalize
     return 0
 }
 
@@ -568,7 +945,7 @@ lfa_usb_detect() {
 
 # Print one classified device. $1 DEV, $2 json, $3 first-json
 lfa_usb_detect_one() {
-    local _dev="$1" _json="${2:-0}" _first="${3:-1}" _bd _bus _devn
+    local _dev="$1" _json="${2:-0}" _first="${3:-1}" _bd _bus _devn _line
     if declare -F lfa_usb_normalize_dev >/dev/null 2>&1; then
         _dev="$(lfa_usb_normalize_dev "$_dev")"
     fi
@@ -578,29 +955,48 @@ lfa_usb_detect_one() {
         _bus="${_bd%% *}"
         _devn="${_bd##* }"
         [ "$_first" = "1" ] || printf ','
-        printf '{"bus":"%s","dev":"%s","path":"%s","vid":"%s","pid":"%s","product":"%s","kind":"%s","reason":"%s","suggest":"%s","alt":"%s","verified":%s}' \
+        printf '{"bus":"%s","dev":"%s","path":"%s","vid":"%s","pid":"%s","vendor":"%s","product":"%s","usb_version":"%s","class":"%s","subclass":"%s","protocol":"%s","class_name":"%s","type":"%s","kind":"%s","reason":"%s","suggest":"%s","alt":"%s","verified":%s,"source":"%s","interfaces_text":"%s"}' \
             "$(lfa_usb_class_json_escape "$_bus")" \
             "$(lfa_usb_class_json_escape "$_devn")" \
             "$(lfa_usb_class_json_escape "$USB_PATH")" \
             "$(lfa_usb_class_json_escape "${USB_VIDPID%%:*}")" \
             "$(lfa_usb_class_json_escape "${USB_VIDPID##*:}")" \
+            "$(lfa_usb_class_json_escape "$USB_VENDOR")" \
             "$(lfa_usb_class_json_escape "$USB_PRODUCT")" \
+            "$(lfa_usb_class_json_escape "$USB_USBVER")" \
+            "$(lfa_usb_class_json_escape "$USB_CLASS")" \
+            "$(lfa_usb_class_json_escape "$USB_CLASS_SUB")" \
+            "$(lfa_usb_class_json_escape "$USB_CLASS_PROTO")" \
+            "$(lfa_usb_class_json_escape "$(lfa_usb_class_name "$USB_CLASS")")" \
+            "$(lfa_usb_class_json_escape "$USB_TYPE")" \
             "$(lfa_usb_class_json_escape "$USB_KIND")" \
             "$(lfa_usb_class_json_escape "$USB_REASON")" \
             "$(lfa_usb_class_json_escape "$USB_SUGGEST")" \
             "$(lfa_usb_class_json_escape "$USB_ALT")" \
-            "$([ "$USB_VERIFIED" = "1" ] && printf true || printf false)"
+            "$([ "$USB_VERIFIED" = "1" ] && printf true || printf false)" \
+            "$(lfa_usb_class_json_escape "$USB_SOURCE")" \
+            "$(lfa_usb_class_json_escape "$USB_IFACE_TEXT")"
         return 0
     fi
-    if [ -n "$USB_PATH" ]; then
-        _bd="$(lfa_usb_class_busdev "$_dev" 2>/dev/null || true)"
-        printf '%s\n' "$(lfa_usb_line_for "${_bd%% *}" "${_bd##* }" 2>/dev/null || printf '%s' "$USB_PATH")"
+    _bd="$(lfa_usb_class_busdev "$_dev" 2>/dev/null || true)"
+    if [ -n "$_bd" ]; then
+        _line="$(lfa_usb_line_for "${_bd%% *}" "${_bd##* }" 2>/dev/null || true)"
+        if [ -n "$_line" ]; then
+            printf '%s\n' "$_line"
+        else
+            printf 'Bus %s Device %s: ID %s %s\n' "${_bd%% *}" "${_bd##* }" \
+                "${USB_VIDPID:-$USB_PATH}" "${USB_PRODUCT:-Unknown device}"
+        fi
     else
         printf '%s\n' "$_dev"
     fi
     printf '  type:      %s' "$USB_KIND"
     [ -n "$USB_REASON" ] && printf ' (%s)' "$USB_REASON"
     printf '\n'
+    printf '  device:    %s\n' "${USB_TYPE:-USB device}"
+    [ -n "$USB_CLASS" ] && printf '  class:     %s\n' "$(lfa_usb_class_desc)"
+    [ -n "$USB_VENDOR" ] && printf '  vendor:    %s\n' "$USB_VENDOR"
+    [ -n "$USB_IFACE_TEXT" ] && printf '  interfaces: %s\n' "$USB_IFACE_TEXT"
     [ -n "$USB_SUGGEST" ] && printf '  use:       %s\n' "$USB_SUGGEST"
     [ -n "$USB_ALT" ] && printf '  alt:       %s\n' "$USB_ALT"
     if [ "$USB_VERIFIED" = "1" ]; then
@@ -619,14 +1015,20 @@ lfa_usb_detect_one() {
 lfa_usb_class_usage() {
     cat <<'CLASSHELP'
 Usage: lfa usb detect [DEV] [options]
+       lfa usb info [DEV] [options]
        lfa usb run [DEV] [options] -- CMD...
        lfa usb auto on|off|status
+       lfa usb types
 
-  detect   search and identify: adb, storage, serial, libusb, unsupported
+  detect   search and identify every device: serial, storage, libusb, adb,
+           HID, audio, video, printer, wireless, hub, vendor/DFU, unknown
+  info     full report for any device, including interfaces and action
+  types    reference table of every USB class LFA recognises
   run      classify and run one command under the right view
   auto     opt-in: classify at session start (`lfa shell` serial support)
 
 detect options: --json --scan --no-scan --wait[=N] --watch -i NAME
+info options:   --json --scan --no-scan -i NAME
 run options:    --kind K --baud N --no-scan --dry-run --json -i NAME
                 -u USER --root -d DEV --boot --
   --boot        serial only: put the chip in download mode before CMD
@@ -802,12 +1204,14 @@ lfa_usb_run() {
             echo "    Use: lfa adb otg on   (wired USB through termux-adb)" >&2
             return 3 ;;
         unsupported|skip)
-            echo "[i] $_dev is not usable here: $USB_REASON" >&2
-            echo "    Android owns the kernel driver for this class." >&2
+            echo "[i] $_dev is skipped by an override: $USB_REASON" >&2
+            echo "    Remove the USB_DEVICE_...=skip line to use it." >&2
+            echo "    Report: lfa usb info $_dev" >&2
             return 3 ;;
         unknown)
             echo "[i] $_dev is a vendor device without descriptors: $USB_REASON" >&2
             echo "    Read them once: lfa usb scan -i $_inst -d $_dev" >&2
+            echo "    Report: lfa usb info $_dev" >&2
             return 3 ;;
         *)
             _args=(-i "$_inst")

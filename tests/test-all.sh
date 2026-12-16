@@ -3639,6 +3639,16 @@ usb23_row 004 011 046d 0a44 01 01 00 Logitech Headset H ''
 usb23_row 005 012 05ac 12a8 08 06 50 Apple Composite A1 '0:08:06:50:2;1:02:02:01:2'
 usb23_row 005 013 1a86 7523 ff 00 00 WCH CH340 7523 ''
 usb23_row 006 014 303a 1001 02 02 01 Espressif "USB JTAG/serial debug unit" MAC '0:02:02:01:2;1:0a:00:00:2' ''
+# Extra rows for the universal `usb info` report. They are intentionally not
+# in the fake live list, so they also prove an explicit DEV works from cache.
+usb23_row 007 001 2e8a 0003 08 06 50 "Raspberry Pi" "RP2 Boot" E0 '0:08:06:50:2'
+usb23_row 007 002 0483 df11 fe 01 02 STMicroelectronics "STM32 BOOTLOADER" '' '0:fe:01:02:0'
+usb23_row 007 003 046d 0825 0e 01 00 Logitech "Webcam C270" '' '0:0e:01:00:0;1:0e:02:00:2'
+usb23_row 007 004 04b8 0005 07 01 02 Seiko "USB Printer" '' '0:07:01:02:0'
+usb23_row 007 005 0a12 0001 e0 01 01 CSR "Bluetooth Dongle" '' '0:e0:01:01:0'
+usb23_row 007 006 046d c31c 03 01 01 Logitech "Keyboard K120" '' '0:03:01:01:1'
+usb23_row 007 007 2341 0043 02 00 00 Arduino "Uno R3" '' '0:02:02:01:1;1:0a:00:00:1'
+usb23_row 007 008 05ac 12a8 06 01 01 Apple "iPhone" '' '0:06:01:01:2'
 
 USB23 detect --no-scan --json > "$T/y23-detect.json" 2>"$T/y23-detect.err"; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 detect exit $rc"; }
@@ -3651,9 +3661,9 @@ want = {
     "/dev/bus/usb/002/006": ("storage", True),
     "/dev/bus/usb/002/007": ("libusb", True),
     "/dev/bus/usb/003/008": ("adb", True),
-    "/dev/bus/usb/003/009": ("unsupported", False),
+    "/dev/bus/usb/003/009": ("libusb", False),
     "/dev/bus/usb/004/010": ("unknown", False),
-    "/dev/bus/usb/004/011": ("unsupported", False),
+    "/dev/bus/usb/004/011": ("libusb", False),
     "/dev/bus/usb/005/012": ("storage", True),
     "/dev/bus/usb/005/013": ("serial", False),
     "/dev/bus/usb/006/014": ("serial", True),
@@ -3673,11 +3683,82 @@ USB23 detect --no-scan > "$T/y23-human.log" 2>&1
 check "Y23 detect serial" 'type:      serial (CH343 USB-UART bridge)' "$T/y23-human.log"
 check "Y23 detect storage" 'type:      storage (mass storage, class 08)' "$T/y23-human.log"
 check "Y23 detect adb" 'type:      adb (ADB interface ff/42/01)' "$T/y23-human.log"
-check "Y23 detect unsupported" 'type:      unsupported (hub; Android owns the driver)' "$T/y23-human.log"
+check "Y23 detect hub libusb" 'type:      libusb (hub device; userspace USB access)' "$T/y23-human.log"
 check "Y23 detect scan hint" 'run lfa usb scan' "$T/y23-human.log"
 check "Y23 detect use" 'use:       lfa usb tty' "$T/y23-human.log"
 check "Y23 detect ESP32 native USB" \
     'type:      serial (Espressif USB-JTAG serial)' "$T/y23-human.log"
+
+# Universal identification: every device gets a human type, not just the
+# storage/serial kinds that `run` knows how to open.
+USB23 info 001/002 --no-scan > "$T/y23-info-serial.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 info serial exit $rc"; }
+check "Y23 info serial device" 'device:      CH343 USB-UART bridge' "$T/y23-info-serial.log"
+check "Y23 info serial vendor" 'vendor:      WCH (QinHeng) [1a86]' "$T/y23-info-serial.log"
+check "Y23 info serial class" 'class:       02/00/00 (CDC)' "$T/y23-info-serial.log"
+check "Y23 info serial iface" 'CDC ACM serial (02/02/01, 3 ep)' "$T/y23-info-serial.log"
+check "Y23 info serial action" 'action:      lfa usb tty' "$T/y23-info-serial.log"
+
+USB23 info 003/009 --no-scan > "$T/y23-info-hub.log" 2>&1
+check "Y23 info hub type" 'device:      USB hub' "$T/y23-info-hub.log"
+check "Y23 info hub kind" 'kind:        libusb (hub device; userspace USB access)' "$T/y23-info-hub.log"
+
+USB23 info 004/011 --no-scan > "$T/y23-info-audio.log" 2>&1
+check "Y23 info audio type" 'device:      Logitech USB headset (audio)' "$T/y23-info-audio.log"
+
+USB23 info 004/010 --no-scan > "$T/y23-info-vendor.log" 2>&1
+check "Y23 info vendor type" 'device:      Vendor-specific USB device' "$T/y23-info-vendor.log"
+
+USB23 info 002/007 --no-scan --json > "$T/y23-info-hid.json" 2>&1
+if python3 - "$T/y23-info-hid.json" <<'PY23I'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))[0]
+assert d["kind"] == "libusb", d
+assert "Unifying receiver" in d["type"], d
+assert d["interfaces"] and d["interfaces"][0]["name"].startswith("HID"), d
+PY23I
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y23 info HID JSON"; fi
+
+USB23 info 007/001 --no-scan --json > "$T/y23-info-rp2040.json" 2>&1
+USB23 info 007/002 --no-scan --json > "$T/y23-info-stm32.json" 2>&1
+USB23 info 007/003 --no-scan --json > "$T/y23-info-webcam.json" 2>&1
+USB23 info 007/004 --no-scan --json > "$T/y23-info-printer.json" 2>&1
+USB23 info 007/005 --no-scan --json > "$T/y23-info-bt.json" 2>&1
+USB23 info 007/006 --no-scan --json > "$T/y23-info-kbd.json" 2>&1
+USB23 info 007/007 --no-scan --json > "$T/y23-info-arduino.json" 2>&1
+USB23 info 007/008 --no-scan --json > "$T/y23-info-iphone.json" 2>&1
+if python3 - "$T" <<'PY23I'
+import json, os, sys
+base = sys.argv[1]
+want = {
+    "y23-info-rp2040.json": ("storage", "RP2040 bootloader"),
+    "y23-info-stm32.json": ("libusb", "STM32 DFU"),
+    "y23-info-webcam.json": ("libusb", "webcam"),
+    "y23-info-printer.json": ("libusb", "printer"),
+    "y23-info-bt.json": ("libusb", "Bluetooth"),
+    "y23-info-kbd.json": ("libusb", "HID keyboard"),
+    "y23-info-arduino.json": ("serial", "Arduino"),
+    "y23-info-iphone.json": ("storage", "iPhone"),
+}
+bad = {}
+for name, (kind, text) in want.items():
+    d = json.load(open(os.path.join(base, name), encoding="utf-8"))[0]
+    if d["kind"] != kind or text.lower() not in d["type"].lower():
+        bad[name] = (kind, text, d.get("kind"), d.get("type"))
+if bad:
+    print(bad)
+    sys.exit(1)
+PY23I
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y23 info board/phone types"; fi
+
+USB23 types > "$T/y23-types.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 types exit $rc"; }
+check "Y23 types HID" 'HID keyboard, mouse, input' "$T/y23-types.log"
+check "Y23 types webcam" 'webcam / video' "$T/y23-types.log"
+check "Y23 types RP2040" 'RP2040' "$T/y23-types.log"
+check "Y23 types STM32" 'STM32/ST-LINK' "$T/y23-types.log"
+check "Y23 types hub attach" 'hub                                   09         lfa usb attach' "$T/y23-types.log"
+check "Y23 types userspace" 'kernel USB class drivers inside proot' "$T/y23-types.log"
 
 USB23 run --dry-run --no-scan -d 001/002 -i ubuntu -- python3 app.py > "$T/y23-run-serial.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 run serial exit $rc"; }
@@ -3692,9 +3773,15 @@ check "Y23 run --kind serial" 'kind: serial' "$T/y23-run-kind2.log"
 USB23 run --no-scan -d 003/008 -i ubuntu -- true > "$T/y23-run-adb.log" 2>&1; rc=$?
 [ "$rc" = "3" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 run adb exit $rc"; }
 check "Y23 run adb points at lfa adb" 'lfa adb otg on' "$T/y23-run-adb.log"
-USB23 run --no-scan -d 003/009 -i ubuntu -- true > "$T/y23-run-unsup.log" 2>&1; rc=$?
-[ "$rc" = "3" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 run unsupported exit $rc"; }
-check "Y23 run unsupported reason" 'Android owns the kernel driver' "$T/y23-run-unsup.log"
+# Anything that is not serial/storage/adb gets a real userspace port. A hub
+# and an audio device must now produce an attach command, not a refusal.
+USB23 run --dry-run --no-scan -d 004/011 -i ubuntu -- true > "$T/y23-run-audio.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 run audio exit $rc"; }
+check "Y23 run audio kind" 'kind: libusb' "$T/y23-run-audio.log"
+check "Y23 run audio command" 'command: lfa usb attach -i ubuntu -u user -- true' "$T/y23-run-audio.log"
+USB23 run --dry-run --no-scan -d 003/009 -i ubuntu -- true > "$T/y23-run-hub.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 run hub exit $rc"; }
+check "Y23 run hub kind" 'kind: libusb' "$T/y23-run-hub.log"
 USB23 run --no-scan -d 004/010 -i ubuntu -- true > "$T/y23-run-unknown.log" 2>&1; rc=$?
 [ "$rc" = "3" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 run unknown exit $rc"; }
 check "Y23 run unknown asks for scan" 'lfa usb scan -i ubuntu' "$T/y23-run-unknown.log"

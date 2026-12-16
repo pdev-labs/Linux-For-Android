@@ -3050,8 +3050,11 @@ Usage: lfa usb <command> [options]
   status                   show Termux:API, USB host, bridge, and shim state
   list | ls | l [--json]   list real devices visible through Termux:API
   refresh | rf             re-read `termux-usb -l` and rebuild the guest view
-  detect | det [DEV]       search and identify: serial, storage, libusb, adb
+  detect | det [DEV]       search and identify every attached USB device
                            (--json, --wait, --watch, --scan/--no-scan)
+  info | show [DEV]        full report: type, vendor, class, interfaces, action
+                           (--json, --scan/--no-scan, -i NAME)
+  types | classes          show every USB class LFA recognises and its view
   scan | sc [DEV...]       request permission and read real descriptors
   storage | sdcard [--json]
                            list storage cards Android exposes to apps
@@ -3097,6 +3100,9 @@ Examples:
   lfa desktop -i ubuntu-5623      # USB already inside; no attach needed
   lfa usb detect                  # what is plugged in, and what to use
   lfa usb detect --json
+  lfa usb info                    # full report for every attached device
+  lfa usb info 001/002 --json
+  lfa usb types                   # every USB class LFA can identify
   lfa usb run -- python3 tool.py  # auto-select the view for one command
   lfa usb auto on -i ubuntu       # classify at session start
   lfa usb attach                  # shell with a real /dev/bus/usb + sysfs
@@ -3106,6 +3112,13 @@ Examples:
   lfa usb flash --install
   lfa usb flash --baud 460800 write 0x0 /sdcard/firmware.bin
   lfa usb exec 001/002 -- lfa-usb desc
+
+Compatibility: serial devices get /dev/ttyUSB0, storage uses the Android mount
+(or the raw BOT bridge), adb uses `lfa adb`, and every other class -- HID,
+audio, video, printer, wireless, smart card, hub, DFU, vendor -- gets a real
+userspace /dev/bus/usb port through `lfa usb attach`. Android does not load
+USB class drivers inside proot, so ALSA audio, V4L2 webcam and CUPS queues are
+not created; the raw device is still available to libusb/pyusb in the guest.
 
 How it works: Termux:API owns USB access on Android and can hand one process
 the real usbfs descriptor (`termux-usb -E`). `lfa usb attach` forwards that
@@ -3158,6 +3171,7 @@ lfa_usb_list() {
     fi
     if [ "$_json" = "1" ]; then
         local _first=1 _path _vid _pid _ver _cls _sub _proto _man _prod _ser _ifaces _src
+        local _type _vendor _class_name _iface_text
         printf '['
         while IFS= read -r _row; do
             case "$_row" in ''|'#'*) continue ;; esac
@@ -3176,23 +3190,30 @@ lfa_usb_list() {
             _ser="$(printf '%s' "$_row" | cut -f12)"
             _ifaces="$(printf '%s' "$_row" | cut -f13)"
             _src="$(printf '%s' "$_row" | cut -f14)"
-            _kind="unknown"; _reason=""
+            _kind="unknown"; _reason=""; _type=""; _vendor=""; _class_name=""; _iface_text=""
             if declare -F lfa_usb_classify >/dev/null 2>&1; then
                 lfa_usb_classify "$_path"
                 _kind="${USB_KIND:-unknown}"
                 _reason="${USB_REASON:-}"
+                _type="${USB_TYPE:-}"
+                _vendor="${USB_VENDOR:-}"
+                _class_name="$(lfa_usb_class_name "$_cls")"
+                _iface_text="${USB_IFACE_TEXT:-}"
             fi
             [ "$_first" = "1" ] || printf ','
             _first=0
-            printf '{"bus":"%s","dev":"%s","path":"%s","vid":"%s","pid":"%s","usb_version":"%s","class":"%s","subclass":"%s","protocol":"%s","manufacturer":"%s","product":"%s","serial":"%s","interfaces":"%s","source":"%s","kind":"%s","reason":"%s"}' \
+            printf '{"bus":"%s","dev":"%s","path":"%s","vid":"%s","pid":"%s","usb_version":"%s","class":"%s","subclass":"%s","protocol":"%s","class_name":"%s","manufacturer":"%s","vendor":"%s","product":"%s","serial":"%s","interfaces":"%s","interfaces_text":"%s","source":"%s","kind":"%s","reason":"%s","type":"%s"}' \
                 "$(lfa_usb_json_escape "$_b")" "$(lfa_usb_json_escape "$_d")" \
                 "$(lfa_usb_json_escape "$_path")" "$(lfa_usb_json_escape "$_vid")" \
                 "$(lfa_usb_json_escape "$_pid")" "$(lfa_usb_json_escape "$_ver")" \
                 "$(lfa_usb_json_escape "$_cls")" "$(lfa_usb_json_escape "$_sub")" \
-                "$(lfa_usb_json_escape "$_proto")" "$(lfa_usb_json_escape "$_man")" \
+                "$(lfa_usb_json_escape "$_proto")" "$(lfa_usb_json_escape "$_class_name")" \
+                "$(lfa_usb_json_escape "$_man")" "$(lfa_usb_json_escape "$_vendor")" \
                 "$(lfa_usb_json_escape "$_prod")" "$(lfa_usb_json_escape "$_ser")" \
-                "$(lfa_usb_json_escape "$_ifaces")" "$(lfa_usb_json_escape "$_src")" \
-                "$(lfa_usb_json_escape "$_kind")" "$(lfa_usb_json_escape "$_reason")"
+                "$(lfa_usb_json_escape "$_ifaces")" "$(lfa_usb_json_escape "$_iface_text")" \
+                "$(lfa_usb_json_escape "$_src")" \
+                "$(lfa_usb_json_escape "$_kind")" "$(lfa_usb_json_escape "$_reason")" \
+                "$(lfa_usb_json_escape "$_type")"
         done < "$LFA_USB_BRIDGE/devices.tsv"
         printf ']\n'
         return 0
@@ -3206,7 +3227,7 @@ lfa_usb_list() {
         [ -n "$_line" ] || _line="/dev/bus/usb/$_b/$_d"
         if declare -F lfa_usb_classify >/dev/null 2>&1; then
             lfa_usb_classify "$(lfa_usb_normalize_dev "$_b/$_d")"
-            printf '%s [%s]\n' "$_line" "${USB_KIND:-unknown}"
+            printf '%s [%s] %s\n' "$_line" "${USB_KIND:-unknown}" "${USB_TYPE:-}"
         else
             printf '%s\n' "$_line"
         fi
@@ -3222,6 +3243,221 @@ lfa_usb_list() {
         echo "[i] $_unknown device(s) have no descriptors yet. Run: lfa usb scan" >&2
         echo "    Android shows one permission dialog per device." >&2
     fi
+}
+
+lfa_usb_sysfs_dir_for() {  # $1 bus, $2 dev -> sysfs directory
+    local _dir _b _n
+    [ -n "${LFA_USB_SYSFS:-}" ] || return 1
+    for _dir in "$LFA_USB_SYSFS"/*; do
+        [ -r "$_dir/busnum" ] || continue
+        _b="$(cat "$_dir/busnum" 2>/dev/null || true)"
+        _n="$(cat "$_dir/devnum" 2>/dev/null || true)"
+        [ "$(lfa_usb_pad3 "$_b")" = "${1:-}" ] || continue
+        [ "$(lfa_usb_pad3 "$_n")" = "${2:-}" ] || continue
+        printf '%s\n' "$_dir"
+        return 0
+    done
+    return 1
+}
+
+lfa_usb_sysfs_attr() {  # $1 bus, $2 dev, $3 attribute
+    local _dir
+    _dir="$(lfa_usb_sysfs_dir_for "$1" "$2" 2>/dev/null)" || return 1
+    [ -r "$_dir/${3:-}" ] || return 1
+    tr -d '\r\n' < "$_dir/${3:-}" 2>/dev/null
+}
+
+lfa_usb_speed_text() {
+    case "${1:-}" in
+        1.5) printf '1.5 Mbps (low speed)' ;;
+        12) printf '12 Mbps (full speed)' ;;
+        480) printf '480 Mbps (high speed)' ;;
+        5000) printf '5 Gbps (SuperSpeed)' ;;
+        10000) printf '10 Gbps (SuperSpeed+)' ;;
+        20000) printf '20 Gbps (SuperSpeed++)' ;;
+        '') ;;
+        *) printf '%s Mbps' "$1" ;;
+    esac
+}
+
+lfa_usb_class_desc() {
+    local _cls="${USB_CLASS:-}" _sub="${USB_CLASS_SUB:-}" _proto="${USB_CLASS_PROTO:-}"
+    [ -n "$_cls" ] || return 0
+    printf '%s/%s/%s (%s)' "$_cls" "${_sub:-00}" "${_proto:-00}" \
+        "$(lfa_usb_class_name "$_cls")"
+}
+
+lfa_usb_info_one() {  # $1 = DEV, $2 = json, $3 = first-json
+    local _dev="$1" _json="${2:-0}" _first="${3:-1}" _bd _bus _devn
+    local _speed _drv _power _sdir _ifjson="[" _ifirst=1 _if _rest
+    local _fc _fs _fp _fe _fname _action
+    local -a _iarr=()
+    if declare -F lfa_usb_normalize_dev >/dev/null 2>&1; then
+        _dev="$(lfa_usb_normalize_dev "$_dev")"
+    fi
+    lfa_usb_classify "$_dev"
+    _bd="$(lfa_usb_class_busdev "$_dev" 2>/dev/null || true)"
+    _bus="${_bd%% *}"
+    _devn="${_bd##* }"
+    _speed="$(lfa_usb_sysfs_attr "$_bus" "$_devn" speed 2>/dev/null || true)"
+    _drv=""
+    _sdir="$(lfa_usb_sysfs_dir_for "$_bus" "$_devn" 2>/dev/null || true)"
+    if [ -n "$_sdir" ] && [ -L "$_sdir/driver" ]; then
+        _drv="$(basename "$(readlink "$_sdir/driver")")"
+    fi
+    _power="$(lfa_usb_sysfs_attr "$_bus" "$_devn" bMaxPower 2>/dev/null || true)"
+    _action="${USB_SUGGEST:-none}"
+    case "${USB_KIND:-}" in
+        unsupported|skip) _action="skipped by an override" ;;
+        unknown) _action="lfa usb scan (descriptors missing)" ;;
+    esac
+    if [ -n "${USB_IFACES:-}" ]; then
+        IFS=';' read -r -a _iarr <<< "$USB_IFACES"
+        for _if in "${_iarr[@]}"; do
+            [ -n "$_if" ] || continue
+            _rest="${_if#*:}"
+            _fc="${_rest%%:*}"
+            _rest="${_rest#*:}"
+            _fs="${_rest%%:*}"
+            _rest="${_rest#*:}"
+            _fp="${_rest%%:*}"
+            _rest="${_rest#*:}"
+            _fe="${_rest%%:*}"
+            case "$_fe" in ''|*[!0-9]*) _fe=0 ;; esac
+            _fname="$(lfa_usb_class_iface_name "$_fc" "$_fs" "$_fp")"
+            [ "$_ifirst" = "1" ] || _ifjson="${_ifjson},"
+            _ifirst=0
+            _ifjson="${_ifjson}{\"number\":\"$(lfa_usb_class_json_escape "${_if%%:*}")\",\"class\":\"$(lfa_usb_class_json_escape "$_fc")\",\"subclass\":\"$(lfa_usb_class_json_escape "$_fs")\",\"protocol\":\"$(lfa_usb_class_json_escape "$_fp")\",\"name\":\"$(lfa_usb_class_json_escape "$_fname")\",\"endpoints\":${_fe}}"
+        done
+    fi
+    _ifjson="${_ifjson}]"
+
+    if [ "$_json" = "1" ]; then
+        [ "$_first" = "1" ] || printf ','
+        printf '{"bus":"%s","dev":"%s","path":"%s","vid":"%s","pid":"%s","vendor":"%s","product":"%s","serial":"%s","usb_version":"%s","class":"%s","subclass":"%s","protocol":"%s","class_name":"%s","type":"%s","kind":"%s","reason":"%s","suggest":"%s","alt":"%s","verified":%s,"source":"%s","speed":"%s","power":"%s","driver":"%s","interfaces":%s,"interfaces_text":"%s"}' \
+            "$(lfa_usb_class_json_escape "$_bus")" \
+            "$(lfa_usb_class_json_escape "$_devn")" \
+            "$(lfa_usb_class_json_escape "$USB_PATH")" \
+            "$(lfa_usb_class_json_escape "${USB_VIDPID%%:*}")" \
+            "$(lfa_usb_class_json_escape "${USB_VIDPID##*:}")" \
+            "$(lfa_usb_class_json_escape "$USB_VENDOR")" \
+            "$(lfa_usb_class_json_escape "$USB_PRODUCT")" \
+            "$(lfa_usb_class_json_escape "$USB_SERIAL")" \
+            "$(lfa_usb_class_json_escape "$USB_USBVER")" \
+            "$(lfa_usb_class_json_escape "$USB_CLASS")" \
+            "$(lfa_usb_class_json_escape "$USB_CLASS_SUB")" \
+            "$(lfa_usb_class_json_escape "$USB_CLASS_PROTO")" \
+            "$(lfa_usb_class_json_escape "$(lfa_usb_class_name "$USB_CLASS")")" \
+            "$(lfa_usb_class_json_escape "$USB_TYPE")" \
+            "$(lfa_usb_class_json_escape "$USB_KIND")" \
+            "$(lfa_usb_class_json_escape "$USB_REASON")" \
+            "$(lfa_usb_class_json_escape "$USB_SUGGEST")" \
+            "$(lfa_usb_class_json_escape "$USB_ALT")" \
+            "$([ "$USB_VERIFIED" = "1" ] && printf true || printf false)" \
+            "$(lfa_usb_class_json_escape "$USB_SOURCE")" \
+            "$(lfa_usb_class_json_escape "$_speed")" \
+            "$(lfa_usb_class_json_escape "$_power")" \
+            "$(lfa_usb_class_json_escape "$_drv")" \
+            "$_ifjson" \
+            "$(lfa_usb_class_json_escape "$USB_IFACE_TEXT")"
+        return 0
+    fi
+
+    local _headline=""
+    _headline="$(lfa_usb_line_for "$_bus" "$_devn" 2>/dev/null || true)"
+    if [ -n "$_headline" ]; then
+        printf '%s\n' "$_headline"
+    else
+        printf 'Bus %s Device %s: ID %s %s\n' "$_bus" "$_devn" \
+            "${USB_VIDPID:-$USB_PATH}" "${USB_PRODUCT:-Unknown device}"
+    fi
+    printf '  path:        %s\n' "${USB_PATH:-$_dev}"
+    printf '  device:      %s\n' "${USB_TYPE:-USB device}"
+    printf '  kind:        %s' "${USB_KIND:-unknown}"
+    [ -n "$USB_REASON" ] && printf ' (%s)' "$USB_REASON"
+    printf '\n'
+    printf '  vendor:      %s' "${USB_VENDOR:-Unknown}"
+    [ -n "${USB_VIDPID%%:*}" ] && printf ' [%s]' "${USB_VIDPID%%:*}"
+    printf '\n'
+    printf '  product:     %s\n' "${USB_PRODUCT:-Unknown device}"
+    [ -n "$USB_SERIAL" ] && printf '  serial:      %s\n' "$USB_SERIAL"
+    printf '  class:       %s\n' "$(lfa_usb_class_desc)"
+    [ -n "$_speed" ] && printf '  speed:       %s\n' "$(lfa_usb_speed_text "$_speed")"
+    [ -n "$_power" ] && printf '  power:       %s\n' "$_power"
+    [ -n "$_drv" ] && printf '  driver:      %s\n' "$_drv"
+    [ -n "$USB_IFACE_TEXT" ] && printf '  interfaces:  %s\n' "$USB_IFACE_TEXT"
+    printf '  action:      %s\n' "$_action"
+    [ -n "$USB_ALT" ] && printf '  alt:         %s\n' "$USB_ALT"
+    if [ "$USB_VERIFIED" = "1" ]; then
+        printf '  descriptors: read (%s)\n' "${USB_SOURCE:-cached}"
+    else
+        printf '  descriptors: not read yet (run: lfa usb scan -i NAME)\n'
+    fi
+    case "$USB_TYPE" in
+        *bootloader*|*DFU*|*ST-LINK*|*USBasp*|*Arduino*|*Espressif*|*RP2040*)
+            printf '  note:        board/programmer detected; see lfa usb boards\n' ;;
+        *audio*|*MIDI*|*webcam*|*video*|*printer*|*HID*|*Bluetooth*|*wireless*|*"smart card"*|*hub*)
+            printf '  note:        userspace access only; Android kernel class drivers are not loaded\n' ;;
+    esac
+    printf '\n'
+}
+
+lfa_usb_info() {
+    local _json=0 _scan="auto" _inst="" _one="" _dev _i _first=1
+    local -a _devs=()
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -j|--json) _json=1; shift ;;
+            --scan) _scan="always"; shift ;;
+            --no-scan) _scan="never"; shift ;;
+            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -h|--help) lfa_usb_class_detect_usage; return 0 ;;
+            --) shift; _one="${1:-}"; break ;;
+            -*) echo "Unknown option: $1" >&2; lfa_usb_class_detect_usage >&2; return 3 ;;
+            *) _one="$1"; shift ;;
+        esac
+    done
+
+    lfa_usb_refresh >/dev/null 2>&1 || true
+    if [ -n "$_one" ]; then
+        if declare -F lfa_usb_normalize_dev >/dev/null 2>&1; then
+            _one="$(lfa_usb_normalize_dev "$_one")"
+        fi
+        _devs=("$_one")
+    else
+        mapfile -t _devs < <(lfa_usb_class_paths)
+    fi
+    if [ "${#_devs[@]}" -eq 0 ]; then
+        lfa_usb_class_detect_hints
+        return 2
+    fi
+    [ -n "$_inst" ] || _inst="$(lfa_usb_class_pick_instance)"
+    if lfa_usb_class_scan_allowed "$_scan" && [ -n "$_inst" ]; then
+        for _dev in "${_devs[@]}"; do
+            lfa_usb_classify "$_dev"
+            if lfa_usb_class_scan_needed; then
+                lfa_usb_class_scan "$_dev" "$_inst" || true
+            fi
+        done
+    fi
+
+    if [ "$_json" = "1" ]; then
+        printf '['
+        for _dev in "${_devs[@]}"; do
+            lfa_usb_info_one "$_dev" 1 "$_first"
+            _first=0
+        done
+        printf ']\n'
+        return 0
+    fi
+    for _dev in "${_devs[@]}"; do
+        lfa_usb_info_one "$_dev" 0 1
+    done
+    return 0
+}
+
+lfa_usb_types() {
+    lfa_usb_class_types
 }
 
 lfa_usb_status() {
@@ -3854,6 +4090,7 @@ LFAUSB
     lfa_usb_refresh >/dev/null 2>&1 || true
     echo "[*] USB helpers installed in $_id: /usr/local/bin/lsusb, /usr/local/bin/lfa-usb"
     echo "    View:    lfa usb list"
+    echo "    Info:    lfa usb info            (any device: type, class, action)"
     echo "    Scan:    lfa usb scan"
     echo "    Device:  lfa usb attach          (real /dev/bus/usb + sysfs)"
     echo "    Serial:  lfa usb tty             (real /dev/ttyUSB0)"
@@ -4914,9 +5151,11 @@ lfa_usb_auto() {  # -- COMMAND... : session entrypoint used by the launchers
     _bus="$(lfa_usb_pad3 "${_bd%% *}")"
     _devn="$(lfa_usb_pad3 "${_bd##* }")"
     _user="$(lfa_appimage_user "$_inst" 2>/dev/null || echo user)"
-    # Opt-in type detection. libusb keeps the existing path; storage,
-    # unsupported, and adb need no claim; serial opens the tty bridge for a
-    # terminal session. A desktop serial session is the next step (C2).
+    # Opt-in type detection. Every non-serial, non-storage, non-adb device is
+    # libusb and keeps the userspace path, including HID, audio, video,
+    # printer, wireless and hubs. Storage and adb need no claim; serial opens
+    # the tty bridge for a terminal session. A desktop serial session is the
+    # next step (C2).
     _type_mode="$(lfa_usb_conf_get USB_TYPE_MODE)"
     if [ "$_type_mode" = "session" ] && declare -F lfa_usb_classify >/dev/null 2>&1; then
         lfa_usb_classify "$_dev" 2>/dev/null || true
@@ -5553,7 +5792,9 @@ The ESP profiles use esptool over the bridged /dev/ttyUSB0. `lfa usb flash`
 accepts any esptool command; `lfa usb backup` adds size detection and a
 SHA-256 after the read.
 
-Planned: AVR (avrdude), STM32 (stm32flash), RP2040 (picotool/BOOTSEL).
+Planned: AVR (avrdude), STM32 (stm32flash), RP2040 (picotool/BOOTSEL) flash
+profiles. Detection already covers them: `lfa usb info` and `lfa usb types`
+name any attached device, including AVR, STM32 and RP2040 bootloaders.
 BOARDS
 }
 
@@ -5690,10 +5931,14 @@ lfa_cli_usb() {
         blk) _sub=block ;;
         au) _sub=auto ;;
         det|id) _sub=detect ;;
+        inf|show|identify) _sub=info ;;
+        types|classes) _sub=types ;;
     esac
     case "$_sub" in
         status) lfa_usb_status "$@" ;;
         list|ls) lfa_usb_list "$@" ;;
+        info) lfa_usb_info "$@" ;;
+        types) lfa_usb_types "$@" ;;
         refresh)
             local _n
             _n="$(lfa_usb_refresh)" || return $?

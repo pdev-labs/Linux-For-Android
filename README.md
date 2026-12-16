@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1389` checks with 0 failures. The same suite runs on the
+> The test suite runs `1411` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -536,7 +536,7 @@ is accepted.
 | `lfa compat` (`cx`) | list, explain, enable, or disable compatibility shims |
 | `lfa android` | check, install, test, and enable the Termux:API bridge |
 | `lfa adb` | wireless pairing, wired USB OTG through `termux-usb`, and real adb in Termux or the guest |
-| `lfa usb` | detect, run, list, scan, attach, tty, flash, backup, and exec real USB devices through Termux:API |
+| `lfa usb` | detect, identify (info/types), run, list, scan, attach, tty, flash, backup, and exec real USB devices through Termux:API |
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
@@ -658,8 +658,10 @@ Termux:API to the device itself.
 ```bash
 lfa usb status                  # Termux:API, host mode, bridge state
 lfa usb detect                  # what is plugged in, and what to use
+lfa usb info                    # full report: type, vendor, class, interfaces
+lfa usb types                   # every USB class LFA can identify
 lfa usb run -- python3 tool.py  # pick tty/attach/storage for one command
-lfa usb list                    # real devices with a [kind] tag
+lfa usb list                    # real devices with a [kind] and type
 lfa usb scan                    # Android permission + real descriptors
 lfa usb enable -i ubuntu        # helpers, libusb preload, tty bridge
 lfa usb attach -i ubuntu        # shell with /dev/bus/usb/001/002 + sysfs
@@ -686,9 +688,16 @@ the device's bulk endpoints to a pty, so `picocom` and `esptool` see a normal
 `/dev/ttyUSB0`; DTR/RTS and baud changes are forwarded to the chip. `exec`
 stays available for the raw descriptor in `TERMUX_USB_FD`.
 
-proot cannot create device nodes, so the node comes from the preload. Kernel
-drivers, USB audio and printer queues therefore still do not attach. The full model, requirements, security notes, and troubleshooting
-are in [docs/USB.md](docs/USB.md).
+proot cannot create device nodes, so the node comes from the preload. LFA
+gives every attached device a real userspace port: serial gets
+`/dev/ttyUSB0`, storage uses the Android mount (or the raw BOT bridge), adb
+uses `lfa adb`, and every other class -- HID, audio, video, printer, wireless,
+smart card, hub, DFU, vendor -- gets `/dev/bus/usb/BBB/DDD` through `lfa usb
+attach`/`lfa usb run`. Android does not load USB class drivers inside proot,
+so ALSA audio, V4L2 webcam and CUPS queues are not created; the raw device is
+still available to libusb, pyusb and other userspace tools. The full model,
+requirements, security notes, and troubleshooting are in
+[docs/USB.md](docs/USB.md).
 
 ### Android adb control
 
@@ -2048,7 +2057,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1389 FAIL=0
+./tests/test-all.sh   # expect: PASS=1411 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.
