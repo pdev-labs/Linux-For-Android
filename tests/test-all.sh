@@ -4514,6 +4514,332 @@ check "Y26b guide DeX limit" 'DeX' "$REPO/docs/DISPLAY.md"
 check "Y26b README link" 'docs/DISPLAY.md' "$REPO/README.md"
 check "Y26b docs index" 'DISPLAY.md' "$REPO/docs/README.md"
 
+echo "===== Y27: lfa scratch sessions ====="
+fresh_env
+Y27="$T/y27"
+mkdir -p "$Y27"
+C27ROOT="$PREFIX/var/lib/proot-distro/containers/temp-scratch/rootfs"
+mkdir -p "$C27ROOT/etc" "$C27ROOT/home/dev/sub" "$C27ROOT/root"
+printf 'DISTRO="ubuntu"\nUSER_NAME="dev"\n' > "$C27ROOT/etc/termux-linux-manager.conf"
+printf 'root:x:0:0:root:/root:/bin/bash\ndev:x:1000:1000:dev:/home/dev:/bin/bash\n' > "$C27ROOT/etc/passwd"
+printf 'hello-home\n' > "$C27ROOT/home/dev/file.txt"
+printf 'dot-profile\n' > "$C27ROOT/home/dev/.profile"
+printf 'sub-note\n' > "$C27ROOT/home/dev/sub/note.txt"
+printf 'root-home\n' > "$C27ROOT/root/file.txt"
+printf 'MANIFEST-FAKE\n' > "$PREFIX/var/lib/proot-distro/containers/temp-scratch/manifest.json"
+
+cat > "$PREFIX/bin/start-linux" <<'STUBSTART27'
+#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/scratch-start.log"
+exit 0
+STUBSTART27
+chmod +x "$PREFIX/bin/start-linux"
+
+C27() { timeout 30 bash "$REPO/install_linux.sh" --cli scratch "$@"; }
+
+C27 help > "$Y27/help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 help exit $rc"; }
+check "Y27 help usage" 'Usage: lfa scratch' "$Y27/help.log"
+check "Y27 help modes" '--mode home|system|fast' "$Y27/help.log"
+check "Y27 help clean" 'clean [--all] [--force]' "$Y27/help.log"
+check "Y27 help isolation" '/sdcard, /storage and /mnt' "$Y27/help.log"
+
+C27 start --mode home -i temp-scratch --keep --x11 > "$Y27/start-home.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 start home exit $rc"; }
+check "Y27 start home scratch" '--desktop -i temp-scratch --scratch --keep --x11' "$HOME/scratch-start.log"
+C27 start --mode system -i temp-scratch > "$Y27/start-system.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 start system exit $rc"; }
+check "Y27 start system scratch" '--desktop -i temp-scratch --scratch=system' "$HOME/scratch-start.log"
+C27 start --mode fast -i temp-scratch > "$Y27/start-fast.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 start fast exit $rc"; }
+check "Y27 start fast scratch" '--desktop -i temp-scratch --scratch=system --fast' "$HOME/scratch-start.log"
+C27 start --mode bogus > "$Y27/start-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 bad mode exit $rc"; }
+check "Y27 bad mode message" 'Scratch mode must be home, system, or fast.' "$Y27/start-bad.log"
+
+# Generated start-linux option parser: extract the template and run validation
+# paths that do not need an installed distribution.
+SL27="$Y27/start-linux.template"
+python3 - "$REPO/install_linux.sh" "$SL27" <<'PY27SL'
+import sys
+src = open(sys.argv[1], encoding='utf-8').read().splitlines(keepends=True)
+out = []
+inside = False
+for line in src:
+    if "cat << 'EOF' > $PREFIX/bin/start-linux" in line:
+        inside = True
+        continue
+    if inside and line.rstrip('\n') == 'EOF':
+        break
+    if inside:
+        out.append(line)
+open(sys.argv[2], 'w', encoding='utf-8').write(''.join(out))
+PY27SL
+bash -n "$SL27" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 start-linux template syntax"; }
+check "Y27 template scratch option" '--scratch=system' "$SL27"
+check "Y27 template fast option" 'SCRATCH_FAST=1' "$SL27"
+check "Y27 template keep option" 'SCRATCH_KEEP=1' "$SL27"
+check "Y27 template scratch helper source" 'lfa-scratch.sh' "$SL27"
+check "Y27 template isolated login" 'SCRATCH_BIND=("${LFA_SCRATCH_BIND[@]}")' "$SL27"
+check "Y27 template monitor detach" 'lfa_scratch_detach_monitor' "$SL27"
+check "Y27 template storage skip" '[ -z "$SCRATCH_MODE" ] && declare -F lfa_storage_args' "$SL27"
+check "Y27 template preserves original args" 'LFA_ORIG_ARGS=("$@")' "$SL27"
+check "Y27 template usb reexec keeps args" 'exec "$PREFIX/bin/lfa-usb-auto" -- "$0" "${LFA_ORIG_ARGS[@]}"' "$SL27"
+check "Y27 template stop scratch hook" 'lfa_scratch_stop_instance "$DISTRO"' "$REPO/install_linux.sh"
+bash "$SL27" --help > "$Y27/template-help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 template help exit $rc"; }
+check "Y27 template help scratch" '--scratch=system  safe scratch session: full rootfs clone' "$Y27/template-help.log"
+bash "$SL27" --fast > "$Y27/template-fast-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 template fast-without-scratch exit $rc"; }
+check "Y27 template fast needs system" '--fast requires --scratch=system.' "$Y27/template-fast-bad.log"
+bash "$SL27" --keep > "$Y27/template-keep-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 template keep-without-scratch exit $rc"; }
+check "Y27 template keep needs scratch" '--keep requires --scratch or --scratch=system.' "$Y27/template-keep-bad.log"
+bash "$SL27" --scratch=freak > "$Y27/template-mode-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 template bad scratch mode exit $rc"; }
+check "Y27 template bad mode" 'Unknown scratch mode: freak' "$Y27/template-mode-bad.log"
+bash "$SL27" --scratch=fast > "$Y27/template-fastmode-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 template --scratch=fast exit $rc"; }
+check "Y27 template fast mode hint" 'Use --scratch=system --fast' "$Y27/template-fastmode-bad.log"
+
+# lfa start passes scratch options through to start-linux.
+C27START() { timeout 30 bash "$REPO/install_linux.sh" --cli start "$@"; }
+C27START --scratch=system --fast --keep -i temp-scratch > "$Y27/cli-start.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 lfa start scratch exit $rc"; }
+check "Y27 lfa start passthrough" '--desktop --scratch=system --fast --keep --instance temp-scratch' "$HOME/scratch-start.log"
+
+# Home scratch helper: prepare, copy, manifest, bind args.
+HOME27="$Y27/homescratch"
+mkdir -p "$HOME27"
+bash -c '
+. "$1/lib/lfa-scratch.sh"
+lfa_scratch_prepare temp-scratch dev home 0 || exit $?
+printf "ID=%s\n" "$LFA_SCRATCH_ID" > "$2/id"
+printf "TREE=%s\n" "$LFA_SCRATCH_TREE" > "$2/tree"
+printf "LOGIN=%s\n" "$LFA_SCRATCH_LOGIN_INSTANCE" > "$2/login"
+printf "BINDS=%s\n" "${LFA_SCRATCH_BIND[*]}" > "$2/binds"
+printf "HOME=%s\n" "$LFA_SCRATCH_HOST_HOME" > "$2/hosthome"
+' _ "$REPO" "$HOME27" > "$Y27/home-prep.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 home prepare exit $rc"; cat "$Y27/home-prep.log" >&2; }
+HID="$(sed -n 's/^ID=//p' "$HOME27/id")"
+HTREE="$(sed -n 's/^TREE=//p' "$HOME27/tree")"
+check "Y27 home prepare message" 'Scratch session s' "$Y27/home-prep.log"
+check "Y27 home prepare tree line" 'tree:    ' "$Y27/home-prep.log"
+[ -f "$HTREE/home/file.txt" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 home copied file missing"; }
+check "Y27 home copied content" 'hello-home' "$HTREE/home/file.txt"
+check "Y27 home copied hidden" 'dot-profile' "$HTREE/home/.profile"
+check "Y27 home copied subdir" 'sub-note' "$HTREE/home/sub/note.txt"
+check "Y27 home bind isolated" '--isolated' "$HOME27/binds"
+check "Y27 home bind target" "--bind $HTREE/home:/home/dev" "$HOME27/binds"
+check "Y27 home login instance" 'LOGIN=temp-scratch' "$HOME27/login"
+check "Y27 home host home" "HOME=$HTREE/home" "$HOME27/hosthome"
+check "Y27 home manifest mode" 'MODE=home' "$PREFIX/tmp/lfa-scratch/sessions/$HID.conf"
+check "Y27 home manifest instance" 'INSTANCE=temp-scratch' "$PREFIX/tmp/lfa-scratch/sessions/$HID.conf"
+check "Y27 home manifest user" 'USER=dev' "$PREFIX/tmp/lfa-scratch/sessions/$HID.conf"
+check "Y27 home manifest container" 'CONTAINER=temp-scratch' "$PREFIX/tmp/lfa-scratch/sessions/$HID.conf"
+[ ! -e "$PREFIX/var/lib/proot-distro/containers/lfa-scratch-$HID" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 home created clone container"; }
+
+# Root home selection uses /root from passwd.
+HOME27R="$Y27/rootscratch"
+mkdir -p "$HOME27R"
+bash -c '
+. "$1/lib/lfa-scratch.sh"
+lfa_scratch_prepare temp-scratch root home 0 || exit $?
+printf "%s\n%s\n" "$LFA_SCRATCH_TREE" "${LFA_SCRATCH_BIND[*]}" > "$2/out"
+' _ "$REPO" "$HOME27R" > "$Y27/root-prep.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 root home prepare exit $rc"; }
+R27TREE="$(sed -n '1p' "$HOME27R/out")"
+check "Y27 root home copied" 'root-home' "$R27TREE/home/file.txt"
+check "Y27 root home bind target" "--bind $R27TREE/home:/root" "$HOME27R/out"
+
+# Trap cleanup removes the tree on shell exit.
+HOME27T="$Y27/trapscratch"
+mkdir -p "$HOME27T"
+bash -c '
+. "$1/lib/lfa-scratch.sh"
+trap "lfa_scratch_shell_exit" EXIT INT TERM HUP
+lfa_scratch_prepare temp-scratch dev home 0 >/dev/null || exit $?
+printf "%s\n" "$LFA_SCRATCH_TREE" > "$2/tree"
+printf "%s\n" "$LFA_SCRATCH_ID" > "$2/id"
+exit 0
+' _ "$REPO" "$HOME27T" > "$Y27/trap.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 trap script exit $rc"; }
+T27TREE="$(cat "$HOME27T/tree" 2>/dev/null)"
+T27ID="$(cat "$HOME27T/id" 2>/dev/null)"
+[ -n "$T27TREE" ] && [ ! -e "$T27TREE" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 trap did not remove home tree"; }
+[ -n "$T27ID" ] && [ ! -e "$PREFIX/tmp/lfa-scratch/sessions/$T27ID.conf" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 trap did not remove manifest"; }
+check "Y27 trap reports removal" "Scratch session $T27ID removed." "$Y27/trap.log"
+
+# --keep leaves the tree until clean.
+HOME27K="$Y27/keepscratch"
+mkdir -p "$HOME27K"
+bash -c '
+. "$1/lib/lfa-scratch.sh"
+trap "lfa_scratch_shell_exit" EXIT INT TERM HUP
+lfa_scratch_prepare temp-scratch dev home 1 >/dev/null || exit $?
+printf "%s\n" "$LFA_SCRATCH_TREE" > "$2/tree"
+printf "%s\n" "$LFA_SCRATCH_ID" > "$2/id"
+exit 0
+' _ "$REPO" "$HOME27K" > "$Y27/keep.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 keep script exit $rc"; }
+K27TREE="$(cat "$HOME27K/tree" 2>/dev/null)"
+K27ID="$(cat "$HOME27K/id" 2>/dev/null)"
+[ -n "$K27TREE" ] && [ -e "$K27TREE/home/file.txt" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 keep did not preserve tree"; }
+check "Y27 keep reports path" "kept at $K27TREE" "$Y27/keep.log"
+check "Y27 keep manifest" 'KEEP=1' "$PREFIX/tmp/lfa-scratch/sessions/$K27ID.conf"
+
+# System scratch helper: full clone into a temporary container, manifest copy,
+# isolated bind args, original untouched, no bind over home needed.
+HOME27S="$Y27/sysscratch"
+mkdir -p "$HOME27S"
+bash -c '
+. "$1/lib/lfa-scratch.sh"
+lfa_scratch_prepare temp-scratch dev system 0 || exit $?
+printf "ID=%s\n" "$LFA_SCRATCH_ID" > "$2/id"
+printf "TREE=%s\n" "$LFA_SCRATCH_TREE" > "$2/tree"
+printf "LOGIN=%s\n" "$LFA_SCRATCH_LOGIN_INSTANCE" > "$2/login"
+printf "BINDS=%s\n" "${LFA_SCRATCH_BIND[*]}" > "$2/binds"
+printf "ROOTFS=%s\n" "$LFA_SCRATCH_ROOTFS" > "$2/rootfs"
+' _ "$REPO" "$HOME27S" > "$Y27/sys-prep.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 system prepare exit $rc"; cat "$Y27/sys-prep.log" >&2; }
+SID="$(sed -n 's/^ID=//p' "$HOME27S/id")"
+STREE="$(sed -n 's/^TREE=//p' "$HOME27S/tree")"
+SLOGIN="$(sed -n 's/^LOGIN=//p' "$HOME27S/login")"
+check "Y27 system clone dir" "$PREFIX/var/lib/proot-distro/containers/lfa-scratch-$SID" "$HOME27S/tree"
+check "Y27 system login name" "LOGIN=lfa-scratch-$SID" "$HOME27S/login"
+check "Y27 system bind isolated" 'BINDS=--isolated' "$HOME27S/binds"
+check "Y27 system rootfs" "ROOTFS=$STREE/rootfs" "$HOME27S/rootfs"
+[ -d "$STREE/rootfs" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 system rootfs clone missing"; }
+check "Y27 system copied home" 'hello-home' "$STREE/rootfs/home/dev/file.txt"
+check "Y27 system copied manifest" 'MANIFEST-FAKE' "$STREE/manifest.json"
+check "Y27 system marker" "lfa scratch $SID" "$STREE/.lfa-scratch"
+check "Y27 system manifest mode" 'MODE=system' "$PREFIX/tmp/lfa-scratch/sessions/$SID.conf"
+check "Y27 system manifest container" "CONTAINER=lfa-scratch-$SID" "$PREFIX/tmp/lfa-scratch/sessions/$SID.conf"
+check "Y27 original untouched" 'hello-home' "$C27ROOT/home/dev/file.txt"
+
+# Cloning a rootfs tolerates empty mode-000 placeholder directories.
+C27C="$Y27/clone"
+mkdir -p "$C27C/src/sub" "$C27C/src/secret" "$C27C/src/linker"
+printf 'clone-data\n' > "$C27C/src/sub/data.txt"
+: > "$C27C/src/linker/ld.config.txt"
+chmod 000 "$C27C/src/secret" "$C27C/src/linker/ld.config.txt"
+bash -c '. "$1/lib/lfa-scratch.sh"; lfa_scratch_clone_rootfs "$2/src" "$2/dst"' _ "$REPO" "$C27C" > "$C27C/log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 clone placeholder exit $rc"; cat "$C27C/log" >&2; }
+check "Y27 clone copied content" 'clone-data' "$C27C/dst/sub/data.txt"
+[ -d "$C27C/dst/secret" ] && [ "$(stat -c '%a' "$C27C/dst/secret")" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 clone placeholder dir mode"; }
+[ -f "$C27C/dst/linker/ld.config.txt" ] && [ "$(stat -c '%a' "$C27C/dst/linker/ld.config.txt")" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 clone placeholder file mode"; }
+[ "$(stat -c '%a' "$C27C/src/secret")" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 clone changed source mode"; }
+chmod 700 "$C27C/src/secret" "$C27C/dst/secret" "$C27C/src/linker/ld.config.txt" "$C27C/dst/linker/ld.config.txt" 2>/dev/null || true
+
+# List shows kept/stale, and clean removes inactive trees including kept.
+# A mode-000 directory makes du return nonzero; the CLI runs under
+# set -e/pipefail and must still list the session.
+mkdir -p "$K27TREE/home/unreadable"
+chmod 000 "$K27TREE/home/unreadable"
+C27 list > "$Y27/list.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 list exit $rc"; }
+check "Y27 list header" 'Scratch sessions:' "$Y27/list.log"
+check "Y27 list kept" 'kept' "$Y27/list.log"
+check "Y27 list source instance" 'temp-scratch' "$Y27/list.log"
+C27 list --json > "$Y27/list.json" 2>/dev/null
+if python3 - "$Y27/list.json" "$K27ID" "$SID" <<'PY27LIST'
+import json, sys
+items = json.load(open(sys.argv[1], encoding='utf-8'))
+byid = {x['id']: x for x in items}
+assert sys.argv[2] in byid, byid
+assert byid[sys.argv[2]]['state'] == 'kept', byid[sys.argv[2]]
+assert byid[sys.argv[2]]['kept'] is True, byid[sys.argv[2]]
+assert sys.argv[3] in byid, byid
+assert byid[sys.argv[3]]['mode'] == 'system', byid[sys.argv[3]]
+assert byid[sys.argv[3]]['state'] == 'stale', byid[sys.argv[3]]
+PY27LIST
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y27 list JSON"; fi
+chmod 700 "$K27TREE/home/unreadable" 2>/dev/null || true
+
+# Fast mode is rejected honestly on this branch.
+bash -c '
+. "$1/lib/lfa-scratch.sh"
+lfa_scratch_prepare temp-scratch dev fast 0
+' _ "$REPO" > "$Y27/fast.err" 2>&1; rc=$?
+[ "$rc" != "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 fast mode accepted without copy-up"; }
+check "Y27 fast mode honest" 'Fast scratch mode' "$Y27/fast.err"
+
+# Preflight free-space refusal happens before copying.
+FAKE_DF_AVAIL_KB=100 bash -c '
+. "$1/lib/lfa-scratch.sh"
+lfa_scratch_prepare temp-scratch dev home 0
+' _ "$REPO" > "$Y27/nospace.log" 2>&1; rc=$?
+[ "$rc" != "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 no-space scratch accepted"; }
+check "Y27 no-space message" 'Not enough free space for scratch' "$Y27/nospace.log"
+if grep -q 'Not enough free space' "$Y27/nospace.log"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y27 no-space failure text"; fi
+
+# Stale cleanup on next start removes a dead session but keeps --keep.
+mkdir -p "$Y27/stale1" "$Y27/stale2"
+bash -c '
+. "$1/lib/lfa-scratch.sh"
+lfa_scratch_prepare temp-scratch dev home 0 >/dev/null || exit $?
+printf "%s\n%s\n" "$LFA_SCRATCH_ID" "$LFA_SCRATCH_TREE" > "$2/old"
+' _ "$REPO" "$Y27/stale1" > "$Y27/stale1.log" 2>&1
+OID="$(sed -n '1p' "$Y27/stale1/old")"; OTREE="$(sed -n '2p' "$Y27/stale1/old")"
+bash -c '
+. "$1/lib/lfa-scratch.sh"
+lfa_scratch_prepare temp-scratch dev home 0 >/dev/null || exit $?
+printf "%s\n%s\n" "$LFA_SCRATCH_ID" "$LFA_SCRATCH_TREE" > "$2/new"
+' _ "$REPO" "$Y27/stale2" > "$Y27/stale2.log" 2>&1
+NID="$(sed -n '1p' "$Y27/stale2/new")"; NTREE="$(sed -n '2p' "$Y27/stale2/new")"
+[ -n "$OID" ] && [ ! -e "$OTREE" ] && [ ! -e "$PREFIX/tmp/lfa-scratch/sessions/$OID.conf" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 stale session not cleaned on next start"; }
+[ -n "$NID" ] && [ -d "$NTREE" ] && [ -e "$PREFIX/tmp/lfa-scratch/sessions/$NID.conf" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 new session missing after stale cleanup"; }
+[ -n "$K27TREE" ] && [ -e "$K27TREE" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 automatic stale cleanup removed kept tree"; }
+
+# Active guard and clean --force use a live process whose cmdline includes start-linux.
+bash -c 'sleep 30' start-linux >/dev/null 2>&1 &
+LIVE27=$!
+bash -c '
+. "$1/lib/lfa-scratch.sh"
+lfa_scratch_manifest_set "$2" PID "$3"
+' _ "$REPO" "$NID" "$LIVE27"
+C27 list --json > "$Y27/list-active.json" 2>/dev/null
+if python3 - "$Y27/list-active.json" "$NID" <<'PY27ACT'
+import json, sys
+items = json.load(open(sys.argv[1], encoding='utf-8'))
+d = {x['id']: x for x in items}[sys.argv[2]]
+assert d['state'] == 'active' and d['active'] is True, d
+PY27ACT
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y27 active list state"; fi
+C27 clean > "$Y27/clean-active.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 clean active exit $rc"; }
+check "Y27 clean skips active" "Skipping active scratch session $NID" "$Y27/clean-active.log"
+[ -d "$NTREE" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 clean removed active tree without force"; }
+[ ! -e "$K27TREE" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 clean left kept tree"; }
+[ ! -e "$STREE" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 clean left system clone"; }
+C27 clean --force > "$Y27/clean-force.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 clean force exit $rc"; }
+check "Y27 clean force output" "Scratch session $NID removed." "$Y27/clean-force.log"
+[ ! -e "$NTREE" ] && [ ! -e "$PREFIX/tmp/lfa-scratch/sessions/$NID.conf" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 clean force did not remove active tree"; }
+kill "$LIVE27" 2>/dev/null || true
+
+C27 list > "$Y27/list-empty.log" 2>&1
+check "Y27 list none" '(none)' "$Y27/list-empty.log"
+C27 clean > "$Y27/clean-empty.log" 2>&1
+check "Y27 clean none" 'No stale scratch sessions to clean.' "$Y27/clean-empty.log"
+
+# Module wiring and documentation.
+[ "$(grep -c 'lfa-scratch.sh' "$REPO/install_linux.sh")" -ge 2 ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y27 scratch module is not sourced and copied"; }
+bash "$REPO/install_linux.sh" --cli help > "$Y27/clihelp.log" 2>&1
+check "Y27 CLI help lists scratch" 'scratch                  temporary home or rootfs clone sessions' "$Y27/clihelp.log"
+
+echo "===== Y27b: scratch documentation ====="
+[ -s "$REPO/docs/SCRATCH.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27b scratch guide missing"; }
+check "Y27b guide home mode" 'start-linux --scratch' "$REPO/docs/SCRATCH.md"
+check "Y27b guide system mode" '--scratch=system' "$REPO/docs/SCRATCH.md"
+check "Y27b guide CLI" 'lfa scratch start --mode home' "$REPO/docs/SCRATCH.md"
+check "Y27b guide hide storage" '/sdcard' "$REPO/docs/SCRATCH.md"
+check "Y27b guide keep" '--keep' "$REPO/docs/SCRATCH.md"
+check "Y27b guide preflight" 'Preflight free space' "$REPO/docs/SCRATCH.md"
+check "Y27b README link" 'docs/SCRATCH.md' "$REPO/README.md"
+check "Y27b docs index" 'SCRATCH.md' "$REPO/docs/README.md"
+
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
 grep -qF 'docs/TROUBLESHOOTING.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z README does not link the troubleshooting guide"; }

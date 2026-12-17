@@ -150,6 +150,25 @@ desktop configuration, not a display-server integration: it cannot make DeX
 or Android resize Termux:X11, so a fixed X screen is handled manually. See
 [DISPLAY.md](DISPLAY.md).
 
+### Scratch sessions
+
+`lib/lfa-scratch.sh` is sourced by `lfa`, `start-linux`, and `stop-linux`.
+Each session has a manifest under `$PREFIX/tmp/lfa-scratch/sessions/<id>.conf`
+and a tree either under `$PREFIX/tmp/lfa-scratch/trees/<id>` (home mode) or as
+a temporary proot-distro container `containers/lfa-scratch-<id>` (system
+mode). Preparation records the guest home from `/etc/passwd`, checks `du`
+against `df -Pk` plus a margin, copies the home or rootfs, and returns the
+proot-distro login target and argument array. `start-linux` skips normal storage
+binds when scratch is active, adds `--isolated` (plus `--bind temp-home:home`
+for home mode), and routes all logins through the scratch container. Terminal
+sessions rely on an `EXIT/INT/TERM/HUP` trap; desktop sessions hand ownership
+to a detached monitor process that waits for the session PID and removes the
+tree. `stop-linux` calls `lfa_scratch_stop_instance`, which kills scratch
+processes by PID/cwd and removes the tree. Stale trees are swept on the next
+scratch start; `--keep` marks a tree to survive until `lfa scratch clean`.
+Fast mode (`--fast`) is a separate experimental hardlink/copy-up layer; see
+[SCRATCH.md](SCRATCH.md).
+
 ## Android version cutoffs
 
 Two cutoffs are tracked separately because they moved at different times:

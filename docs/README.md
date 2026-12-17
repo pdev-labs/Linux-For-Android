@@ -17,6 +17,7 @@ Start here to understand the project rather than install it.
 | [USB.md](USB.md) | Real USB devices in the guest: /dev/bus/usb, /dev/ttyUSB0, esptool, and their limits |
 | [CAMERA.md](CAMERA.md) | Android camera in the guest: userspace /dev/video0 V4L2, scrcpy, stills, torch, and limits |
 | [DISPLAY.md](DISPLAY.md) | Phone and desktop display profiles: Xft DPI, XFCE/LXQt scaling, fonts, watcher, and DeX limits |
+| [SCRATCH.md](SCRATCH.md) | Scratch sessions: temporary home or rootfs clone, isolation, cleanup, --keep, and limits |
 | [ADB.md](ADB.md) | Phone as its own adb host: Wireless debugging, the guest adb client, limits, and recovery |
 | [issues.md](../issues.md) | Every known defect and limitation, with severity and status |
 | [ghissue.md](../ghissue.md) | Repository-level improvements: metadata, CI, releases |

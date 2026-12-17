@@ -79,6 +79,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | I need to report this | [§13](#13-reporting-a-bug) |
 | `lfa adb`: no device, offline, authenticate, or guest sees nothing | [§14](#14-adb-and-wireless-debugging) |
 | Desktop too small/big on DeX, panel or fonts wrong size | [§4.0a](#display-profiles) |
+| Scratch session left a tree, refuses to start, or has no shared storage | [Scratch sessions](#scratch-sessions) |
 
 ## 1. Collect evidence first
 
@@ -753,6 +754,33 @@ For automatic switching, start the desktop first, then check
 `xdpyinfo` works inside the guest. The helper writes `~/.Xresources`,
 `xfconf-query` keys, or LXQt files per user; restart an application that
 cached its DPI. See [DISPLAY.md](DISPLAY.md) for the rules and commands.
+
+### Scratch sessions
+
+Symptom: `start-linux --scratch` refuses to start, a temporary tree remains
+after a crash, or `/sdcard` and `/storage` are empty inside the session.
+
+Why: scratch sessions are intentionally isolated and temporary. Home mode
+copies only the user's home and binds it over the real home; system mode
+clones the full rootfs into a temporary proot-distro container. Both pass
+`--isolated` so `/sdcard`, `/storage`, and `/mnt` are hidden. A crash or
+`kill -9` can leave a tree that the next start sweeps as stale, while `--keep`
+trees intentionally survive until cleaned.
+
+Fix:
+
+```bash
+lfa scratch list
+lfa scratch clean
+lfa scratch clean --force     # also stop/remove active sessions
+start-linux --scratch --restart
+```
+
+If it reports insufficient space, free space on `/data` or lower the margin
+with `LFA_SCRATCH_MARGIN_KB`; system mode needs room for a full rootfs copy.
+If an active session refuses a new one, stop it with `stop-linux -i NAME` or
+use `--restart`. Use a normal (non-scratch) session when you need Android
+shared storage. See [SCRATCH.md](SCRATCH.md).
 
 ### 4.1 Termux:X11 says display :1 not found
 

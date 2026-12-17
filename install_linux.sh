@@ -83,6 +83,13 @@ if [ -f "$LFA_DIR/lib/lfa-display.sh" ]; then
     . "$LFA_DIR/lib/lfa-display.sh"
 fi
 
+# Scratch sessions (`lfa scratch`, `start-linux --scratch`). Definitions only;
+# nothing is copied or run until a scratch command or launcher asks for it.
+if [ -f "$LFA_DIR/lib/lfa-scratch.sh" ]; then
+    # shellcheck source=lib/lfa-scratch.sh
+    . "$LFA_DIR/lib/lfa-scratch.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1628,6 +1635,7 @@ Usage: lfa <command> [options]
   usb                      real USB devices: list, scan, attach, tty, flash
   camera                   Android camera: /dev/video0 V4L2 bridge, stills, torch
   display                  phone/desktop DPI, panel scale, fonts and geometry
+  scratch                  temporary home or rootfs clone sessions
   storage                  Android shared storage: status, repair, run helpers
   web                      share the desktop with a browser on the LAN
   codec                    hardware video decode with Android MediaCodec
@@ -1709,6 +1717,9 @@ Examples:
   lfa display status -i ubuntu
   lfa display profile desktop -i ubuntu
   lfa display profile auto -i ubuntu
+  lfa scratch start --mode home -i ubuntu
+  lfa scratch start --mode system --keep -i ubuntu
+  lfa scratch list
   lfa notice off
 HELP
 }
@@ -7215,6 +7226,10 @@ lfa_cli() {
                     -x|--x11) _a+=(--server x11); shift ;;
                     -v|--vnc) _a+=(--server vnc); shift ;;
                     -r|--restart) _a+=(--restart); shift ;;
+                    --scratch) _a+=(--scratch); shift ;;
+                    --scratch=*) _a+=("$1"); shift ;;
+                    --fast) _a+=(--fast); shift ;;
+                    --keep) _a+=(--keep); shift ;;
                     --desktop) shift ;;
                     --no-notice) shift ;;
                     *) echo "Unknown option: $1" >&2; return 2 ;;
@@ -7277,6 +7292,7 @@ lfa_cli() {
         usb) lfa_cli_usb "$@" ;;
         camera) lfa_camera_cmd "$@" ;;
         display) lfa_display_cmd "$@" ;;
+        scratch) lfa_scratch_cmd "$@" ;;
         appimage|app) lfa_cli_appimage "$@" ;;
         storage) lfa_cli_storage "$@" ;;
         web) lfa_cli_web "$@" ;;
@@ -9611,6 +9627,10 @@ EOF
         cp -f "$LFA_DIR/lib/lfa-display-guest.sh" "$PREFIX/bin/lfa-display-guest.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-display-guest.sh" 2>/dev/null || true
     fi
+    if [ -f "$LFA_DIR/lib/lfa-scratch.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-scratch.sh" "$PREFIX/bin/lfa-scratch.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-scratch.sh" 2>/dev/null || true
+    fi
     echo "[*] Generating Universal Quick-Launch Scripts..."
     cat << 'EOF' > $PREFIX/bin/start-linux
 #!/bin/bash
@@ -9622,6 +9642,11 @@ else
     lfa_conf() { echo "$(lfa_rootfs "$1")/etc/termux-linux-manager.conf"; }
     lfa_clear_stale_x1() { local _p=999999; [ -f "$PREFIX/tmp/.X1-lock" ] && _p=$(tr -dc '0-9' < "$PREFIX/tmp/.X1-lock" 2>/dev/null); [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && return 0; rm -f "$PREFIX/tmp/.X11-unix/X1" "$PREFIX/tmp/.X1-lock" 2>/dev/null; }
     lfa_pid_matches() { local _p="$1" _c; shift; [ -n "$_p" ] || return 1; kill -0 "$_p" 2>/dev/null || return 1; _c="$(tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null)" || return 1; for _pat in "$@"; do case "$_c" in *"$_pat"*) return 0 ;; esac; done; return 1; }
+fi
+
+# Scratch session helper (temporary home/rootfs).
+if [ -f "$PREFIX/bin/lfa-scratch.sh" ]; then
+    . "$PREFIX/bin/lfa-scratch.sh"
 fi
 
 # Start the MediaCodec daemon before the desktop when the bridge is installed.
@@ -9647,6 +9672,10 @@ Usage: start-linux [options]
       --vnc             shortcut for --backend vnc
       --desktop         start the desktop without the terminal menu
       --restart         stop a running desktop, then start a fresh one
+      --scratch         fast scratch session: temporary home copy only
+      --scratch=system  safe scratch session: full rootfs clone
+      --fast            with --scratch=system: experimental hardlink/copy-up
+      --keep            keep the scratch tree after exit for inspection
       --no-notice       hide the start-linux change notice for this run
   -h, --help            show this help
 USAGE
@@ -9656,9 +9685,13 @@ USAGE
 DESKTOP_ONLY=0
 NO_NOTICE=0
 RESTART_SESSION=0
+SCRATCH_MODE=""
+SCRATCH_FAST=0
+SCRATCH_KEEP=0
 EXPLICIT_INSTANCE=0
 PRESELECT_INSTANCE=""
 PRESELECT_SERVER=""
+LFA_ORIG_ARGS=("$@")
 while [ $# -gt 0 ]; do
     case "$1" in
         -i|--instance) PRESELECT_INSTANCE="${2:-}"; EXPLICIT_INSTANCE=1; shift 2 ;;
@@ -9667,6 +9700,10 @@ while [ $# -gt 0 ]; do
         --vnc) PRESELECT_SERVER="vnc"; shift ;;
         --desktop) DESKTOP_ONLY=1; shift ;;
         --restart) RESTART_SESSION=1; shift ;;
+        --scratch) SCRATCH_MODE="home"; shift ;;
+        --scratch=*) SCRATCH_MODE="${1#*=}"; shift ;;
+        --fast) SCRATCH_FAST=1; shift ;;
+        --keep) SCRATCH_KEEP=1; shift ;;
         --no-notice) NO_NOTICE=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -9677,6 +9714,19 @@ if [ -n "$PRESELECT_SERVER" ]; then
         x11|vnc) ;;
         *) echo "Backend must be x11 or vnc." >&2; exit 2 ;;
     esac
+fi
+case "$SCRATCH_MODE" in
+    ''|home|system) ;;
+    fast) echo "Use --scratch=system --fast for fast scratch mode." >&2; exit 2 ;;
+    *) echo "Unknown scratch mode: $SCRATCH_MODE (use --scratch or --scratch=system)." >&2; exit 2 ;;
+esac
+if [ "$SCRATCH_FAST" = "1" ] && [ "$SCRATCH_MODE" != "system" ]; then
+    echo "--fast requires --scratch=system." >&2
+    exit 2
+fi
+if [ "$SCRATCH_KEEP" = "1" ] && [ -z "$SCRATCH_MODE" ]; then
+    echo "--keep requires --scratch or --scratch=system." >&2
+    exit 2
 fi
 
 # One-time-change notice, shown on interactive classic runs. It goes to
@@ -9771,16 +9821,17 @@ fi
 # prepares the device view and re-runs this launcher with the bindings
 # exported; without a device it just runs the launcher.
 if [ "${LFA_USB_AUTO_DONE:-}" != "1" ] && [ -x "$PREFIX/bin/lfa-usb-auto" ]; then
-    exec "$PREFIX/bin/lfa-usb-auto" -- "$0" "$@"
+    exec "$PREFIX/bin/lfa-usb-auto" -- "$0" "${LFA_ORIG_ARGS[@]}"
 fi
 USB_BIND=()
+SCRATCH_BIND=()
 [ -n "${LFA_USB_BIND:-}" ] && USB_BIND+=(--bind "$LFA_USB_BIND")
 if [ -n "${LFA_USB_DEVBIND:-}" ]; then
     _ub_ifs="$IFS"; IFS=';'
     for _ub in $LFA_USB_DEVBIND; do [ -n "$_ub" ] && USB_BIND+=(--bind "$_ub"); done
     IFS="$_ub_ifs"; unset _ub_ifs _ub
 fi
-if declare -F lfa_storage_args >/dev/null 2>&1; then
+if [ -z "$SCRATCH_MODE" ] && declare -F lfa_storage_args >/dev/null 2>&1; then
     _storage_args=()
     mapfile -t _storage_args < <(lfa_storage_args "$DISTRO")
     [ "${#_storage_args[@]}" -gt 0 ] && USB_BIND+=("${_storage_args[@]}")
@@ -9825,7 +9876,7 @@ pd_login() {
             [ "$_a" = "--" ] && _seen=1
         fi
     done
-    proot-distro login "${BRIDGE_BIND[@]}" "${USB_BIND[@]}" "${_out[@]}"
+    proot-distro login "${SCRATCH_BIND[@]}" "${BRIDGE_BIND[@]}" "${USB_BIND[@]}" "${_out[@]}"
 }
 
 # Start-menu actions that are not a login: stop the running desktop, or hand
@@ -9987,11 +10038,43 @@ if [ "$SERVER_MODE" = "both" ] && [ "$MODE" == "desktop" ]; then
     printf '%s\n' "$SERVER" > "$LAST_SERVER_FILE" 2>/dev/null || true
 fi
 
+LOGIN_INSTANCE="$DISTRO"
+LOGIN_ROOTFS="$(lfa_rootfs "$DISTRO")"
+if [ -n "$SCRATCH_MODE" ]; then
+    if ! declare -F lfa_scratch_prepare >/dev/null 2>&1; then
+        echo "Scratch helper is missing; re-run the installer or lfa fix." >&2
+        exit 1
+    fi
+    if declare -F lfa_scratch_active_for_instance >/dev/null 2>&1 && \
+       lfa_scratch_active_for_instance "$DISTRO"; then
+        if [ "$RESTART_SESSION" = "1" ]; then
+            lfa_scratch_stop_instance "$DISTRO" || true
+        else
+            echo "A scratch session for $DISTRO is already running."
+            echo "  stop it: stop-linux -i $DISTRO"
+            echo "  clean:   lfa scratch clean --force"
+            exit 0
+        fi
+    fi
+    _scratch_user="$X11_USER"
+    [ "$MODE" = "root" ] && _scratch_user="root"
+    _scratch_mode="$SCRATCH_MODE"
+    [ "$SCRATCH_FAST" = "1" ] && _scratch_mode="fast"
+    if ! lfa_scratch_prepare "$DISTRO" "$_scratch_user" "$_scratch_mode" "$SCRATCH_KEEP"; then
+        exit 1
+    fi
+    LOGIN_INSTANCE="$LFA_SCRATCH_LOGIN_INSTANCE"
+    LOGIN_ROOTFS="$LFA_SCRATCH_ROOTFS"
+    SCRATCH_BIND=("${LFA_SCRATCH_BIND[@]}")
+    LFA_SCRATCH_OWNER="shell"
+    trap 'lfa_scratch_shell_exit' EXIT INT TERM HUP
+fi
+
 if [ "$MODE" == "root" ]; then
-    pd_login $NO_SYSVIPC $DISTRO --shared-tmp -- /bin/bash -l
+    pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --shared-tmp -- /bin/bash -l
     exit 0
 elif [ "$MODE" == "user" ]; then
-    pd_login $NO_SYSVIPC $DISTRO --user "$X11_USER" --shared-tmp -- /bin/bash -l
+    pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- /bin/bash -l
     exit 0
 fi
 
@@ -10085,21 +10168,25 @@ if [ "$SERVER" == "x11" ]; then
     # visible instead of hidden.
     echo "Starting $DISTRO desktop as '$X11_USER' (session log: ~/start-linux-session.log)..."
     if [ "$DE" == "xfce4" ]; then
-        ( pd_login $NO_SYSVIPC $DISTRO --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- startxfce4 > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session startxfce4 > \$HOME/start-linux-session.log 2>&1; else startxfce4 > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
+        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- startxfce4 > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session startxfce4 > \$HOME/start-linux-session.log 2>&1; else startxfce4 > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
     elif [ "$DE" == "lxde" ]; then
-        ( pd_login $NO_SYSVIPC $DISTRO --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- startlxde > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session startlxde > \$HOME/start-linux-session.log 2>&1; else startlxde > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
+        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- startlxde > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session startlxde > \$HOME/start-linux-session.log 2>&1; else startlxde > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
     elif [ "$DE" == "mate" ]; then
-        ( pd_login $NO_SYSVIPC $DISTRO --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- mate-session > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session mate-session > \$HOME/start-linux-session.log 2>&1; else mate-session > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
+        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- mate-session > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session mate-session > \$HOME/start-linux-session.log 2>&1; else mate-session > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
     elif [ "$DE" == "gnome" ]; then
         # Experimental: gnome-session is skipped (no systemd/logind in proot);
         # start-gnome-session runs lfa-set-wallpaper then `gnome-shell --x11`.
-        ( pd_login $NO_SYSVIPC $DISTRO --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- /usr/local/bin/start-gnome-session > \$HOME/start-linux-session.log 2>&1; else /usr/local/bin/start-gnome-session > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
+        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- /usr/local/bin/start-gnome-session > \$HOME/start-linux-session.log 2>&1; else /usr/local/bin/start-gnome-session > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
+    fi
+    SESSION_PID=$!
+    if [ -n "$SCRATCH_MODE" ] && [ -n "${SESSION_PID:-}" ]; then
+        lfa_scratch_detach_monitor "$SESSION_PID"
     fi
     echo "If the screen stays on the X cursor, the desktop failed to start:"
     echo "  cat ~/start-linux-session.log   (inside the distro) for the reason."
     (
         lfa_virgl_watch "$DISTRO" x11 \
-            "$(lfa_rootfs "$DISTRO")/home/$X11_USER/start-linux-session.log"
+            "$LOGIN_ROOTFS/home/$X11_USER/start-linux-session.log"
     ) &
 elif [ "$SERVER" == "vnc" ]; then
     echo "Starting VNC Server..."
@@ -10126,7 +10213,8 @@ elif [ "$SERVER" == "vnc" ]; then
         [ "$DE" = "lxde" ] && VNC_SES="startlxde"
         [ "$DE" = "mate" ] && VNC_SES="mate-session"
         [ "$DE" = "gnome" ] && VNC_SES="/usr/local/bin/start-gnome-session"
-        ( pd_login $NO_SYSVIPC $DISTRO --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}export PULSE_SERVER=127.0.0.1; mkdir -p \$HOME/.vnc \$HOME/.config/tigervnc; printf 'geometry=%s\n' '$RESOLUTION' > \$HOME/.vnc/config; printf 'geometry=%s\n' '$RESOLUTION' > \$HOME/.config/tigervnc/config; if command -v vncserver >/dev/null 2>&1; then $VIRGL_ENV vncserver :1; rc=\$?; [ \$rc -eq 0 ] || exit \$rc; else $VIRGL_ENV Xvnc :1 -geometry $RESOLUTION -depth 24 -rfbauth \$HOME/.config/tigervnc/passwd -SecurityTypes VncAuth > \$HOME/.vnc-xvnc.log 2>&1 & sleep 2; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; DISPLAY=:1 dbus-run-session -- $VNC_SES > \$HOME/start-linux-session.log 2>&1; fi; exec sleep 2147483647" > "$VNC_LOG" 2>&1 ) >/dev/null 2>&1 &
+        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}export PULSE_SERVER=127.0.0.1; mkdir -p \$HOME/.vnc \$HOME/.config/tigervnc; printf 'geometry=%s\n' '$RESOLUTION' > \$HOME/.vnc/config; printf 'geometry=%s\n' '$RESOLUTION' > \$HOME/.config/tigervnc/config; if command -v vncserver >/dev/null 2>&1; then $VIRGL_ENV vncserver :1; rc=\$?; [ \$rc -eq 0 ] || exit \$rc; else $VIRGL_ENV Xvnc :1 -geometry $RESOLUTION -depth 24 -rfbauth \$HOME/.config/tigervnc/passwd -SecurityTypes VncAuth > \$HOME/.vnc-xvnc.log 2>&1 & sleep 2; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; DISPLAY=:1 dbus-run-session -- $VNC_SES > \$HOME/start-linux-session.log 2>&1; fi; exec sleep 2147483647" > "$VNC_LOG" 2>&1 ) >/dev/null 2>&1 &
+        SESSION_PID=$!
         echo $! > "$VNC_PIDFILE"
         printf 'Waiting for VNC on port 5901'
         for _i in $(seq 1 20); do
@@ -10139,9 +10227,12 @@ elif [ "$SERVER" == "vnc" ]; then
         done
         if (exec 3<>/dev/tcp/127.0.0.1/5901) 2>/dev/null; then
             echo "VNC server started on port 5901 (log: $VNC_LOG)."
+            if [ -n "$SCRATCH_MODE" ] && [ -n "${SESSION_PID:-}" ]; then
+                lfa_scratch_detach_monitor "$SESSION_PID"
+            fi
             (
                 lfa_virgl_watch "$DISTRO" vnc "$VNC_LOG" \
-                    "$(lfa_rootfs "$DISTRO")/home/$VNC_USER"/.vnc/*.log
+                    "$LOGIN_ROOTFS/home/$VNC_USER"/.vnc/*.log
             ) &
         else
             echo " (not listening)"
@@ -10152,7 +10243,7 @@ elif [ "$SERVER" == "vnc" ]; then
 fi
 
 # Apply the saved lfa display profile once the X/VNC display is up.
-if [ -f "$PREFIX/bin/lfa-display.sh" ] && [ -r "$HOME/.config/linux-for-android/display/$DISTRO.conf" ]; then
+if [ -z "$SCRATCH_MODE" ] && [ -f "$PREFIX/bin/lfa-display.sh" ] && [ -r "$HOME/.config/linux-for-android/display/$DISTRO.conf" ]; then
     (
         . "$PREFIX/bin/lfa-display.sh"
         lfa_display_startup_hook "$DISTRO"
@@ -10171,6 +10262,9 @@ else
     lfa_rootfs() { echo "$PREFIX/var/lib/proot-distro/installed-rootfs/$1"; }
     lfa_conf() { echo "$(lfa_rootfs "$1")/etc/termux-linux-manager.conf"; }
     lfa_clear_stale_x1() { local _p=999999; [ -f "$PREFIX/tmp/.X1-lock" ] && _p=$(tr -dc '0-9' < "$PREFIX/tmp/.X1-lock" 2>/dev/null); [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && return 0; rm -f "$PREFIX/tmp/.X11-unix/X1" "$PREFIX/tmp/.X1-lock" 2>/dev/null; }
+fi
+if [ -f "$PREFIX/bin/lfa-scratch.sh" ]; then
+    . "$PREFIX/bin/lfa-scratch.sh"
 fi
 if [ -f "$PREFIX/bin/lfa-bridge.sh" ]; then
     . "$PREFIX/bin/lfa-bridge.sh"
@@ -10348,6 +10442,9 @@ if [ -f "$PREFIX/bin/lfa-codec.sh" ]; then
 fi
 if declare -F lfa_bridge_cleanup >/dev/null 2>&1; then
     lfa_bridge_cleanup "$DISTRO" 2>/dev/null || true
+fi
+if declare -F lfa_scratch_stop_instance >/dev/null 2>&1; then
+    lfa_scratch_stop_instance "$DISTRO" 2>/dev/null || true
 fi
 sleep 2
 lfa_clear_stale_x1

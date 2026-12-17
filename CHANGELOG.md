@@ -15,6 +15,16 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- `lfa scratch` and `start-linux --scratch` add temporary sessions. Home mode
+  copies only the guest home into a temporary tree (fast; system changes
+  persist); `--scratch=system` clones the full rootfs into a temporary
+  proot-distro container (safe; all changes discarded). Scratch sessions pass
+  `--isolated` to hide `/sdcard`, `/storage`, and `/mnt`, preflight free space,
+  clean stale trees on the next start, remove trees on exit/logout/Ctrl-C or
+  `stop-linux`, and honor `--keep`. `lfa scratch start --mode home|system|fast`,
+  `lfa scratch list [--json]`, and `lfa scratch clean [--force]` are included.
+  `--fast` is reserved for the experimental hardlink/copy-up branch. See
+  [docs/SCRATCH.md](docs/SCRATCH.md).
 - `lfa display` adds phone and desktop display profiles: per-instance
   `phone`, `desktop`, `auto`, and `toggle` modes update `~/.Xresources`
   (`Xft.dpi`, `Xcursor.size`), XFCE xsettings/xfwm4 fonts and theme, every

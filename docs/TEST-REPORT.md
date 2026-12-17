@@ -1,6 +1,22 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=1586 FAIL=0`.
+> Current development suite: `PASS=1701 FAIL=0`.
+
+## Scratch sessions, 2026-12-17
+
+Host verification of `lfa scratch` and the generated `start-linux` scratch
+integration, followed by phone verification in `temp-test-wireless`.
+
+| Check | Result |
+|---|---|
+| Host suite (`./tests/test-all.sh`) | **host-verified**: Y27/Y27b cover help, CLI start pass-through, generated start-linux option parsing/validation, home copy and bind args, root home selection, exit trap cleanup, `--keep`, system clone with manifest/marker, preflight space refusal, stale cleanup on next start, list text/JSON, active skip, and `clean --force` |
+| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-scratch.sh` installed and `lfa fix -i temp-test-wireless` regenerated `start-linux` with scratch options, original-argument preservation across the USB-auto re-exec, and the scratch helper to `$PREFIX/bin` |
+| Home scratch on the phone | **phone-verified in `temp-test-wireless`**: root home scratch (19K copy) entered the guest, hid `/sdcard` and `/mnt/sdcard`, created a marker that did not appear in the real root home, and removed its tree on exit; user home scratch (`tester`, ~9.2 GB home) copied in ~2m46s, ran as `tester`, kept storage isolated, discarded the marker, and cleaned up on exit |
+| System scratch on the phone | **phone-verified in `temp-test-wireless`**: full rootfs clone (~11 GB, ~2m28s) started as `lfa-scratch-<id>`, ran the guest terminal with storage isolated, wrote home/system markers only in the clone (real rootfs untouched), removed the clone on exit, and reproduced kept/clean behavior (clone kept on exit, `lfa scratch clean` removed it) |
+| CLI on the phone | **phone-verified**: `help`, `list` text and `--json`, `--keep` (`kept` state with tree path/size), `clean` of kept home and system trees, `start-linux --scratch=system --fast` honest rejection with no clone created, and listing a system manifest whose tree has unreadable placeholders (`du` errors) still returns the session |
+| Clone safety | **phone-verified**: the rootfs clone skipped and recreated mode-000 placeholder directories and files without changing source permissions; the source container stayed intact |
+| Isolation | Scratch sessions use `--isolated`; `/sdcard` and `/mnt/sdcard` are empty placeholders and `/storage/emulated` contains only an empty placeholder; no Android storage files are visible |
+| Honest limit | Home mode persists system changes and copies the entire home (time scales with home size); system mode is a full copy (slow, needs space); fast hardlink/copy-up is experimental and not the default; the CLI-only `temp-test-wireless` desktop was not installed, so desktop monitor cleanup was host-verified with stubbed launches while terminal exit traps were phone-verified |
 
 ## Display profiles, 2026-12-17
 

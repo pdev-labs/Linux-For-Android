@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1586` checks with 0 failures. The same suite runs on the
+> The test suite runs `1701` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -428,6 +428,15 @@ as experimental only.
   follow live X geometry with a watcher, while `phone`, `desktop`, and `dpi N`
   always work manually when DeX leaves the X screen at phone size. See
   [docs/DISPLAY.md](docs/DISPLAY.md).
+- `lfa scratch` runs temporary sessions: `start-linux --scratch` copies only
+  the guest home into a temporary tree (fast; system changes persist),
+  `start-linux --scratch=system` clones the full rootfs into a temporary
+  proot-distro container (safe; everything is discarded), and `--keep` retains
+  the tree for inspection. Scratch sessions hide `/sdcard`, `/storage`, and
+  `/mnt`, preflight free space, clean stale trees on the next start, and remove
+  trees on exit/logout/Ctrl-C or `stop-linux`. `lfa scratch start/list/clean`
+  manage them; `--scratch=system --fast` is an experimental hardlink/copy-up
+  mode. See [docs/SCRATCH.md](docs/SCRATCH.md).
 - `lfa adb` pairs the phone with its own Wireless debugging, then leaves the
   real adb command working in Termux. `lfa adb guest on` installs a distro
   adb and points it at the Termux server, so the desktop terminal can install
@@ -552,6 +561,7 @@ is accepted.
 | `lfa usb` | detect, identify (info/types), run, list, scan, attach, tty, flash, backup, and exec real USB devices through Termux:API |
 | `lfa camera` | Android camera as `/dev/video0` V4L2: live stream, guest shim, stills, and torch |
 | `lfa display` | phone/desktop display profiles: DPI, panel scale, fonts, cursor, and geometry watcher |
+| `lfa scratch` | temporary home or rootfs clone sessions: `start`, `list`, `clean` |
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
@@ -594,6 +604,10 @@ lfa camera enable -i ubuntu
 lfa display status -i ubuntu
 lfa display profile desktop -i ubuntu
 lfa display profile auto -i ubuntu
+lfa scratch start --mode home -i ubuntu
+lfa scratch start --mode system --keep -i ubuntu
+lfa scratch list
+lfa scratch clean
 lfa appimage add ~/Foo.AppImage
 lfa appimage run Foo
 lfa storage status
@@ -728,6 +742,34 @@ X geometry changes. If Android/DeX keeps the X screen fixed, the manual
 `profile desktop|phone` or `dpi N` commands still work. This changes desktop
 configuration, not the Android display server. Full details and limits are in
 [docs/DISPLAY.md](docs/DISPLAY.md).
+
+### Scratch sessions
+
+Scratch sessions let you try changes and discard them. `start-linux --scratch`
+is the fast mode: it copies the guest user's home into a temporary directory
+and binds it over the real home, so home changes vanish on exit while package
+or system changes persist. `start-linux --scratch=system` clones the complete
+rootfs into a temporary proot-distro container, so both home and system changes
+vanish; it is slower and needs space for a full copy.
+
+```bash
+start-linux --scratch               # temporary home copy (fast)
+start-linux --scratch=system        # full rootfs clone (safe)
+start-linux --scratch --keep        # keep the tree after exit
+lfa scratch start --mode home -i ubuntu
+lfa scratch start --mode system -i ubuntu
+lfa scratch start --mode system --keep -i ubuntu
+lfa scratch list
+lfa scratch clean
+```
+
+Scratch sessions are isolated from `/sdcard`, `/storage`, and `/mnt`. LFA
+checks free space before copying, removes temp trees on exit/logout/Ctrl-C and
+with `stop-linux`, keeps `--keep` trees until `lfa scratch clean`, and sweeps
+stale trees on the next scratch start. `--scratch=system --fast` is reserved
+for the experimental hardlink plus `LD_PRELOAD` copy-up shim; static binaries
+and direct syscalls can bypass copy-up, so fast mode is never the default.
+Full details are in [docs/SCRATCH.md](docs/SCRATCH.md).
 
 ### USB devices
 
@@ -1846,6 +1888,7 @@ Jump to a symptom:
 | Need to switch between X11 and VNC | [3.9 in the detailed guide](docs/TROUBLESHOOTING.md#39-how-do-i-switch-between-termuxx11-and-vnc) |
 | `adb` has no device, or the guest adb cannot see it | [adb troubleshooting](docs/ADB.md#troubleshooting) |
 | Desktop is too small/big, panel wrong size, or DeX did not resize X | [display profiles](docs/TROUBLESHOOTING.md#display-profiles) |
+| Scratch session left a tree, refuses to start, or has no `/sdcard` | [scratch troubleshooting](docs/TROUBLESHOOTING.md#scratch-sessions) |
 
 Everything else, including known bugs, limitations, and the deferred list, is
 in [issues.md](issues.md).
@@ -2138,7 +2181,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1586 FAIL=0
+./tests/test-all.sh   # expect: PASS=1701 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

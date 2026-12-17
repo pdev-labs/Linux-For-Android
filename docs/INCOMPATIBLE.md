@@ -58,6 +58,7 @@ These may start, or may work on some distros, but LFA does not promise them.
 | Changing permissions on `/storage/emulated/0` | Android's FUSE shared storage fixes ownership and mode and mounts the tree `noexec`. `chmod` is ignored even as root. Keep files that need a mode in the guest, or run them with `lfa storage exec`. |
 | Reading `/storage/emulated/0/Android/data` and `Android/obb` | Android 11 and later block both folders for apps, including Termux and anything inside proot. `chmod`, a bind mount, and "All files access" do not help. `lfa storage data` copies them through adb, which runs as the shell user. |
 | Forcing Android/DeX to resize the guest X screen | `lfa display` changes DPI, fonts, panel scale, cursor, and themes inside the desktop, not the Android display server. Some devices keep Termux:X11 at the phone resolution over DeX; use manual `lfa display profile phone|desktop` or `dpi N`. |
+| Scratch sessions with Android shared storage | `lfa scratch` sessions run proot-distro `--isolated`, so `/sdcard`, `/storage`, and `/mnt` are hidden by design. Use a normal session for shared storage; scratch trees are temporary userspace copies, not kernel snapshots or filesystem overlays. |
 
 ## Android 5/6 and Android 7 limitations
 
