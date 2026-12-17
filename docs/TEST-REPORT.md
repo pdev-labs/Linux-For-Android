@@ -1,6 +1,6 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=1701 FAIL=0`.
+> Current development suite: `PASS=1775 FAIL=0`.
 
 ## Scratch sessions, 2026-12-17
 
@@ -17,6 +17,21 @@ integration, followed by phone verification in `temp-test-wireless`.
 | Clone safety | **phone-verified**: the rootfs clone skipped and recreated mode-000 placeholder directories and files without changing source permissions; the source container stayed intact |
 | Isolation | Scratch sessions use `--isolated`; `/sdcard` and `/mnt/sdcard` are empty placeholders and `/storage/emulated` contains only an empty placeholder; no Android storage files are visible |
 | Honest limit | Home mode persists system changes and copies the entire home (time scales with home size); system mode is a full copy (slow, needs space); fast hardlink/copy-up is experimental and not the default; the CLI-only `temp-test-wireless` desktop was not installed, so desktop monitor cleanup was host-verified with stubbed launches while terminal exit traps were phone-verified |
+
+## Fast scratch sessions, 2026-12-17
+
+Host verification of the experimental hardlink clone and `LD_PRELOAD`
+copy-up shim, followed by phone verification in `temp-test-wireless`.
+
+| Check | Result |
+|---|---|
+| Host suite (`./tests/test-all.sh`) | **host-verified**: Y28 compiles the shim and native clone helper for the host, checks the `--probe` hardlink check succeeds on a usable directory, prepares a fast clone, checks hardlinked files, fresh placeholders and clone-only preload/shim/manifest metadata, exercises copy-up for open/fopen/truncate/chmod/fchmod-fd/openat/symlink via a C probe, verifies the original rootfs stays unchanged, lists mode `fast`, cleans the clone including mode-000 placeholders, refuses missing shims, missing space, and a stubbed probe reporting denied hardlinks without creating a tree, and checks build tooling/docs |
+| Runtime deployment on the phone | **phone-verified in `temp-test-wireless`**: runtime `install_linux.sh`, `lib/lfa-scratch.sh`, the bionic clone helper and glibc copy-up prebuilt were installed and `lfa fix -i temp-test-wireless` regenerated the launchers and copied both binaries to `$PREFIX/bin`; the on-device helper `--probe` exited 3 with `hardlinks are not supported ... Permission denied` |
+| Fast mode on this phone | **phone-verified refusal, as designed**: Android SELinux on this phone denies `link(2)` everywhere under Termux app data (tested the containers directory and `$HOME`), so `start-linux -i temp-test-wireless --scratch=system --fast` refused in ~14 s total with the helper diagnostic and LFA's `Fast scratch mode requires working hardlinks ... use --scratch=system`, created no clone tree or manifest, and left the original rootfs hash/mode/inode/nlink unchanged. An earlier prototype fell back to a full copy (~154 s, ~11 GB) and was changed to refuse honestly instead of silently degrading |
+| Normal system scratch regression | **phone-verified in `temp-test-wireless`**: after the change, `--scratch=system` still cloned (~2m44s), ran the guest with `/etc/ld.so.preload` absent as expected, wrote a marker only in the clone, left the real rootfs marker absent, and removed the tree on exit with no leftovers |
+| Copy-up shim on the phone | **partially phone-verified**: in the earlier prototype clone the prebuilt shim was installed into the clone's `/etc/ld.so.preload`, loaded in guest processes (`grep liblfa-copyup /proc/self/maps` showed 4 mappings), and clone-side `/etc/hostname` changes did not touch the original. Because that clone had no hardlinks, the `st_nlink > 1` copy-up break path was not exercised on this phone; it remains **host-verified** only (`docs/TEST-REPORT.md` Y28) |
+| Copy-up semantics | **host-verified**: shared regular files (`st_nlink > 1`) are copied to a new inode in the clone directory and atomically renamed before the modifying call; new files and directories are clone-only; descriptor metadata swaps the caller fd to the new inode; original content, mode, mtime, and inodes stay unchanged |
+| Honest limit | Interposition only: static binaries, raw syscalls, `io_uring`, `AT_SECURE` loaders, inherited fds, and other `LD_PRELOAD` bypasses can modify the original rootfs; xattrs/ACLs are not copied; fast mode is experimental and never the default. Fast mode needs working hardlinks and refuses at probe time when Android SELinux/filesystem policy denies `link(2)`, which is the case for Termux app data on this phone; use `--scratch=system` there |
 
 ## Display profiles, 2026-12-17
 

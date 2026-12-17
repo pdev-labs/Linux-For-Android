@@ -9631,6 +9631,15 @@ EOF
         cp -f "$LFA_DIR/lib/lfa-scratch.sh" "$PREFIX/bin/lfa-scratch.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-scratch.sh" 2>/dev/null || true
     fi
+    for _lfa_arch in aarch64 x86_64 arm; do
+        for _lfa_kind in "copyup-$_lfa_arch-glibc.so" "clone-$_lfa_arch-bionic"; do
+            if [ -f "$LFA_DIR/lib/prebuilt/lfa-scratch-$_lfa_kind" ]; then
+                cp -f "$LFA_DIR/lib/prebuilt/lfa-scratch-$_lfa_kind" \
+                    "$PREFIX/bin/lfa-scratch-$_lfa_kind" 2>/dev/null || true
+                chmod 755 "$PREFIX/bin/lfa-scratch-$_lfa_kind" 2>/dev/null || true
+            fi
+        done
+    done
     echo "[*] Generating Universal Quick-Launch Scripts..."
     cat << 'EOF' > $PREFIX/bin/start-linux
 #!/bin/bash

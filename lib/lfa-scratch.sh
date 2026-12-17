@@ -7,8 +7,8 @@
 #           discarded on exit.
 #   system  copy the whole rootfs into a temporary proot-distro container and
 #           run that clone; both home and system changes are discarded.
-#   fast    (experimental, provided by the copy-up shim) hardlink-clone the
-#           rootfs and copy-up files on write.
+#   fast    (experimental) hardlink-clone the rootfs and copy-up shared files
+#           on write through an LD_PRELOAD shim in the clone.
 #
 # Every scratch session is isolated from /sdcard, /storage and /mnt by passing
 # --isolated to proot-distro.  The tree is removed when the session exits or is
@@ -90,14 +90,94 @@ lfa_scratch_size_kb() { # $1=path
     printf '%s\n' "$_n"
 }
 
-lfa_scratch_clone_rootfs() { # $1=src rootfs, $2=dest rootfs
+lfa_scratch_clone_helper() {
+    local _arch _d _dir
+    if [ -n "${LFA_SCRATCH_CLONE_HELPER:-}" ]; then
+        [ -x "$LFA_SCRATCH_CLONE_HELPER" ] && { printf '%s\n' "$LFA_SCRATCH_CLONE_HELPER"; return 0; }
+        return 1
+    fi
+    case "$(uname -m 2>/dev/null || echo unknown)" in
+        aarch64|arm64) _arch="aarch64" ;;
+        armv7l|armv8l|arm) _arch="arm" ;;
+        x86_64|amd64) _arch="x86_64" ;;
+        *) _arch="unknown" ;;
+    esac
+    _dir="$(dirname "${BASH_SOURCE[0]}")"
+    for _d in "$_dir/prebuilt/lfa-scratch-clone-$_arch-bionic" \
+              "$PREFIX/bin/lfa-scratch-clone-$_arch-bionic" \
+              "$PREFIX/lib/linux-for-android/lib/prebuilt/lfa-scratch-clone-$_arch-bionic"; do
+        [ -n "$_d" ] && [ -x "$_d" ] && { printf '%s\n' "$_d"; return 0; }
+    done
+    return 1
+}
+
+lfa_scratch_copyup_source() {
+    local _arch _cand _dir
+    if [ -n "${LFA_SCRATCH_COPYUP_SO:-}" ]; then
+        [ -f "$LFA_SCRATCH_COPYUP_SO" ] && { printf '%s\n' "$LFA_SCRATCH_COPYUP_SO"; return 0; }
+        return 1
+    fi
+    case "$(uname -m 2>/dev/null || echo unknown)" in
+        aarch64|arm64) _arch="aarch64" ;;
+        armv7l|armv8l|arm) _arch="arm" ;;
+        x86_64|amd64) _arch="x86_64" ;;
+        *) _arch="unknown" ;;
+    esac
+    _dir="$(dirname "${BASH_SOURCE[0]}")"
+    for _cand in "$_dir/prebuilt/lfa-scratch-copyup-$_arch-glibc.so" \
+                 "$PREFIX/bin/lfa-scratch-copyup-$_arch-glibc.so" \
+                 "$PREFIX/lib/linux-for-android/lib/prebuilt/lfa-scratch-copyup-$_arch-glibc.so"; do
+        [ -n "$_cand" ] && [ -f "$_cand" ] && { printf '%s\n' "$_cand"; return 0; }
+    done
+    return 1
+}
+
+lfa_scratch_install_copyup() { # $1=clone rootfs, $2=shim .so
+    local _rootfs="$1" _so="$2" _dst _pre _tmp _nl
+    _dst="$_rootfs/usr/local/lib/liblfa-copyup.so"
+    _pre="$_rootfs/etc/ld.so.preload"
+    _tmp="$_rootfs/etc/.lfa-copyup.preload.$$"
+    mkdir -p "$_rootfs/usr/local/lib" "$_rootfs/etc" 2>/dev/null || return 1
+    rm -f "$_dst" 2>/dev/null || true
+    cp -f "$_so" "$_dst" 2>/dev/null || return 1
+    chmod 755 "$_dst" 2>/dev/null || true
+    : > "$_tmp" 2>/dev/null || return 1
+    if [ -f "$_pre" ]; then
+        grep -vF '/usr/local/lib/liblfa-copyup.so' "$_pre" >> "$_tmp" 2>/dev/null || true
+        _nl="$(tail -c 1 "$_tmp" 2>/dev/null | wc -l || true)"
+        if [ -s "$_tmp" ] && [ "${_nl:-0}" = "0" ]; then
+            printf '\n' >> "$_tmp" 2>/dev/null || true
+        fi
+    fi
+    printf '%s\n' '/usr/local/lib/liblfa-copyup.so' >> "$_tmp" 2>/dev/null || {
+        rm -f "$_tmp" 2>/dev/null || true
+        return 1
+    }
+    chmod 644 "$_tmp" 2>/dev/null || true
+    mv -f "$_tmp" "$_pre" 2>/dev/null || {
+        rm -f "$_tmp" 2>/dev/null || true
+        return 1
+    }
+    return 0
+}
+
+lfa_scratch_clone_rootfs() { # $1=src rootfs, $2=dest rootfs, $3=copy|link
+    local _src="$1" _dst="$2" _how="${3:-copy}" _helper
+    [ -d "$_src" ] || return 1
+    if [ "$_how" = "link" ]; then
+        if ! _helper="$(lfa_scratch_clone_helper)"; then
+            lfa_scratch_error "Fast scratch clone helper (lfa-scratch-clone) is missing."
+            return 1
+        fi
+        "$_helper" "$_src" "$_dst"
+        return $?
+    fi
     # A container rootfs can contain empty mode-000 placeholder files and
     # directories (Android mount points and linker config). cp -a/tar cannot
     # read them, so stream the tree with tar, skip those placeholders, and
     # recreate them as-is.
-    local _src="$1" _dst="$2" _p _rel _mode _mt _i
+    local _p _rel _mode _mt _i
     local -a _skip_rel=() _skip_mode=() _skip_mt=() _tar_ex=()
-    [ -d "$_src" ] || return 1
     mkdir -p "$_dst" 2>/dev/null || return 1
     if command -v tar >/dev/null 2>&1; then
         while IFS= read -r -d '' _p; do
@@ -292,11 +372,9 @@ lfa_scratch_clean_stale() {
 
 lfa_scratch_prepare() { # $1=instance, $2=user, $3=mode (home|system|fast), $4=keep (0|1)
     local _inst="${1:-}" _user="${2:-}" _mode="${3:-home}" _keep="${4:-0}"
-    local _root _base_rootfs _guest_home _src_home _id _tree _parent _need _size _base_dir _login _rootfs _meta
-    local _fast_flag=0
+    local _root _base_rootfs _guest_home _src_home _id _tree _parent _need _size _base_dir _login _rootfs _meta _copyup="" _helper=""
     case "$_mode" in
-        home|system) ;;
-        fast) _fast_flag=1; _mode="system" ;;
+        home|system|fast) ;;
         *) lfa_scratch_error "Unknown scratch mode: $_mode"; return 2 ;;
     esac
     if [ -z "$_inst" ]; then
@@ -346,18 +424,32 @@ lfa_scratch_prepare() { # $1=instance, $2=user, $3=mode (home|system|fast), $4=k
         _rootfs="$_base_rootfs"
         LFA_SCRATCH_BIND=(--isolated --bind "$_tree/home:$_guest_home")
     else
-        if [ "$_fast_flag" = "1" ]; then
-            lfa_scratch_error "Fast scratch mode (--fast) is experimental and not enabled in this build; use --scratch=system."
-            return 1
-        fi
         _tree="$(lfa_scratch_containers_dir)/lfa-scratch-$_id"
         _parent="$(lfa_scratch_containers_dir)"
         mkdir -p "$_parent" 2>/dev/null || {
             lfa_scratch_error "Could not create $_parent."
             return 1
         }
-        _size="$(lfa_scratch_size_kb "$_base_rootfs")"
-        _need=$((_size + $(lfa_scratch_margin_kb)))
+        if [ "$_mode" = "fast" ]; then
+            if ! _copyup="$(lfa_scratch_copyup_source)"; then
+                lfa_scratch_error "Fast scratch mode needs the copy-up shim (lfa-scratch-copyup) for this architecture; use --scratch=system."
+                return 1
+            fi
+            if ! _helper="$(lfa_scratch_clone_helper)"; then
+                lfa_scratch_error "Fast scratch clone helper (lfa-scratch-clone) is missing; use --scratch=system."
+                return 1
+            fi
+            if ! "$_helper" --probe "$_parent" >/dev/null; then
+                lfa_scratch_error "Fast scratch mode requires working hardlinks in $_parent; use --scratch=system."
+                return 1
+            fi
+            # Hardlinks share data blocks, so the clone needs mainly directory
+            # metadata space; copy-ups consume space later as files change.
+            _need="$(lfa_scratch_margin_kb)"
+        else
+            _size="$(lfa_scratch_size_kb "$_base_rootfs")"
+            _need=$((_size + $(lfa_scratch_margin_kb)))
+        fi
         if ! lfa_scratch_check_space "$_need" "$_parent"; then
             return 1
         fi
@@ -366,7 +458,18 @@ lfa_scratch_prepare() { # $1=instance, $2=user, $3=mode (home|system|fast), $4=k
             return 1
         fi
         printf 'lfa scratch %s\n' "$_id" > "$_tree/.lfa-scratch" 2>/dev/null || true
-        if ! lfa_scratch_clone_rootfs "$_base_rootfs" "$_tree/rootfs"; then
+        if [ "$_mode" = "fast" ]; then
+            if ! lfa_scratch_clone_rootfs "$_base_rootfs" "$_tree/rootfs" link; then
+                rm -rf -- "$_tree" 2>/dev/null || true
+                lfa_scratch_error "Could not hardlink-clone rootfs into $_tree/rootfs."
+                return 1
+            fi
+            if ! lfa_scratch_install_copyup "$_tree/rootfs" "$_copyup"; then
+                rm -rf -- "$_tree" 2>/dev/null || true
+                lfa_scratch_error "Could not install the fast copy-up shim into the clone."
+                return 1
+            fi
+        elif ! lfa_scratch_clone_rootfs "$_base_rootfs" "$_tree/rootfs"; then
             rm -rf -- "$_tree" 2>/dev/null || true
             lfa_scratch_error "Could not clone rootfs into $_tree/rootfs."
             return 1
@@ -399,6 +502,7 @@ lfa_scratch_prepare() { # $1=instance, $2=user, $3=mode (home|system|fast), $4=k
     LFA_SCRATCH_KEEP="$_keep"
     LFA_SCRATCH_CREATED="$(date +%Y-%m-%dT%H:%M:%S 2>/dev/null || echo unknown)"
     LFA_SCRATCH_PRELOAD_GUEST=""
+    [ "$_mode" = "fast" ] && LFA_SCRATCH_PRELOAD_GUEST="/usr/local/lib/liblfa-copyup.so"
     if ! lfa_scratch_write_manifest; then
         lfa_scratch_error "Could not write the scratch manifest."
         rm -rf -- "$_tree" 2>/dev/null || true
@@ -533,7 +637,7 @@ Modes:
   home    Fast: temporary copy of the guest home; system changes persist.
   system  Safe: full rootfs clone in a temporary proot-distro container;
           both home and system changes are discarded.
-  fast    Experimental system clone using hardlinks + copy-up (where built).
+  fast    Experimental hardlink clone + LD_PRELOAD copy-up shim (glibc aarch64/x86_64).
 
 Scratch sessions are isolated from /sdcard, /storage and /mnt.  Trees are
 removed on exit, logout, Ctrl-C, or stop-linux, unless --keep is given.  Stale

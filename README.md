@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1701` checks with 0 failures. The same suite runs on the
+> The test suite runs `1775` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -435,8 +435,12 @@ as experimental only.
   the tree for inspection. Scratch sessions hide `/sdcard`, `/storage`, and
   `/mnt`, preflight free space, clean stale trees on the next start, and remove
   trees on exit/logout/Ctrl-C or `stop-linux`. `lfa scratch start/list/clean`
-  manage them; `--scratch=system --fast` is an experimental hardlink/copy-up
-  mode. See [docs/SCRATCH.md](docs/SCRATCH.md).
+  manage them; `--scratch=system --fast` is an experimental hardlink clone
+  with an `LD_PRELOAD` copy-up shim in the clone (fast and low-space, but
+  static binaries and direct syscalls can bypass it). Fast mode probes
+  hardlink support and refuses on filesystems/SELinux that deny links (such
+  as Termux app data on this phone) rather than silently copying the rootfs.
+  See [docs/SCRATCH.md](docs/SCRATCH.md).
 - `lfa adb` pairs the phone with its own Wireless debugging, then leaves the
   real adb command working in Termux. `lfa adb guest on` installs a distro
   adb and points it at the Termux server, so the desktop terminal can install
@@ -606,6 +610,7 @@ lfa display profile desktop -i ubuntu
 lfa display profile auto -i ubuntu
 lfa scratch start --mode home -i ubuntu
 lfa scratch start --mode system --keep -i ubuntu
+lfa scratch start --mode fast -i ubuntu
 lfa scratch list
 lfa scratch clean
 lfa appimage add ~/Foo.AppImage
@@ -755,6 +760,7 @@ vanish; it is slower and needs space for a full copy.
 ```bash
 start-linux --scratch               # temporary home copy (fast)
 start-linux --scratch=system        # full rootfs clone (safe)
+start-linux --scratch=system --fast # experimental hardlink + copy-up clone
 start-linux --scratch --keep        # keep the tree after exit
 lfa scratch start --mode home -i ubuntu
 lfa scratch start --mode system -i ubuntu
@@ -766,10 +772,16 @@ lfa scratch clean
 Scratch sessions are isolated from `/sdcard`, `/storage`, and `/mnt`. LFA
 checks free space before copying, removes temp trees on exit/logout/Ctrl-C and
 with `stop-linux`, keeps `--keep` trees until `lfa scratch clean`, and sweeps
-stale trees on the next scratch start. `--scratch=system --fast` is reserved
-for the experimental hardlink plus `LD_PRELOAD` copy-up shim; static binaries
-and direct syscalls can bypass copy-up, so fast mode is never the default.
-Full details are in [docs/SCRATCH.md](docs/SCRATCH.md).
+stale trees on the next scratch start. `--scratch=system --fast` hardlink-clones
+the rootfs and loads a copy-up shim through the clone's `/etc/ld.so.preload`;
+shared files are copied to a new inode before writes. It is fast and uses
+little data space, but it is interposition rather than a filesystem: static
+binaries, direct syscalls, and other bypasses can still reach the original
+rootfs, so fast mode is experimental and never the default. It also probes
+hardlink creation first and refuses with a pointer to `--scratch=system` when
+the destination filesystem or Android SELinux denies hardlinks (common for
+Termux app data) instead of falling back to a full copy. Full details and
+limits are in [docs/SCRATCH.md](docs/SCRATCH.md).
 
 ### USB devices
 
@@ -2181,7 +2193,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1701 FAIL=0
+./tests/test-all.sh   # expect: PASS=1775 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

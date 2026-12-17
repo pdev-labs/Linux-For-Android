@@ -23,8 +23,13 @@ tag names, define the order. See the table at the bottom.
   clean stale trees on the next start, remove trees on exit/logout/Ctrl-C or
   `stop-linux`, and honor `--keep`. `lfa scratch start --mode home|system|fast`,
   `lfa scratch list [--json]`, and `lfa scratch clean [--force]` are included.
-  `--fast` is reserved for the experimental hardlink/copy-up branch. See
-  [docs/SCRATCH.md](docs/SCRATCH.md).
+  `--fast` adds an experimental hardlink clone with an `LD_PRELOAD` copy-up
+  shim installed in the clone's `/etc/ld.so.preload`; it is fast and uses
+  little data space but static binaries/direct syscalls can bypass copy-up,
+  so system mode remains the safe default. Fast mode probes hardlink support
+  first and refuses where the filesystem/SELinux denies links (for example
+  Termux app data), pointing to `--scratch=system` instead of silently doing
+  a full copy. See [docs/SCRATCH.md](docs/SCRATCH.md).
 - `lfa display` adds phone and desktop display profiles: per-instance
   `phone`, `desktop`, `auto`, and `toggle` modes update `~/.Xresources`
   (`Xft.dpi`, `Xcursor.size`), XFCE xsettings/xfwm4 fonts and theme, every

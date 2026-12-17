@@ -18,9 +18,11 @@ make. LFA has two safe modes:
   completely.
 
 An experimental fast system mode (`--scratch=system --fast` / `--mode fast`)
-uses hardlink cloning plus an `LD_PRELOAD` copy-up shim; see the
-[fast scratch section](#fast-experimental) and `docs/SCRATCH-FAST.md` when
-present.
+hardlink-clones the rootfs and installs an `LD_PRELOAD` copy-up shim inside
+the clone; see the [fast section](#fast-experimental). It is faster and uses
+far less space than a full copy, but it is interposition rather than a
+filesystem, so static binaries and direct syscalls can bypass it. Use system
+mode when safety matters more than speed.
 
 ## Commands
 
@@ -53,7 +55,7 @@ desktop selection as a normal `start-linux` run; pass `--x11`, `--vnc`,
 |---|---|---|---|
 | `home` | guest home directory | packages, `/etc`, system files | home changes |
 | `system` | full rootfs clone | nothing | home and system changes |
-| `fast` (experimental) | hardlinked rootfs + copy-up | nothing (with working copy-up) | home and system changes |
+| `fast` (experimental) | hardlink-cloned rootfs + copy-up shim | nothing when the shim covers the writer | home and system changes |
 
 All scratch sessions are started with proot-distro `--isolated`, so the
 Android storage binds for `/sdcard`, `/storage`, and `/mnt` are not added.
@@ -115,19 +117,84 @@ mode-000 Android mount points and linker config entries) without altering
 the source. The original container is never opened for writing. Removing the
 clone removes the whole scratch container directory.
 
+For **fast** mode, the native `lfa-scratch-clone` helper creates the clone:
+directories and symlinks are new, regular files are hardlinked to the original
+rootfs, and empty mode-000 placeholder entries are recreated as new empty
+inodes. LFA then installs `lfa-scratch-copyup-aarch64-glibc.so` into the clone
+at `/usr/local/lib/liblfa-copyup.so` and adds that path to the clone's
+`/etc/ld.so.preload` (keeping existing entries such as the camera shim; the
+original rootfs files are not modified). The clone logs in with `--isolated`
+exactly like system mode. The helper is a bionic prebuilt for the Termux host,
+and the shim targets a glibc guest (aarch64 prebuilt, baseline `GLIBC_2.17`);
+if either is missing, fast mode refuses before creating a container tree.
+Before cloning, LFA also runs `lfa-scratch-clone --probe` in the container
+directory; if the filesystem or Android SELinux denies `link(2)` there, fast
+mode refuses before creating any tree instead of silently falling back to a
+full copy.
+
 `LFA_SCRATCH_ROOT`, `LFA_SCRATCH_CONTAINERS_DIR`, `LFA_SCRATCH_LEGACY_DIR`,
-and `LFA_SCRATCH_MARGIN_KB` can override defaults for tests or unusual layouts.
+`LFA_SCRATCH_MARGIN_KB`, `LFA_SCRATCH_COPYUP_SO`, and
+`LFA_SCRATCH_CLONE_HELPER` can override defaults for tests or unusual
+layouts. `LFA_SCRATCH_COPYUP_SO` is strict: when set, only that shim path is
+used.
 
 ## Fast (experimental)
 
-`start-linux --scratch=system --fast` and `lfa scratch start --mode fast` are
-reserved for hardlink clone plus an `LD_PRELOAD` copy-up shim. Hardlinks share
-inodes with the original rootfs, so files must be copied up before writes and
-metadata changes. This is interposition, not a kernel filesystem: static
-binaries and direct syscalls can bypass the shim and modify the real rootfs,
-so fast mode is documented as experimental and never the default. This branch
-rejects `--fast` with a clear message unless the copy-up shim is available;
-the fast implementation and its safety tests land separately.
+```bash
+start-linux --scratch=system --fast
+lfa scratch start --mode fast -i ubuntu
+lfa scratch start --mode fast --keep -i ubuntu
+```
+
+Fast mode hardlink-clones the rootfs into `containers/lfa-scratch-<id>/rootfs`
+and starts that clone with `--isolated`. Regular files share inodes with the
+original rootfs, so they take no extra data blocks. Before a write through the
+shim, a shared regular file is copied to a new inode in the same clone
+directory (content plus mode/owner/timestamps) and atomically renamed over the
+clone path; the original path keeps its own untouched inode. New files and
+directories are clone-only already. The copy-up shim is loaded through the
+clone's `/etc/ld.so.preload`, so it applies to dynamic programs started in the
+clone without an environment variable.
+
+Copy-up covers common libc write paths: modifying `open`/`openat`/`creat`
+flags (`O_WRONLY`, `O_RDWR`, `O_TRUNC`, `O_APPEND`), `fopen`/`freopen` write
+modes, `truncate`/`ftruncate`, path and descriptor metadata (`chmod`, `chown`,
+`utime*`, `utimensat`, `futimens`, xattrs), and `link`/`linkat` (copies up the
+source before hardlinking inside the clone). Descriptor metadata operations
+copy up and swap the caller's fd to the clone-only inode. If a required
+copy-up fails, the modifying operation fails instead of touching the shared
+inode.
+
+### Honest limits
+
+This is interposition, not a kernel snapshot or overlay filesystem:
+
+- **Static binaries and direct syscalls bypass `LD_PRELOAD`.** Programs that
+  call syscalls directly, use `io_uring`/`openat2`, run `AT_SECURE`/setuid
+  loaders, inherit writable fds opened before login, or clear `LD_PRELOAD` can
+  still modify the original rootfs. Use `--scratch=system` for untrusted or
+  static workloads.
+- **Extended attributes and ACLs are not copied** by copy-up; only content,
+  mode, owner/group, and timestamps are preserved.
+- **Pre-existing hardlinks inside the rootfs may diverge** when only one path
+  is copied up.
+- **Space is consumed by changes, not the clone.** Clone creation uses mainly
+  directory metadata and is checked against the margin only; copy-ups and new
+  files consume data space as the session writes. Preflight cannot predict
+  writes; keep `lfa scratch list` size and free space in mind.
+- **Prebuilt helper and glibc guest are required** as noted above; a missing
+  helper/shim fails safely before clone creation.
+- **Working hardlinks are required.** Fast mode probes the destination
+  filesystem first. If Android SELinux or the filesystem denies `link(2)`
+  (common under Termux app data on Android), fast mode refuses before creating
+  any tree; it never silently degrades to a slow full copy. Use
+  `--scratch=system` there.
+- **Source placeholders**: mode-000 placeholder dirs/files are recreated as
+  new empty entries rather than hardlinked.
+
+Fast mode is never the default; `start-linux --scratch=system` remains the
+safe full-copy path. `--fast` requires `--scratch=system`, and `lfa scratch
+list` reports the session mode as `fast`.
 
 ## Combined with other features
 
@@ -150,9 +217,12 @@ the fast implementation and its safety tests land separately.
 - **`A scratch session for NAME is already running`**: stop the desktop with
   `stop-linux -i NAME`, use `start-linux --scratch --restart`, or run
   `lfa scratch list` and `lfa scratch clean --force`.
-- **`Fast scratch mode ... not enabled`**: use `--scratch=system` or wait for
-  the experimental fast/copy-up build; fast mode is never advertised as a
-  kernel snapshot.
+- **`Fast scratch mode needs the copy-up shim`**: the prebuilt shim for the
+  host/guest architecture is missing or `LFA_SCRATCH_COPYUP_SO` is invalid;
+  reinstall or use `--scratch=system`.
+- **A fast session changed the original rootfs**: a static binary, raw
+  syscall, or other bypass wrote through the hardlink. This is the documented
+  interposition limit; use `--scratch=system` for such workloads.
 - **Tree left behind after crash**: `lfa scratch list` marks it `stale` and
   the next scratch start or `lfa scratch clean` removes it. A `--keep` tree is
   marked `kept`; use `lfa scratch clean` to delete it.

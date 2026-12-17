@@ -59,6 +59,7 @@ These may start, or may work on some distros, but LFA does not promise them.
 | Reading `/storage/emulated/0/Android/data` and `Android/obb` | Android 11 and later block both folders for apps, including Termux and anything inside proot. `chmod`, a bind mount, and "All files access" do not help. `lfa storage data` copies them through adb, which runs as the shell user. |
 | Forcing Android/DeX to resize the guest X screen | `lfa display` changes DPI, fonts, panel scale, cursor, and themes inside the desktop, not the Android display server. Some devices keep Termux:X11 at the phone resolution over DeX; use manual `lfa display profile phone|desktop` or `dpi N`. |
 | Scratch sessions with Android shared storage | `lfa scratch` sessions run proot-distro `--isolated`, so `/sdcard`, `/storage`, and `/mnt` are hidden by design. Use a normal session for shared storage; scratch trees are temporary userspace copies, not kernel snapshots or filesystem overlays. |
+| Fast scratch mode with static binaries or direct syscalls | `--scratch=system --fast` uses an `LD_PRELOAD` copy-up shim over hardlinks. Static binaries, raw syscalls, `io_uring`, `AT_SECURE` loaders, and inherited fds bypass it and can modify the original rootfs; xattrs/ACLs are not copied. Use `--scratch=system` for untrusted, static, or xattr-sensitive workloads. |
 
 ## Android 5/6 and Android 7 limitations
 

@@ -4756,13 +4756,13 @@ PY27LIST
 then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y27 list JSON"; fi
 chmod 700 "$K27TREE/home/unreadable" 2>/dev/null || true
 
-# Fast mode is rejected honestly on this branch.
-bash -c '
+# Fast mode refuses to run without its copy-up shim (full path in Y28).
+LFA_SCRATCH_COPYUP_SO=/nonexistent/libnone.so bash -c '
 . "$1/lib/lfa-scratch.sh"
 lfa_scratch_prepare temp-scratch dev fast 0
 ' _ "$REPO" > "$Y27/fast.err" 2>&1; rc=$?
-[ "$rc" != "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 fast mode accepted without copy-up"; }
-check "Y27 fast mode honest" 'Fast scratch mode' "$Y27/fast.err"
+[ "$rc" != "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 fast mode accepted without copy-up shim"; }
+check "Y27 fast needs shim" 'copy-up shim' "$Y27/fast.err"
 
 # Preflight free-space refusal happens before copying.
 FAKE_DF_AVAIL_KB=100 bash -c '
@@ -4839,6 +4839,253 @@ check "Y27b guide keep" '--keep' "$REPO/docs/SCRATCH.md"
 check "Y27b guide preflight" 'Preflight free space' "$REPO/docs/SCRATCH.md"
 check "Y27b README link" 'docs/SCRATCH.md' "$REPO/README.md"
 check "Y27b docs index" 'SCRATCH.md' "$REPO/docs/README.md"
+
+echo "===== Y28: fast scratch sessions (hardlink + copy-up) ====="
+fresh_env
+Y28="$T/y28"
+mkdir -p "$Y28"
+FC28ROOT="$PREFIX/var/lib/proot-distro/containers/fast-scratch/rootfs"
+mkdir -p "$FC28ROOT/etc" "$FC28ROOT/home/dev/sub" "$FC28ROOT/root" "$FC28ROOT/usr/local/lib" "$FC28ROOT/placeholder" "$FC28ROOT/linker"
+printf 'DISTRO="ubuntu"\nUSER_NAME="dev"\n' > "$FC28ROOT/etc/termux-linux-manager.conf"
+printf 'root:x:0:0:root:/root:/bin/bash\ndev:x:1000:1000:dev:/home/dev:/bin/bash\n' > "$FC28ROOT/etc/passwd"
+printf 'fast-home\n' > "$FC28ROOT/home/dev/file.txt"
+printf 'fast-note\n' > "$FC28ROOT/home/dev/sub/note.txt"
+printf 'fast-hostname\n' > "$FC28ROOT/etc/hostname"
+printf '/usr/local/lib/liblfa-camera-v4l2.so\n' > "$FC28ROOT/etc/ld.so.preload"
+printf 'fast-trunc\n' > "$FC28ROOT/root/trunc.txt"
+printf 'fast-fchmod\n' > "$FC28ROOT/home/dev/fchmod.txt"
+chmod 644 "$FC28ROOT/home/dev/fchmod.txt"
+printf 'fast-append\n' > "$FC28ROOT/home/dev/append.txt"
+printf 'fast-sym\n' > "$FC28ROOT/home/dev/sym-target"
+ln -s sym-target "$FC28ROOT/home/dev/sym-link"
+: > "$FC28ROOT/linker/ld.config.txt"
+chmod 000 "$FC28ROOT/linker/ld.config.txt" "$FC28ROOT/placeholder"
+printf 'MANIFEST-FAST\n' > "$PREFIX/var/lib/proot-distro/containers/fast-scratch/manifest.json"
+mkdir -p "$PREFIX/var/lib/proot-distro/containers/fast-scratch/shm" \
+         "$PREFIX/var/lib/proot-distro/containers/fast-scratch/sysdata"
+chmod 1777 "$PREFIX/var/lib/proot-distro/containers/fast-scratch/shm"
+printf 'loadavg\n' > "$PREFIX/var/lib/proot-distro/containers/fast-scratch/sysdata/loadavg"
+
+CC28="$(command -v cc 2>/dev/null || command -v gcc 2>/dev/null || true)"
+cat > "$Y28/probe.c" <<'PROBE28'
+#define _GNU_SOURCE
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    if (argc < 3) return 2;
+    const char *op = argv[1], *path = argv[2];
+    if (!strcmp(op, "open-write")) {
+        int fd = open(path, O_WRONLY | O_TRUNC);
+        if (fd < 0) { perror("open"); return 1; }
+        if (write(fd, "changed\n", 8) != 8) return 1;
+        close(fd);
+    } else if (!strcmp(op, "fopen-write")) {
+        FILE *f = fopen(path, "w");
+        if (!f) { perror("fopen"); return 1; }
+        fputs("fopen-new\n", f); fclose(f);
+    } else if (!strcmp(op, "chmod")) {
+        if (chmod(path, 0600) != 0) { perror("chmod"); return 1; }
+    } else if (!strcmp(op, "truncate")) {
+        if (truncate(path, 3) != 0) { perror("truncate"); return 1; }
+    } else if (!strcmp(op, "fchmod-ro")) {
+        int fd = open(path, O_RDONLY);
+        if (fd < 0) { perror("open"); return 1; }
+        if (fchmod(fd, 0604) != 0) { perror("fchmod"); return 1; }
+        close(fd);
+    } else if (!strcmp(op, "openat-append")) {
+        char dir[4096], base[4096];
+        char *slash = strrchr(path, '/');
+        if (!slash || slash == path) return 2;
+        size_t n = (size_t)(slash - path);
+        if (n >= sizeof(dir)) return 2;
+        memcpy(dir, path, n); dir[n] = 0;
+        snprintf(base, sizeof(base), "%s", slash + 1);
+        int dfd = open(dir, O_RDONLY | O_DIRECTORY);
+        if (dfd < 0) { perror("opendir"); return 1; }
+        int fd = openat(dfd, base, O_WRONLY | O_APPEND);
+        if (fd < 0) { perror("openat"); return 1; }
+        if (write(fd, "app\n", 4) != 4) return 1;
+        close(fd); close(dfd);
+    } else return 2;
+    return 0;
+}
+PROBE28
+if [ -n "$CC28" ]; then
+    if "$CC28" -std=gnu11 -shared -fPIC -O2 -Wno-nonnull-compare \
+        -Wl,--no-as-needed -Wl,-l:libdl.so.2 -Wl,-soname,liblfa-copyup.so \
+        -o "$Y28/liblfa-copyup.so" "$REPO/lib/lfa-scratch-copyup.c" > "$Y28/cc.log" 2>&1 && \
+       "$CC28" -std=gnu11 -O2 -Wall -Wextra -o "$Y28/lfa-scratch-clone" \
+        "$REPO/lib/lfa-scratch-clone.c" >> "$Y28/cc.log" 2>&1 && \
+       "$CC28" -O2 -o "$Y28/probe" "$Y28/probe.c" >> "$Y28/cc.log" 2>&1; then
+        pass=$((pass+1))
+    else
+        fail=$((fail+1)); echo "FAIL: Y28 fast scratch tools compile"; cat "$Y28/cc.log" >&2
+    fi
+else
+    fail=$((fail+1)); echo "FAIL: Y28 no C compiler for fast scratch tools"
+fi
+export LFA_SCRATCH_COPYUP_SO="$Y28/liblfa-copyup.so"
+export LFA_SCRATCH_CLONE_HELPER="$Y28/lfa-scratch-clone"
+"$Y28/lfa-scratch-clone" --probe "$Y28" > "$Y28/hlprobe.log" 2>&1 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 hardlink probe rejected usable dir"; cat "$Y28/hlprobe.log" >&2; }
+
+bash -c '
+. "$1/lib/lfa-scratch.sh"
+lfa_scratch_prepare fast-scratch dev fast 0 || exit $?
+printf "%s\n%s\n%s\n%s\n" "$LFA_SCRATCH_ID" "$LFA_SCRATCH_TREE" "$LFA_SCRATCH_ROOTFS" "$LFA_SCRATCH_MODE" > "$2/out"
+printf "%s\n" "${LFA_SCRATCH_BIND[*]}" > "$2/bind"
+printf "%s\n" "$LFA_SCRATCH_PRELOAD_GUEST" > "$2/preload"
+' _ "$REPO" "$Y28" > "$Y28/prepare.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast prepare exit $rc"; cat "$Y28/prepare.log" >&2; }
+FID="$(sed -n '1p' "$Y28/out")"
+FTREE="$(sed -n '2p' "$Y28/out")"
+FROOTFS="$(sed -n '3p' "$Y28/out")"
+FMODE="$(sed -n '4p' "$Y28/out")"
+FCLONE="$FTREE/rootfs"
+check "Y28 fast prepare message" "(fast) ready for fast-scratch" "$Y28/prepare.log"
+check "Y28 fast mode value" 'fast' "$Y28/out"
+check "Y28 fast rootfs path" "$FCLONE" "$Y28/out"
+check "Y28 fast bind isolated" '--isolated' "$Y28/bind"
+check "Y28 fast preload guest" '/usr/local/lib/liblfa-copyup.so' "$Y28/preload"
+check "Y28 fast manifest mode" 'MODE=fast' "$PREFIX/tmp/lfa-scratch/sessions/$FID.conf"
+check "Y28 fast manifest preload" 'PRELOAD=/usr/local/lib/liblfa-copyup.so' "$PREFIX/tmp/lfa-scratch/sessions/$FID.conf"
+
+# Regular files are hardlinks to the original rootfs; placeholders are new.
+[ "$(stat -c %i "$FC28ROOT/home/dev/file.txt")" = "$(stat -c %i "$FCLONE/home/dev/file.txt")" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast file not hardlinked"; }
+[ "$(stat -c %h "$FC28ROOT/home/dev/file.txt")" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast original nlink not shared"; }
+[ -d "$FCLONE/placeholder" ] && [ "$(stat -c %a "$FCLONE/placeholder")" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast placeholder dir"; }
+[ -f "$FCLONE/linker/ld.config.txt" ] && [ "$(stat -c %a "$FCLONE/linker/ld.config.txt")" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast placeholder file"; }
+[ "$(stat -c %i "$FC28ROOT/linker/ld.config.txt")" != "$(stat -c %i "$FCLONE/linker/ld.config.txt")" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast placeholder was hardlinked"; }
+[ "$(stat -c %a "$FC28ROOT/placeholder")" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast changed source placeholder"; }
+
+# Copy-up shim and clone-local /etc/ld.so.preload.
+[ -f "$FCLONE/usr/local/lib/liblfa-copyup.so" ] && cmp -s "$FCLONE/usr/local/lib/liblfa-copyup.so" "$Y28/liblfa-copyup.so" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast shim not installed"; }
+check "Y28 fast preload keeps camera" '/usr/local/lib/liblfa-camera-v4l2.so' "$FCLONE/etc/ld.so.preload"
+check "Y28 fast preload adds copyup" '/usr/local/lib/liblfa-copyup.so' "$FCLONE/etc/ld.so.preload"
+check_absent "Y28 fast original preload untouched" 'liblfa-copyup.so' "$FC28ROOT/etc/ld.so.preload"
+[ "$(stat -c %i "$FC28ROOT/etc/ld.so.preload")" != "$(stat -c %i "$FCLONE/etc/ld.so.preload")" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast preload file still hardlinked"; }
+check "Y28 fast manifest copied" 'MANIFEST-FAST' "$FTREE/manifest.json"
+[ "$(stat -c %a "$FTREE/shm")" = "1777" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast shm metadata"; }
+check "Y28 fast sysdata copied" 'loadavg' "$FTREE/sysdata/loadavg"
+
+# Copy-up behavior on shared files; the original must stay unchanged.
+RUN28() { LD_PRELOAD="$Y28/liblfa-copyup.so" "$Y28/probe" "$@"; }
+RUN28 open-write "$FCLONE/home/dev/file.txt"; rc=$?
+[ "$rc" = "0" ] && check "Y28 copyup open-write clone" 'changed' "$FCLONE/home/dev/file.txt" || { fail=$((fail+1)); echo "FAIL: Y28 copyup open-write probe"; }
+check "Y28 copyup open-write original" 'fast-home' "$FC28ROOT/home/dev/file.txt"
+[ "$(stat -c %i "$FC28ROOT/home/dev/file.txt")" != "$(stat -c %i "$FCLONE/home/dev/file.txt")" ] && [ "$(stat -c %h "$FC28ROOT/home/dev/file.txt")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 copyup open-write did not break link"; }
+
+RUN28 chmod "$FCLONE/etc/hostname"; rc=$?
+[ "$rc" = "0" ] && [ "$(stat -c %a "$FCLONE/etc/hostname")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 copyup chmod clone"; }
+[ "$(stat -c %a "$FC28ROOT/etc/hostname")" = "644" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 copyup chmod original"; }
+
+RUN28 fopen-write "$FCLONE/home/dev/sub/note.txt"; rc=$?
+[ "$rc" = "0" ] && check "Y28 copyup fopen clone" 'fopen-new' "$FCLONE/home/dev/sub/note.txt" || { fail=$((fail+1)); echo "FAIL: Y28 copyup fopen probe"; }
+check "Y28 copyup fopen original" 'fast-note' "$FC28ROOT/home/dev/sub/note.txt"
+
+RUN28 truncate "$FCLONE/root/trunc.txt"; rc=$?
+[ "$rc" = "0" ] && check "Y28 copyup truncate clone" 'fas' "$FCLONE/root/trunc.txt" || { fail=$((fail+1)); echo "FAIL: Y28 copyup truncate probe"; }
+check "Y28 copyup truncate original" 'fast-trunc' "$FC28ROOT/root/trunc.txt"
+
+RUN28 fchmod-ro "$FCLONE/home/dev/fchmod.txt"; rc=$?
+[ "$rc" = "0" ] && [ "$(stat -c %a "$FCLONE/home/dev/fchmod.txt")" = "604" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 copyup fchmod clone"; }
+[ "$(stat -c %a "$FC28ROOT/home/dev/fchmod.txt")" = "644" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 copyup fchmod original"; }
+
+RUN28 openat-append "$FCLONE/home/dev/append.txt"; rc=$?
+[ "$rc" = "0" ] && grep -q 'fast-append' "$FCLONE/home/dev/append.txt" && grep -q 'app' "$FCLONE/home/dev/append.txt" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 copyup openat append clone"; }
+check "Y28 copyup openat append original" 'fast-append' "$FC28ROOT/home/dev/append.txt"
+
+RUN28 open-write "$FCLONE/home/dev/sym-link"; rc=$?
+[ "$rc" = "0" ] && check "Y28 copyup symlink target clone" 'changed' "$FCLONE/home/dev/sym-target" || { fail=$((fail+1)); echo "FAIL: Y28 copyup symlink probe"; }
+check "Y28 copyup symlink target original" 'fast-sym' "$FC28ROOT/home/dev/sym-target"
+[ -L "$FCLONE/home/dev/sym-link" ] && [ "$(readlink "$FCLONE/home/dev/sym-link")" = "sym-target" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 copyup symlink preserved"; }
+
+# List shows fast mode; clean removes the clone including mode-000 placeholders.
+C28() { timeout 30 bash "$REPO/install_linux.sh" --cli scratch "$@"; }
+C28 list --json > "$Y28/list.json" 2> "$Y28/list.err"; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast list exit $rc"; cat "$Y28/list.err" >&2; }
+if python3 - "$Y28/list.json" "$FID" "$FTREE" <<'PY28LIST'
+import json, sys
+items = json.load(open(sys.argv[1], encoding='utf-8'))
+d = {x['id']: x for x in items}[sys.argv[2]]
+assert d['mode'] == 'fast', d
+assert d['state'] in ('stale', 'kept'), d
+assert d['tree'] == sys.argv[3], d
+PY28LIST
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y28 fast list JSON"; fi
+C28 clean > "$Y28/clean.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast clean exit $rc"; }
+[ ! -e "$FCLONE" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast clean left clone"; }
+[ ! -e "$PREFIX/tmp/lfa-scratch/sessions/$FID.conf" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast clean left manifest"; }
+[ ! -e "$FTREE" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast clean left container dir"; }
+
+# Missing shim refuses before creating a tree; fast preflight uses margin only.
+LFA_SCRATCH_COPYUP_SO=/nonexistent/libnone.so bash -c '
+. "$1/lib/lfa-scratch.sh"
+lfa_scratch_prepare fast-scratch dev fast 0
+' _ "$REPO" > "$Y28/missing.log" 2>&1; rc=$?
+[ "$rc" != "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast accepted without shim"; }
+check "Y28 fast missing shim message" 'copy-up shim' "$Y28/missing.log"
+[ ! -e "$PREFIX/var/lib/proot-distro/containers/lfa-scratch-"* ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast created tree without shim"; }
+# The missing-shim test needs the env unset for the preflight case.
+unset LFA_SCRATCH_COPYUP_SO
+export LFA_SCRATCH_COPYUP_SO="$Y28/liblfa-copyup.so"
+FAKE_DF_AVAIL_KB=50 bash -c '
+. "$1/lib/lfa-scratch.sh"
+lfa_scratch_prepare fast-scratch dev fast 0
+' _ "$REPO" > "$Y28/nospace.log" 2>&1; rc=$?
+[ "$rc" != "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast ignored preflight space"; }
+check "Y28 fast preflight message" 'Not enough free space for scratch' "$Y28/nospace.log"
+[ ! -e "$PREFIX/var/lib/proot-distro/containers/lfa-scratch-"* ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast no-space created tree"; }
+
+# A filesystem/SELinux that denies hardlinks (e.g. Termux app data on some
+# Android devices) must be refused at probe time, never silently full-copied.
+cat > "$Y28/no-hardlink-helper" <<EOF
+#!/bin/sh
+if [ "\$1" = "--probe" ]; then
+    echo "lfa-scratch-clone: hardlinks are not supported in \$2: Permission denied" >&2
+    exit 3
+fi
+exec "$Y28/lfa-scratch-clone" "\$@"
+EOF
+chmod 755 "$Y28/no-hardlink-helper"
+LFA_SCRATCH_CLONE_HELPER="$Y28/no-hardlink-helper" bash -c '
+. "$1/lib/lfa-scratch.sh"
+lfa_scratch_prepare fast-scratch dev fast 0
+' _ "$REPO" > "$Y28/nohard.log" 2>&1; rc=$?
+[ "$rc" != "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast accepted unsupported hardlinks"; }
+check "Y28 fast no-hardlink message" 'requires working hardlinks' "$Y28/nohard.log"
+check "Y28 fast no-hardlink reason" 'hardlinks are not supported' "$Y28/nohard.log"
+[ -z "$(find "$PREFIX/var/lib/proot-distro/containers" -maxdepth 1 -name 'lfa-scratch-*' -print -quit 2>/dev/null)" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast no-hardlink created tree"; }
+[ ! -e "$PREFIX/tmp/lfa-scratch/sessions/$FID.conf" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast no-hardlink wrote manifest"; }
+export LFA_SCRATCH_CLONE_HELPER="$Y28/lfa-scratch-clone"
+
+# Restore placeholder permissions so the test temp tree can be cleaned.
+chmod 700 "$FC28ROOT/placeholder" 2>/dev/null || true
+chmod 600 "$FC28ROOT/linker/ld.config.txt" 2>/dev/null || true
+
+# Build tooling.
+sh -n "$REPO/lib/build-scratch-copyup.sh" && sh -n "$REPO/lib/build-scratch-clone.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 build script syntax"; }
+[ -s "$REPO/lib/prebuilt/lfa-scratch-copyup-aarch64-glibc.so" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 copy-up prebuilt missing"; }
+[ -x "$REPO/lib/prebuilt/lfa-scratch-clone-aarch64-bionic" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 clone prebuilt missing"; }
+check "Y28 build soname" 'liblfa-copyup.so' "$REPO/lib/build-scratch-copyup.sh"
+check "Y28 clone helper source" 'lfa-scratch-clone-$arch-bionic' "$REPO/lib/build-scratch-clone.sh"
+check "Y28 runtime helper copy" 'clone-$_lfa_arch-bionic' "$REPO/install_linux.sh"
+check "Y28 runtime prebuilt copy" 'copyup-$_lfa_arch-glibc.so' "$REPO/install_linux.sh"
+
+echo "===== Y28b: fast scratch documentation ====="
+[ -s "$REPO/docs/SCRATCH.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28b scratch guide missing"; }
+check "Y28b guide fast command" '--scratch=system --fast' "$REPO/docs/SCRATCH.md"
+check "Y28b guide hardlink" 'hardlink' "$REPO/docs/SCRATCH.md"
+check "Y28b guide copy-up" 'copy-up' "$REPO/docs/SCRATCH.md"
+check "Y28b guide static bypass" 'static binaries' "$REPO/docs/SCRATCH.md"
+check "Y28b guide preload" '/etc/ld.so.preload' "$REPO/docs/SCRATCH.md"
+check "Y28b README fast" 'hardlink' "$REPO/README.md"
+check "Y28b guide hardlink refusal" 'Working hardlinks are required' "$REPO/docs/SCRATCH.md"
+check "Y28b guide no silent copy fallback" 'never silently' "$REPO/docs/SCRATCH.md"
+check "Y28b troubleshooting hardlink refusal" 'hardlinks are not supported' "$REPO/docs/TROUBLESHOOTING.md"
 
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }

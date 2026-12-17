@@ -166,8 +166,21 @@ to a detached monitor process that waits for the session PID and removes the
 tree. `stop-linux` calls `lfa_scratch_stop_instance`, which kills scratch
 processes by PID/cwd and removes the tree. Stale trees are swept on the next
 scratch start; `--keep` marks a tree to survive until `lfa scratch clean`.
-Fast mode (`--fast`) is a separate experimental hardlink/copy-up layer; see
-[SCRATCH.md](SCRATCH.md).
+Fast mode (`--fast`) uses the native `lfa-scratch-clone` helper to create a
+second container tree with hardlinked regular files and fresh
+directories/symlinks/placeholders,
+then installs the prebuilt glibc preload at
+`rootfs/usr/local/lib/liblfa-copyup.so` and appends it to the clone's
+`/etc/ld.so.preload` (existing entries kept; original files untouched). The
+shim intercepts modifying libc calls (open flags, stdio writes, truncate,
+metadata, xattrs, link), and for a regular file with `st_nlink > 1` copies it
+to a new inode in the same clone directory and atomically renames it over the
+clone path before the call; descriptor metadata ops also swap the caller's fd
+with `dup3`. Copy-up failure fails the operation. It is interposition, not a
+filesystem: static binaries, direct syscalls/io_uring, `AT_SECURE` loaders,
+and inherited fds can bypass it, and xattrs/ACLs are not copied. Fast clone
+creation checks only the space margin because hardlinks take no data blocks.
+See [SCRATCH.md](SCRATCH.md).
 
 ## Android version cutoffs
 

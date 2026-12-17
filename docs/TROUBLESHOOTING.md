@@ -782,6 +782,23 @@ If an active session refuses a new one, stop it with `stop-linux -i NAME` or
 use `--restart`. Use a normal (non-scratch) session when you need Android
 shared storage. See [SCRATCH.md](SCRATCH.md).
 
+Fast mode (`--scratch=system --fast`): if it reports `Fast scratch mode
+requires working hardlinks` or `hardlinks are not supported`, the destination
+filesystem or Android SELinux policy denies `link(2)` (common for Termux app
+data under `/data/data`). Fast mode is unavailable there and deliberately
+refuses instead of silently copying the full rootfs; use `--scratch=system`
+or home scratch. If it reports a missing copy-up shim or clone helper,
+reinstall or run `lfa fix -i NAME`; fast mode needs the native clone helper
+and the glibc aarch64/x86_64 copy-up prebuilt. Hardlinks
+take no data blocks,
+so fast preflight only checks the safety margin; copy-ups and new files still
+consume space as the session writes. **Never rely on fast mode for static
+binaries, direct syscalls, `io_uring`, setuid/`AT_SECURE` programs, or
+xattr-sensitive changes**: those can bypass the `LD_PRELOAD` shim and touch
+the original rootfs. Use `--scratch=system` when safety matters. If a fast
+clone cleanup fails, `lfa scratch clean --force` retries removal with
+recursive permission repair.
+
 ### 4.1 Termux:X11 says display :1 not found
 
 Symptom: `xdpyinfo` fails with `unable to open display ":1"`, or
