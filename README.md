@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1505` checks with 0 failures. The same suite runs on the
+> The test suite runs `1586` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -422,6 +422,12 @@ as experimental only.
   expects, and apps such as Chromium, Firefox, ffmpeg, OBS, and meeting
   clients can select it. `info`, `photo`, and `torch` keep the smaller
   Termux:API helpers. This is a userspace device, not a kernel driver.
+- `lfa display` switches a guest between phone and desktop layouts, updating
+  Xft DPI, XFCE/LXQt panel scale, fonts, cursor size, and window themes via
+  `~/.Xresources`, `xfconf-query`, and LXQt config files. `profile auto` can
+  follow live X geometry with a watcher, while `phone`, `desktop`, and `dpi N`
+  always work manually when DeX leaves the X screen at phone size. See
+  [docs/DISPLAY.md](docs/DISPLAY.md).
 - `lfa adb` pairs the phone with its own Wireless debugging, then leaves the
   real adb command working in Termux. `lfa adb guest on` installs a distro
   adb and points it at the Termux server, so the desktop terminal can install
@@ -545,6 +551,7 @@ is accepted.
 | `lfa adb` | wireless pairing, wired USB OTG through `termux-usb`, and real adb in Termux or the guest |
 | `lfa usb` | detect, identify (info/types), run, list, scan, attach, tty, flash, backup, and exec real USB devices through Termux:API |
 | `lfa camera` | Android camera as `/dev/video0` V4L2: live stream, guest shim, stills, and torch |
+| `lfa display` | phone/desktop display profiles: DPI, panel scale, fonts, cursor, and geometry watcher |
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
@@ -584,6 +591,9 @@ lfa usb exec 001/002 -- lfa-usb desc
 lfa camera info
 lfa camera start
 lfa camera enable -i ubuntu
+lfa display status -i ubuntu
+lfa display profile desktop -i ubuntu
+lfa display profile auto -i ubuntu
 lfa appimage add ~/Foo.AppImage
 lfa appimage run Foo
 lfa storage status
@@ -690,6 +700,34 @@ into the shared ring; there is no kernel module and no real character node. Stat
 `/etc/ld.so.preload` cannot see the shim. `info`, `photo`, and `torch` remain
 available through Termux:API for stills and the LED. Full setup, files, and
 limits are in [docs/CAMERA.md](docs/CAMERA.md).
+
+### Display profiles
+
+`lfa display` switches a desktop between a phone-sized layout and an
+external-monitor layout. It writes a marked block in `~/.Xresources`
+(`Xft.dpi`, `Xcursor.size`), updates XFCE through `xfconf-query` (xsettings
+DPI, cursor, fonts, xfwm4 title font/theme, and every panel's size/icon-size),
+and updates LXQt panel/font files plus `environment.d` when LXQt is detected.
+
+```bash
+lfa display status -i ubuntu
+lfa display detect -i ubuntu
+lfa display profile phone -i ubuntu
+lfa display profile desktop -i ubuntu
+lfa display profile auto -i ubuntu
+lfa display profile toggle -i ubuntu
+lfa display dpi 120 -i ubuntu
+lfa display watch on|off|status -i ubuntu
+```
+
+Phone uses DPI 192, cursor 32, font 11, and panel 40/icon 32; desktop uses
+24/9 and 30/20 with DPI 144 (height >= 2000), 120 (>= 1400), or 110. A screen
+at least 1366 wide or 900 tall auto-resolves to desktop; anything smaller
+resolves to phone. `profile auto` starts a guest watcher that re-applies when
+X geometry changes. If Android/DeX keeps the X screen fixed, the manual
+`profile desktop|phone` or `dpi N` commands still work. This changes desktop
+configuration, not the Android display server. Full details and limits are in
+[docs/DISPLAY.md](docs/DISPLAY.md).
 
 ### USB devices
 
@@ -1807,6 +1845,7 @@ Jump to a symptom:
 | GNOME does not start | [#16](#16-gnome-experimental-does-not-start-or-the-desktop-is-broken) |
 | Need to switch between X11 and VNC | [3.9 in the detailed guide](docs/TROUBLESHOOTING.md#39-how-do-i-switch-between-termuxx11-and-vnc) |
 | `adb` has no device, or the guest adb cannot see it | [adb troubleshooting](docs/ADB.md#troubleshooting) |
+| Desktop is too small/big, panel wrong size, or DeX did not resize X | [display profiles](docs/TROUBLESHOOTING.md#display-profiles) |
 
 Everything else, including known bugs, limitations, and the deferred list, is
 in [issues.md](issues.md).
@@ -2099,7 +2138,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1505 FAIL=0
+./tests/test-all.sh   # expect: PASS=1586 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

@@ -1,6 +1,20 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=1505 FAIL=0`.
+> Current development suite: `PASS=1586 FAIL=0`.
+
+## Display profiles, 2026-12-17
+
+Host and phone verification of `lfa display`. The guest helper was also run
+inside the phone's `temp-test-wireless` container with stubbed X tools to
+verify XFCE and LXQt file updates without claiming a real DeX geometry switch.
+
+| Check | Result |
+|---|---|
+| Host suite (`./tests/test-all.sh`) | **host-verified**: Y26/Y26b cover help, status text/JSON, phone/desktop/auto/toggle, forced DPI and range rejection, XFCE xsettings/xfwm4/panel commands, LXQt panel/font/environment files, managed `~/.Xresources` block replacement and preservation, watcher start/status/stop, no-display fallback, missing instance, CLI help, and documentation links |
+| Guest helper on the phone | **phone-verified in `temp-test-wireless`**: auto geometry 1920x1080 resolved desktop (110 DPI, cursor 24, Sans 9, panel 30/icon 20) with XFCE commands; 1280x720 resolved phone (192 DPI, cursor 32, Sans 11, panel 40/icon 32) with LXQt panel, font, `environment.d`, and `~/.Xresources` updates; user Xresources lines preserved and one marked LFA block |
+| CLI on the phone | **phone-verified in `temp-test-wireless`**: `status`, `profile phone`, `profile desktop`, `dpi 128`, bad DPI exit 2, JSON status, `profile auto` with no live display, and `watch on`/`watch status`/`watch off` with no leftover watcher |
+| Runtime deployment | **phone-verified**: runtime `install_linux.sh` and both display scripts installed; `lfa fix -i temp-test-wireless` regenerated `start-linux` with the startup hook and copied the display helpers to `$PREFIX/bin` |
+| Honest limit | Userspace desktop configuration; Android/DeX may keep the X screen at phone size, so manual `profile phone|desktop` and `dpi N` remain the reliable switch. No real DeX/external-monitor resize test was available in this session |
 
 ## Android camera V4L2 bridge, 2026-12-16
 

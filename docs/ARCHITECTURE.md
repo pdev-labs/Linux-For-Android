@@ -129,6 +129,27 @@ Preferences that are not tied to one distro live in
 stderr by the classic `start-linux` path only; `linux`, non-interactive runs,
 and Termux:Boot are silent.
 
+### Display profiles
+
+`lfa display` stores per-instance choices in
+`~/.config/linux-for-android/display/<instance>.conf` and sends a small
+`lib/lfa-display-guest.sh` helper into the guest through shared `/tmp`. The
+helper reads `xdpyinfo`/`xrandr` geometry on display `:1`, resolves `auto` to
+`phone` or `desktop`, and writes user configuration only: a marked block in
+`~/.Xresources` (`Xft.dpi`, `Xcursor.size`), XFCE keys through
+`xfconf-query` (xsettings DPI/cursor/fonts/theme, xfwm4 title font/theme,
+all `xfce4-panel` size/icon-size properties), or LXQt panel/font files and
+`environment.d` variables when LXQt is present. `xrdb -merge` applies the
+Xresources block to a live session.
+
+Auto mode starts a detached guest watcher (`display-guest.sh watch`) when
+display `:1` is live; it polls geometry every two seconds and re-applies when
+the X screen changes. Manual profiles stop the watcher, and `start-linux`
+re-applies the stored profile after the display starts. This is userspace
+desktop configuration, not a display-server integration: it cannot make DeX
+or Android resize Termux:X11, so a fixed X screen is handled manually. See
+[DISPLAY.md](DISPLAY.md).
+
 ## Android version cutoffs
 
 Two cutoffs are tracked separately because they moved at different times:

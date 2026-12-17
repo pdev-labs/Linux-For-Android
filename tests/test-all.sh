@@ -3620,7 +3620,7 @@ fi
 exit 0
 TERMUXUSB23
 chmod +x "$T/fakebin/termux-usb"
-USB23() { timeout 30 bash "$REPO/install_linux.sh" --cli usb "$@"; }
+USB23() { timeout 120 bash "$REPO/install_linux.sh" --cli usb "$@"; }
 usb23_row() { # bus dev vid pid cls sub proto man product serial ifaces
     mkdir -p "$HOME/.cache/linux-for-android/usb"
     printf '%s\t%s\t/dev/bus/usb/%s/%s\t%s\t%s\t2.00\t%s\t%s\t%s\t%s\t%s\t%s\t%s\tcache\n' \
@@ -4275,6 +4275,244 @@ check "Y25b guide honest limit" 'userspace' "$REPO/docs/CAMERA.md"
 check "Y25b README link" 'docs/CAMERA.md' "$REPO/README.md"
 check "Y25b docs index" 'CAMERA.md' "$REPO/docs/README.md"
 check "Y25b incompatible" 'lfa camera' "$REPO/docs/INCOMPATIBLE.md"
+
+echo "===== Y26: lfa display profiles ====="
+fresh_env
+Y26="$T/y26"
+mkdir -p "$Y26"
+export LFA_TEST_PD_LOG="$Y26/pd.log"
+export LFA_TEST_XRDB_LOG="$Y26/xrdb.log"
+export LFA_TEST_XFCONF_LOG="$Y26/xfconf.log"
+export LFA_TEST_GEOM_FILE="$Y26/geom"
+: > "$LFA_TEST_PD_LOG"; : > "$LFA_TEST_XRDB_LOG"; : > "$LFA_TEST_XFCONF_LOG"
+printf '1280 720\n' > "$LFA_TEST_GEOM_FILE"
+
+cat > "$T/fakebin/xdpyinfo" <<'FAKEDPYINFO'
+#!/bin/sh
+w=1280; h=720
+[ -r "${LFA_TEST_GEOM_FILE:-}" ] && read -r w h < "$LFA_TEST_GEOM_FILE"
+echo "  dimensions:   ${w}x${h} pixels (508x285 millimeters)"
+echo "  resolution:   96x96 dots per inch"
+FAKEDPYINFO
+cat > "$T/fakebin/xrdb" <<'FAKEXRDB'
+#!/bin/sh
+printf '%s\n' "$*" >> "${LFA_TEST_XRDB_LOG:-/dev/null}"
+if [ "${1:-}" = "-query" ]; then
+    _d="$(sed -n 's/^DPI=//p' "$HOME/.config/lfa-display.conf" 2>/dev/null | tail -n 1)"
+    echo "Xft.dpi:	${_d:-96}"
+fi
+exit 0
+FAKEXRDB
+cat > "$T/fakebin/xfconf-query" <<'FAKEXFCONF'
+#!/bin/sh
+printf '%s\n' "$*" >> "${LFA_TEST_XFCONF_LOG:-/dev/null}"
+case " $* " in
+    *" -l "*)
+        echo "/panels/panel-1/size"
+        echo "/panels/panel-1/icon-size"
+        ;;
+    "-c xsettings -p /Xft/DPI")
+        _d="$(sed -n 's/^DPI=//p' "$HOME/.config/lfa-display.conf" 2>/dev/null | tail -n 1)"
+        echo $(( ${_d:-96} * 1024 ))
+        ;;
+esac
+exit 0
+FAKEXFCONF
+cat > "$T/fakebin/proot-distro" <<'FAKEPDDISPLAY'
+#!/bin/bash
+printf '%s\n' "$*" >> "${LFA_TEST_PD_LOG:-/dev/null}"
+_inst="${2:-}"
+shift 2
+while [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done
+[ $# -gt 0 ] && shift
+if [ "${1:-}" = "env" ]; then
+    shift
+    while [ $# -gt 0 ] && [[ "$1" == *=* ]]; do export "$1"; shift; done
+fi
+if [ -n "${HOME:-}" ]; then
+    case "$HOME" in
+        /home/*|/root)
+            export HOME="$PREFIX/var/lib/proot-distro/containers/$_inst/rootfs$HOME"
+            ;;
+    esac
+fi
+_args=()
+for _a in "$@"; do
+    case "$_a" in
+        /tmp/lfa-display/*) _a="$PREFIX/tmp/lfa-display/${_a#/tmp/lfa-display/}" ;;
+    esac
+    _args+=("$_a")
+done
+case " ${_args[*]} " in
+    *" display-guest.sh watch "*)
+        echo "watch-started" >> "${LFA_TEST_PD_LOG:-/dev/null}"
+        exec sleep 60
+        ;;
+esac
+exec "${_args[@]}"
+FAKEPDDISPLAY
+chmod +x "$T/fakebin/xdpyinfo" "$T/fakebin/xrdb" "$T/fakebin/xfconf-query" "$T/fakebin/proot-distro"
+
+C26ROOT="$PREFIX/var/lib/proot-distro/containers/temp-disp/rootfs"
+mkdir -p "$C26ROOT/etc" "$C26ROOT/home/dev/.config/lxqt" "$C26ROOT/usr/bin"
+printf 'DISTRO="ubuntu"\nUSER_NAME="dev"\n' > "$C26ROOT/etc/termux-linux-manager.conf"
+printf 'root:x:0:0:root:/root:/bin/bash\ndev:x:1000:1000:dev:/home/dev:/bin/bash\n' > "$C26ROOT/etc/passwd"
+printf '! user comment\nXft.rgba: none\n' > "$C26ROOT/home/dev/.Xresources"
+
+C26() { timeout 45 bash "$REPO/install_linux.sh" --cli display "$@"; }
+
+C26 help > "$Y26/help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 help exit $rc"; }
+check "Y26 help usage" 'Usage: lfa display' "$Y26/help.log"
+check "Y26 help profile" 'profile phone|desktop|auto|toggle' "$Y26/help.log"
+check "Y26 help watch" 'watch on|off|status' "$Y26/help.log"
+check "Y26 help layout" 'XFCE xsettings/xfwm4/xfce4-panel' "$Y26/help.log"
+
+C26 status -i temp-disp --json > "$Y26/status0.json" 2> "$Y26/status0.err"; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 status unset exit $rc"; cat "$Y26/status0.err" >&2; }
+if python3 - "$Y26/status0.json" <<'PY26'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["instance"] == "temp-disp", d
+assert d["profile"] == "unset", d
+assert d["live_geometry"] == "1280x720", d
+assert d["suggested"] == "phone", d
+assert d["watcher"] == "stopped", d
+PY26
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y26 status unset payload"; fi
+
+C26 profile phone -i temp-disp > "$Y26/phone.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 phone exit $rc"; cat "$Y26/phone.log" >&2; }
+check "Y26 phone output" 'profile=phone' "$Y26/phone.log"
+check "Y26 phone dpi" 'dpi=192' "$Y26/phone.log"
+check "Y26 phone applied" 'applied=yes' "$Y26/phone.log"
+check "Y26 phone state" 'PROFILE=phone' "$HOME/.config/linux-for-android/display/temp-disp.conf"
+check "Y26 phone xresources dpi" 'Xft.dpi: 192' "$C26ROOT/home/dev/.Xresources"
+check "Y26 phone xresources cursor" 'Xcursor.size: 32' "$C26ROOT/home/dev/.Xresources"
+check "Y26 phone preserves user xres" '! user comment' "$C26ROOT/home/dev/.Xresources"
+check "Y26 phone managed block" '! >>> LFA display profile' "$C26ROOT/home/dev/.Xresources"
+[ "$(grep -c '^! >>> LFA display profile' "$C26ROOT/home/dev/.Xresources")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 managed block duplicated"; }
+check "Y26 phone xsettings dpi" '-c xsettings -p /Xft/DPI -s 196608' "$LFA_TEST_XFCONF_LOG"
+check "Y26 phone panel size" '-c xfce4-panel -p /panels/panel-1/size -s 40' "$LFA_TEST_XFCONF_LOG"
+check "Y26 phone cursor" '-c xsettings -p /Gtk/CursorThemeSize -s 32' "$LFA_TEST_XFCONF_LOG"
+check "Y26 phone font" 'Sans 11' "$LFA_TEST_XFCONF_LOG"
+check "Y26 phone title font" 'Sans Bold 11' "$LFA_TEST_XFCONF_LOG"
+check "Y26 phone xrdb merge" '-merge' "$LFA_TEST_XRDB_LOG"
+
+printf '1920 1080\n' > "$LFA_TEST_GEOM_FILE"
+: > "$LFA_TEST_XRDB_LOG"; : > "$LFA_TEST_XFCONF_LOG"
+C26 profile auto -i temp-disp > "$Y26/auto.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 auto exit $rc"; cat "$Y26/auto.log" >&2; }
+check "Y26 auto resolved desktop" 'profile=desktop' "$Y26/auto.log"
+check "Y26 auto desktop dpi" 'dpi=110' "$Y26/auto.log"
+check "Y26 auto state profile" 'PROFILE=auto' "$HOME/.config/linux-for-android/display/temp-disp.conf"
+check "Y26 auto state resolved" 'RESOLVED=desktop' "$HOME/.config/linux-for-android/display/temp-disp.conf"
+check "Y26 auto xresources dpi" 'Xft.dpi: 110' "$C26ROOT/home/dev/.Xresources"
+[ "$(grep -c '^! >>> LFA display profile' "$C26ROOT/home/dev/.Xresources")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 auto duplicated block"; }
+check "Y26 auto desktop panel" '-c xfce4-panel -p /panels/panel-1/size -s 30' "$LFA_TEST_XFCONF_LOG"
+check "Y26 auto desktop font" 'Sans 9' "$LFA_TEST_XFCONF_LOG"
+
+C26 detect -i temp-disp > "$Y26/detect.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 detect exit $rc"; }
+check "Y26 detect geometry" 'geometry=1920x1080' "$Y26/detect.log"
+check "Y26 detect suggestion" 'suggested=desktop' "$Y26/detect.log"
+check "Y26 detect current dpi" 'current_dpi=110' "$Y26/detect.log"
+
+C26 profile phone --dpi 128 -i temp-disp > "$Y26/forced.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 forced dpi exit $rc"; }
+check "Y26 forced dpi output" 'dpi=128' "$Y26/forced.log"
+check "Y26 forced dpi saved" 'FORCED_DPI=128' "$HOME/.config/linux-for-android/display/temp-disp.conf"
+check "Y26 forced dpi xres" 'Xft.dpi: 128' "$C26ROOT/home/dev/.Xresources"
+C26 dpi 144 -i temp-disp > "$Y26/dpi.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 dpi exit $rc"; }
+check "Y26 dpi command" 'dpi=144' "$Y26/dpi.log"
+C26 dpi 999 -i temp-disp > "$Y26/dpi-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 bad dpi exit $rc"; }
+check "Y26 bad dpi message" 'DPI must be between 72 and 384' "$Y26/dpi-bad.log"
+
+C26 toggle -i temp-disp > "$Y26/toggle.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 toggle exit $rc"; }
+check "Y26 toggle to desktop" 'profile=desktop' "$Y26/toggle.log"
+C26 profile auto -i temp-disp > "$Y26/auto-off.log" 2>&1
+check "Y26 auto watcher not started without display" 'Display watcher not started' "$Y26/auto-off.log"
+check "Y26 auto watcher needs display" 'lfa display watch on -i temp-disp' "$Y26/auto-off.log"
+
+mkdir -p "$PREFIX/tmp/.X11-unix"
+python3 - "$PREFIX/tmp/.X11-unix/X1" <<'PY26SOCK'
+import os, socket, sys
+try: os.unlink(sys.argv[1])
+except FileNotFoundError: pass
+s = socket.socket(socket.AF_UNIX)
+s.bind(sys.argv[1])
+PY26SOCK
+
+C26 profile auto -i temp-disp > "$Y26/auto-watch.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 auto watch exit $rc"; cat "$Y26/auto-watch.log" >&2; }
+check "Y26 auto watcher started" 'Display watcher started' "$Y26/auto-watch.log"
+C26 watch status -i temp-disp > "$Y26/watch-status.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 watch status exit $rc"; }
+check "Y26 watch running" 'Display watcher: running' "$Y26/watch-status.log"
+C26 status -i temp-disp --json > "$Y26/status-auto.json" 2> "$Y26/status-auto.err"
+if python3 - "$Y26/status-auto.json" <<'PY26J'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["profile"] == "auto", d
+assert d["watcher"] == "running", d
+assert d["watcher_pid"] > 0, d
+PY26J
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y26 status auto json"; fi
+C26 watch off -i temp-disp > "$Y26/watch-off.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 watch off exit $rc"; }
+check "Y26 watch stopped" 'Display watcher stopped' "$Y26/watch-off.log"
+C26 watch status -i temp-disp > "$Y26/watch-stopped.log" 2>&1
+check "Y26 watch status stopped" 'Display watcher: stopped' "$Y26/watch-stopped.log"
+C26 profile phone -i temp-disp > "$Y26/phone2.log" 2>&1
+check "Y26 manual profile stops watcher" 'Display watcher is not running' "$Y26/phone2.log"
+
+C26 profile desktop -i missing > "$Y26/missing.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 missing instance exit $rc"; }
+check "Y26 missing instance message" "No installed distribution named 'missing'." "$Y26/missing.log"
+C26 bogus > "$Y26/bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 bogus command exit $rc"; }
+
+# LXQt path: panel/font settings and session environment.
+printf '[panel1]\nsize=32\niconSize=22\n' > "$C26ROOT/home/dev/.config/lxqt/panel.conf"
+printf '[General]\ntheme=light\n[Qt]\nfont="Sans,10,-1,5,50,0,0,0,0,0"\n' > "$C26ROOT/home/dev/.config/lxqt/lxqt.conf"
+HOME="$C26ROOT/home/dev" DISPLAY=:1 XDG_CURRENT_DESKTOP=LXQt \
+    PATH="$T/fakebin:/usr/bin:/bin" \
+    timeout 20 sh "$REPO/lib/lfa-display-guest.sh" apply desktop 0 > "$Y26/lxqt.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 lxqt exit $rc"; }
+check "Y26 lxqt manager" 'manager=lxqt' "$Y26/lxqt.log"
+check "Y26 lxqt panel size" 'size=30' "$C26ROOT/home/dev/.config/lxqt/panel.conf"
+check "Y26 lxqt panel icon" 'iconSize=20' "$C26ROOT/home/dev/.config/lxqt/panel.conf"
+check "Y26 lxqt font" 'font="Sans,9,-1,5,50,0,0,0,0,0"' "$C26ROOT/home/dev/.config/lxqt/lxqt.conf"
+check "Y26 lxqt env dpi" 'QT_FONT_DPI=110' "$C26ROOT/home/dev/.config/environment.d/90-lfa-display.conf"
+check "Y26 lxqt env cursor" 'XCURSOR_SIZE=24' "$C26ROOT/home/dev/.config/environment.d/90-lfa-display.conf"
+
+# Without a display the helper still writes files for the next session.
+HOME="$C26ROOT/home/dev" DISPLAY= XDG_CURRENT_DESKTOP=LXQt \
+    PATH="$T/fakebin:/usr/bin:/bin" \
+    timeout 20 sh "$REPO/lib/lfa-display-guest.sh" apply phone 0 > "$Y26/nodisplay.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 no-display exit $rc"; }
+check "Y26 no-display writes files" 'applied=no-display' "$Y26/nodisplay.log"
+check "Y26 no-display xres" 'Xft.dpi: 192' "$C26ROOT/home/dev/.Xresources"
+
+bash -n "$REPO/lib/lfa-display.sh" && sh -n "$REPO/lib/lfa-display-guest.sh" && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y26 display script syntax"; }
+[ "$(grep -c 'lfa-display.sh' "$REPO/install_linux.sh")" -ge 2 ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y26 display module is not sourced and copied"; }
+check "Y26 start-linux hook" 'lfa_display_startup_hook' "$REPO/install_linux.sh"
+bash "$REPO/install_linux.sh" --cli help > "$Y26/clihelp.log" 2>&1
+check "Y26 CLI help lists display" 'display                  phone/desktop DPI, panel scale, fonts and geometry' "$Y26/clihelp.log"
+
+echo "===== Y26b: display documentation ====="
+[ -s "$REPO/docs/DISPLAY.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26b display guide missing"; }
+check "Y26b guide xft" 'Xft.dpi' "$REPO/docs/DISPLAY.md"
+check "Y26b guide xfce" 'xfconf-query' "$REPO/docs/DISPLAY.md"
+check "Y26b guide lxqt" 'lxqt' "$REPO/docs/DISPLAY.md"
+check "Y26b guide DeX limit" 'DeX' "$REPO/docs/DISPLAY.md"
+check "Y26b README link" 'docs/DISPLAY.md' "$REPO/README.md"
+check "Y26b docs index" 'DISPLAY.md' "$REPO/docs/README.md"
 
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }

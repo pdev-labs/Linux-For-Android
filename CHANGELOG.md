@@ -15,6 +15,15 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- `lfa display` adds phone and desktop display profiles: per-instance
+  `phone`, `desktop`, `auto`, and `toggle` modes update `~/.Xresources`
+  (`Xft.dpi`, `Xcursor.size`), XFCE xsettings/xfwm4 fonts and theme, every
+  panel's size/icon-size, and LXQt panel/font files plus `environment.d`;
+  `auto` runs a detached geometry watcher, `dpi N` forces 72-384, and
+  `start-linux` re-applies the stored profile after the display starts.
+  `status`, `detect`, `apply`, `watch on|off|status`, and `--json` are
+  included. This is userspace desktop configuration and does not force DeX
+  to resize a fixed X screen. See [docs/DISPLAY.md](docs/DISPLAY.md).
 - `lfa camera` now gives guests a **userspace V4L2 camera**: `lfa camera start`
   records the phone's real camera through `scrcpy --video-source=camera`
   (Termux's scrcpy has no `--v4l2-sink`), decodes it with ffmpeg, and pumps

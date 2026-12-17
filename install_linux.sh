@@ -76,6 +76,13 @@ if [ -f "$LFA_DIR/lib/lfa-camera.sh" ]; then
     . "$LFA_DIR/lib/lfa-camera.sh"
 fi
 
+# Display profiles (`lfa display`). Definitions only; nothing changes until
+# a subcommand applies a profile.
+if [ -f "$LFA_DIR/lib/lfa-display.sh" ]; then
+    # shellcheck source=lib/lfa-display.sh
+    . "$LFA_DIR/lib/lfa-display.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1620,6 +1627,7 @@ Usage: lfa <command> [options]
   adb                      Wireless debugging, wired OTG (termux-usb), guest client
   usb                      real USB devices: list, scan, attach, tty, flash
   camera                   Android camera: /dev/video0 V4L2 bridge, stills, torch
+  display                  phone/desktop DPI, panel scale, fonts and geometry
   storage                  Android shared storage: status, repair, run helpers
   web                      share the desktop with a browser on the LAN
   codec                    hardware video decode with Android MediaCodec
@@ -1698,6 +1706,9 @@ Examples:
   lfa camera info
   lfa camera start
   lfa camera enable -i ubuntu
+  lfa display status -i ubuntu
+  lfa display profile desktop -i ubuntu
+  lfa display profile auto -i ubuntu
   lfa notice off
 HELP
 }
@@ -7265,6 +7276,7 @@ lfa_cli() {
         adb) lfa_adb_cmd "$@" ;;
         usb) lfa_cli_usb "$@" ;;
         camera) lfa_camera_cmd "$@" ;;
+        display) lfa_display_cmd "$@" ;;
         appimage|app) lfa_cli_appimage "$@" ;;
         storage) lfa_cli_storage "$@" ;;
         web) lfa_cli_web "$@" ;;
@@ -9591,6 +9603,14 @@ EOF
         cp -f "$LFA_DIR/lib/lfa-camera-pump.c" "$PREFIX/bin/lfa-camera-pump.c" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-camera-pump.c" 2>/dev/null || true
     fi
+    if [ -f "$LFA_DIR/lib/lfa-display.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-display.sh" "$PREFIX/bin/lfa-display.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-display.sh" 2>/dev/null || true
+    fi
+    if [ -f "$LFA_DIR/lib/lfa-display-guest.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-display-guest.sh" "$PREFIX/bin/lfa-display-guest.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-display-guest.sh" 2>/dev/null || true
+    fi
     echo "[*] Generating Universal Quick-Launch Scripts..."
     cat << 'EOF' > $PREFIX/bin/start-linux
 #!/bin/bash
@@ -10129,6 +10149,14 @@ elif [ "$SERVER" == "vnc" ]; then
             exit 1
         fi
     fi
+fi
+
+# Apply the saved lfa display profile once the X/VNC display is up.
+if [ -f "$PREFIX/bin/lfa-display.sh" ] && [ -r "$HOME/.config/linux-for-android/display/$DISTRO.conf" ]; then
+    (
+        . "$PREFIX/bin/lfa-display.sh"
+        lfa_display_startup_hook "$DISTRO"
+    ) >/dev/null 2>&1 &
 fi
 EOF
     chmod +x $PREFIX/bin/start-linux

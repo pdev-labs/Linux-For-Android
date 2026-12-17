@@ -78,6 +78,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | Everything is broken, how do I recover? | [§12](#12-recovery-ladder) |
 | I need to report this | [§13](#13-reporting-a-bug) |
 | `lfa adb`: no device, offline, authenticate, or guest sees nothing | [§14](#14-adb-and-wireless-debugging) |
+| Desktop too small/big on DeX, panel or fonts wrong size | [§4.0a](#display-profiles) |
 
 ## 1. Collect evidence first
 
@@ -724,6 +725,34 @@ lfa start -i <instance> --vnc
 If a config was copied from another device and says `SERVER="x11"`,
 `start-linux` refuses with the same message instead of trying to install an
 unusable package. Edit the config or run `lfa switch vnc -i <instance>`.
+
+### Display profiles
+
+Symptom: the desktop is tiny or huge after connecting a monitor/DeX, fonts
+and panel do not scale, or `lfa display` reports `geometry none`.
+
+Why: X11 geometry is controlled by the display server, not the desktop
+session. Some Android devices keep Termux:X11 at the phone resolution when
+DeX or an external monitor is attached. `lfa display profile auto` can only
+follow the geometry the guest X server actually reports, and it starts a
+watcher only while display `:1` is live.
+
+Fix: switch manually; this always works:
+
+```bash
+lfa display detect -i <instance>
+lfa display profile desktop -i <instance>
+lfa display profile phone -i <instance>
+lfa display dpi 120 -i <instance>
+lfa display status -i <instance>
+```
+
+For automatic switching, start the desktop first, then check
+`lfa display watch status -i <instance>`; `watch on` restarts the watcher for
+`profile auto`. If `geometry=none`, verify the desktop is running and
+`xdpyinfo` works inside the guest. The helper writes `~/.Xresources`,
+`xfconf-query` keys, or LXQt files per user; restart an application that
+cached its DPI. See [DISPLAY.md](DISPLAY.md) for the rules and commands.
 
 ### 4.1 Termux:X11 says display :1 not found
 
