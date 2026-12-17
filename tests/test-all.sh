@@ -4160,6 +4160,12 @@ fi
 export LFA_CAMERA_SINK_SO="$Y25/lfa-camera-v4l2.so"
 export LFA_CAMERA_GUEST_SO="$Y25/lfa-camera-v4l2.so"
 export LFA_CAMERA_PUMP="$Y25/pump"
+# The preload must not swallow zero-timeout polls on ordinary descriptors:
+# a guest TUI (OpenCode) polls stdin that way and otherwise ignores typing.
+LFA_CAMERA_ROLE=capture LD_PRELOAD="$Y25/lfa-camera-v4l2.so" \
+    timeout 20 "$Y25/camtest" pollzero > "$Y25/pollzero.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 zero-timeout poll exit $rc"; cat "$Y25/pollzero.log" >&2; }
+check "Y25 zero-timeout poll" 'pollzero empty=0 ready=1 ppoll=1 revents=1' "$Y25/pollzero.log"
 
 C25 start --camera front --size 320x240 --fps 15 --torch > "$Y25/start.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y25 start exit $rc"; cat "$Y25/start.log" >&2; }

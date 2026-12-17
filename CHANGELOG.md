@@ -103,6 +103,10 @@ tag names, define the order. See the table at the bottom.
 
 ### Fixed
 
+- The camera preload no longer swallows zero-timeout `poll()`/`ppoll()` calls
+  on ordinary file descriptors. The shim returned "nothing ready" before
+  polling real fds, so guest TUIs such as OpenCode rendered but ignored typed
+  stdin. A zero timeout now performs one real poll and maps those events back.
 - The CH343 bridge now programs the chip the way WCH's own driver does:
   `CMD_C1` (`0xA1`) sets 8N1 plus the `fct`/`dvs` divisor and enables the
   UART transceiver, and `CMD_C2` (`0xA4`) uses WCH's `0x20`/`0x40` DTR/RTS

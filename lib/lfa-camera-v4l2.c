@@ -1861,15 +1861,19 @@ int poll(struct pollfd *fds, nfds_t nfds, int timeout) {
         uint64_t now;
         if (timeout >= 0) {
             now = x_now_ns();
-            if (now >= deadline) {
-                free(real);
-                for (i = 0; i < nfds; i++)
-                    if (handle_for_fd(fds[i].fd))
-                        fds[i].revents = 0;
-                return 0;
+            if (timeout == 0) {
+                wait = 0;
+            } else {
+                if (now >= deadline) {
+                    free(real);
+                    for (i = 0; i < nfds; i++)
+                        if (handle_for_fd(fds[i].fd))
+                            fds[i].revents = 0;
+                    return 0;
+                }
+                if ((deadline - now) / 1000000ull < (uint64_t)wait)
+                    wait = (int)((deadline - now) / 1000000ull) + 1;
             }
-            if ((deadline - now) / 1000000ull < (uint64_t)wait)
-                wait = (int)((deadline - now) / 1000000ull) + 1;
         }
         if (nreal) {
             rc = x_poll_real(real, nreal, wait);

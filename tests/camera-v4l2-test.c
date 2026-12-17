@@ -5,9 +5,12 @@
  *
  *   LFA_CAMERA_ROLE=sink    camera-v4l2-test sink
  *   LFA_CAMERA_ROLE=capture camera-v4l2-test capture
+ *   LFA_CAMERA_ROLE=capture camera-v4l2-test pollzero
  *
  * The sink writes three 320x240 YUV420P frames.  The capture side opens
  * /dev/video0, uses MMAP streaming, and prints the frame it receives.
+ * `pollzero` checks that a zero-timeout poll/ppoll still reports a ready
+ * ordinary file descriptor; the camera preload must not swallow stdin.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -20,7 +23,65 @@
 #include <sys/mman.h>
 #include <sys/poll.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
+
+static int pollzero(void) {
+    int p[2];
+    struct pollfd q;
+    struct timespec ts = {0, 0};
+    char c = 'x';
+    char got = 0;
+    int empty, ready, ready2;
+
+    if (pipe(p) != 0) {
+        perror("pipe");
+        return 1;
+    }
+    q.fd = p[0];
+    q.events = POLLIN;
+    q.revents = 0;
+    empty = poll(&q, 1, 0);
+    if (empty != 0) {
+        fprintf(stderr, "empty poll=%d revents=%x\n", empty, q.revents);
+        close(p[0]);
+        close(p[1]);
+        return 1;
+    }
+    if (write(p[1], &c, 1) != 1) {
+        perror("write");
+        close(p[0]);
+        close(p[1]);
+        return 1;
+    }
+    q.revents = 0;
+    ready = poll(&q, 1, 0);
+    if (ready != 1 || !(q.revents & POLLIN)) {
+        fprintf(stderr, "ready poll=%d revents=%x\n", ready, q.revents);
+        close(p[0]);
+        close(p[1]);
+        return 1;
+    }
+    q.revents = 0;
+    ready2 = ppoll(&q, 1, &ts, NULL);
+    if (ready2 != 1 || !(q.revents & POLLIN)) {
+        fprintf(stderr, "ready ppoll=%d revents=%x\n", ready2, q.revents);
+        close(p[0]);
+        close(p[1]);
+        return 1;
+    }
+    if (read(p[0], &got, 1) != 1 || got != c) {
+        fprintf(stderr, "read back failed\n");
+        close(p[0]);
+        close(p[1]);
+        return 1;
+    }
+    printf("pollzero empty=%d ready=%d ppoll=%d revents=%x\n",
+           empty, ready, ready2, q.revents);
+    close(p[0]);
+    close(p[1]);
+    return 0;
+}
 
 static int sink(int fd) {
     struct v4l2_format f;
@@ -158,6 +219,8 @@ static int capture(int fd) {
 
 int main(int argc, char **argv) {
     const char *role = argc > 1 ? argv[1] : "capture";
+    if (strcmp(role, "pollzero") == 0)
+        return pollzero();
     int fd = open("/dev/video0", O_RDWR);
     if (fd < 0) {
         perror("open");

@@ -1,6 +1,6 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=1503 FAIL=0`.
+> Current development suite: `PASS=1505 FAIL=0`.
 
 ## Android camera V4L2 bridge, 2026-12-16
 
@@ -15,6 +15,7 @@ debugging session and a phone-side run.
 | Guests | **host-verified**: shim and LFA marker installed under `usr/local/lib`, `/etc/ld.so.preload` updated, `disable` removes only LFA files, existing user files win |
 | Guest preload on the phone | **phone-verified** with a synthetic host frame ring: Ubuntu 24.04 loaded the shim from `/etc/ld.so.preload` with no environment, `stat` reported a character device, `cat /sys/class/video4linux/video0/name` worked, `ls /dev` showed `video0`, and the guest capture test received the frames |
 | Real V4L2 consumer on the phone | **phone-verified** with synthetic frames: Ubuntu 24.04 `ffmpeg -f v4l2 -i /dev/video0 -frames:v 1` wrote a 1280x720 PNG, with no `LD_PRELOAD` on the command line (the shim came from `/etc/ld.so.preload`) |
+| Guest input under the camera preload | **phone-verified**: with `/etc/ld.so.preload` still pointing at the camera shim, the zero-timeout `poll()` probe reports ready stdin, and `opencode` plus `opencode --standalone` accept typed input in Ubuntu. Y25 also runs the probe with the shim preloaded so the old early-return cannot come back |
 | Live camera end-to-end | **phone-verified**: `lfa camera start --camera front` published 1280x720 @ 30 fps frames through the record/ffmpeg/pump path; Ubuntu 24.04 `ffmpeg -f v4l2 -i /dev/video0 -frames:v 1` wrote a 1280x720 PNG with real camera content. `lfa camera stop` removed the runner and left no scrcpy, ffmpeg, or pump processes across repeated starts |
 | Termux:API stills/torch | **phone-verified**: `termux-camera-info` reports the back and front cameras; `termux-camera-photo` writes a JPEG; `termux-torch` exists |
 | Honest limit | userspace V4L2 interposition; no kernel `/dev/video*` node, no v4l2loopback, no raw sensor controls |
