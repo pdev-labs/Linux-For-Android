@@ -61,6 +61,7 @@ These may start, or may work on some distros, but LFA does not promise them.
 | Scratch sessions with Android shared storage | `lfa scratch` sessions run proot-distro `--isolated`, so `/sdcard`, `/storage`, and `/mnt` are hidden by design. Use a normal session for shared storage; scratch trees are temporary userspace copies, not kernel snapshots or filesystem overlays. |
 | Fast scratch mode with static binaries or direct syscalls | `--scratch=system --fast` uses an `LD_PRELOAD` copy-up shim over hardlinks. Static binaries, raw syscalls, `io_uring`, `AT_SECURE` loaders, and inherited fds bypass it and can modify the original rootfs; xattrs/ACLs are not copied. Use `--scratch=system` for untrusted, static, or xattr-sensitive workloads. |
 | Distributed builds with mismatched compiler versions or LAN isolation | `lfa distcc` uses the ordinary Termux/guest `distcc` package and requires matching compiler versions/targets on clients and workers; `pkg install distcc` is never automatic. LAN binding is opt-in and allowlisted, and `discover` scans only private IPv4 ranges. |
+| Snapshots and migration while busy, with full `/tmp`/cache fidelity, or without space | `lfa snapshot`/`lfa migrate` refuse while the instance appears busy, replace the whole rootfs without merging, and are not incremental, deduplicated or encrypted. Volatile `/proc`, `/sys`, `/dev`, `/run`, `/tmp` contents plus package caches/lists and logs/caches are excluded; see [SNAPSHOTS.md](SNAPSHOTS.md). |
 
 ## Android 5/6 and Android 7 limitations
 

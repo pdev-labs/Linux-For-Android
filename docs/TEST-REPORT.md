@@ -1,6 +1,6 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=2953 FAIL=0`.
+> Current development suite: `PASS=3113 FAIL=0`.
 
 ## Instance slots, 2026-12-17
 
@@ -112,6 +112,19 @@ worker lifecycle.
 | Cleanup and limits | **phone-verified**: `disable` removed the temporary config and `clean` removed the runtime; no temporary `$PREFIX/bin/distcc`/`distccd` symlinks, `$PREFIX/lib/distcc` masquerade dir, temp dirs, listeners on `3642`/`3643` or test processes remained. Default config/runtime were untouched, and the active `ubuntu` proot (PID 5193) and Termux sshd on `8022` stayed alive. |
 | Full host suite | **host-verified**: `./tests/test-all.sh` passed all **2953** checks (`PASS=2953 FAIL=0`, exit 0) in a serial run after the distcc docs/count updates |
 | Honest limit | The phone run used temporary extracted Termux `distcc` binaries via temporary symlinks, not a persistent package install; inside the guest those tools were visible through Termux PATH rather than a guest-installed apt package. LAN `--lan` bind/allowlist behavior, guest compiler-version/target mismatch rejection, enable-restart rollback and missing-tool paths were host-verified with fakes/stubs. Discovery on the phone used fake `ip`/`nc`; no true second machine/LAN compile or speedup benchmark was run, and no speedup is claimed. Remote peer compiler versions cannot be queried, only reachability |
+
+## Snapshots and migration, 2026-12-18
+
+Host verification of `lfa snapshot` and `lfa migrate`
+(`feat/snapshots-migration`).
+
+| Check | Result |
+|---|---|
+| Host tests (Y37/Y37b, 160 checks) | **host-verified** in a targeted run: Y37/Y37b cover snapshot/migration help and CLI wiring, default/explicit labels and overwrite safety, full rootfs archive with excluded volatile/cache/log paths and permissions, manifest/checksum verification, list text/JSON filtering, restore with pre-restore safety snapshot and rollback, `--no-state`, busy-instance refusals (proot/headless/guest sshd), free-space preflight, malformed/tampered/unsafe archives, legacy rootfs layout, migration export/verify/import, existing-target refusal/`--force` pre-restore recovery, default migration path and `--no-state`, and documentation/links |
+| Runtime deployment on the phone | **phone-verified**: updated `install_linux.sh` and `lib/lfa-snapshots.sh` copied to `$PREFIX/lib/linux-for-android` (SHA-256 matched), and `lfa-snapshots.sh` copied to `$PREFIX/bin`; `lfa snapshot help`/`lfa migrate help` ran through the installed `lfa` runtime |
+| Snapshot and migration lifecycle on the phone | **phone-verified in a temporary fixture instance** (`pnapsrc`, `pnapdst`, `pnapold`, `pnapnostate`, removed afterward; 85 checks): real `zstd` default snapshot (`manifest.json`, `rootfs.tar.zst`, `lfa-config.tar.gz`) passed tar/member checks and `verify`, with mode `0700` store/instance dirs and mode `0600` archive; volatile `/proc`, `/tmp` and `/var/log` contents were excluded while directory entries remained; `LFA_SNAPSHOT_COMPRESSION=gzip` produced a gzip-inner `--no-state` snapshot that verified; `snapshot restore` restored files/mode/symlink/preferences (`AUTOSTART=0`), saved a mode-`0600` pre-restore snapshot, and restoring that snapshot recovered the modified rootfs; fake proot and live-PID headless-state refusals rejected without creating an archive; real zstd migration export/verify/import restored the rootfs and preferences under the new target name with no slot/boot hook, existing target was refused without `--force` and replaced with a recoverable pre-restore snapshot after `--force`, and `--no-state` migration import created no preferences; kind-mismatch and malformed archive checks were rejected |
+| Full host suite | **host-verified**: `./tests/test-all.sh` passed all **3113** checks (`PASS=3113 FAIL=0`, exit 0) in a serial run after the snapshot docs/count updates (a first run hit a transient distcc Y36 worker-stop timing failure, and both targeted Y36 and the full serial rerun passed) |
+| Cleanup and limits | **phone-verified**: fixture containers, snapshots, prefs, migration temp files and test processes were removed; no `lfa/snapshots` or temp snapshot store remained; active `ubuntu` proot PID `5193` and Termux sshd PID `4958` on `8022` stayed alive and untouched. The phone run used a tiny fixture rootfs rather than snapshotting the 11 GB `temp-test-wireless`/`ubuntu` rootfs, so full-size archive/restore timing and cross-device behavior were not measured on hardware (host suite covers large-archive logic with small fixtures and fake space checks) |
 
 ## Scratch sessions, 2026-12-17
 

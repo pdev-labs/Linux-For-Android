@@ -15,6 +15,19 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- `lfa snapshot` and `lfa migrate` (`lib/lfa-snapshots.sh`) add full rootfs
+  snapshots and portable migration archives in `lfa-snapshot-v1` format
+  (`manifest.json`, `rootfs.tar.gz`/`rootfs.tar.zst`, `lfa-config.tar.gz`,
+  SHA-256 checksums). Local snapshots live under
+  `$PREFIX/var/lib/lfa/snapshots/<instance>/` (0700 directories, 0600
+  archives); volatile `/proc`, `/sys`, `/dev`, `/run`, `/tmp` contents and
+  package caches/lists/logs are excluded, host display/headless preferences
+  are stored with `AUTOSTART=0`, and restore/import over an existing rootfs
+  first saves a pre-restore snapshot (unless `--no-pre-restore`). Busy
+  instances and insufficient free space are refused, replacement uses
+  move-aside extraction with rollback, and migration `export`/`verify`/
+  `import` reuses the same format with `kind: migration` and target naming.
+  See [docs/SNAPSHOTS.md](docs/SNAPSHOTS.md).
 - `lfa distcc` (`lib/lfa-distcc.sh`) adds distributed C/C++ builds with a
   Termux `distccd` worker and optional `-i NAME` guest worker via
   `proot-distro login`. The worker binds `127.0.0.1:3632` by default;

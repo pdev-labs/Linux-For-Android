@@ -139,6 +139,24 @@ uses an old-container move-aside/rollback path for `--force`, and copies host
 preferences only under the target name. Slots and live SSH/boot/PID state are
 deliberately not part of the bundle.
 
+`lib/lfa-snapshots.sh` implements local snapshots and portable migration.
+Both use `lfa-snapshot-v1` archives (`manifest.json`,
+`rootfs.tar.gz`/`rootfs.tar.zst` and `lfa-config.tar.gz`) with SHA-256
+checksums, validated outer member lists and safe inner tar paths. Snapshots
+live under `$PREFIX/var/lib/lfa/snapshots/<instance>/` (0700 directories,
+0600 files); migration archives default to
+`~/<instance>.lfa-migrate.tar.gz`. Creation records the rootfs disk usage in
+the manifest, checks free space on the temp and output filesystems, excludes
+volatile `/proc`, `/sys`, `/dev`, `/run`, `/tmp` contents plus package
+caches/lists and logs/caches, and captures host display/headless preferences
+with `AUTOSTART=0` while omitting slots, boot hooks and PID/log state. Busy
+instances (headless server, guest sshd or proot/desktop session) are refused.
+Restoring or replacing an existing rootfs first writes a `pre-restore-...`
+snapshot (skippable with `--no-pre-restore`), checks target free space, and
+uses move-aside extraction with rollback on failure. Migration `import`
+applies the same safety to a target name and removes old target slot/headless
+state after a successful replacement.
+
 `lib/lfa-microphone.sh` is the Android microphone bridge. The live path
 runs `scrcpy --no-video --audio-source=mic --no-playback --require-audio`
 over a paired adb serial, records Matroska audio to a FIFO under

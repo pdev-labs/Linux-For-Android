@@ -78,6 +78,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | `lfa microphone` live source or recording fails | [§9.7](#97-microphone-source-or-recording-fails) |
 | `lfa audio` low-latency sink fails, reverts or benchmarks slowly | [§9.8](#98-low-latency-audio-sink-or-benchmark-fails) |
 | `lfa distcc` worker, tools, peers or discovery fails | [§9.9](#99-distcc-worker-tools-peers-or-discovery-fails) |
+| `lfa snapshot` or `lfa migrate` refuses, fails verification, or restore/import fails | [§9.10](#910-snapshot-or-migrate-refuses-fails-verify-or-restoreimport-fails) |
 | Install or desktop is very slow | [§10.1](#101-everything-is-slow) |
 | Android kills Termux (signal 9) | [§10.2](#102-android-kills-termux-signal-9) |
 | `lfa memguard` says low/critical, or why did memory not recover? | [§10.4](#104-memory-guardian-warnings-and-relief) |
@@ -1977,6 +1978,43 @@ failed peer falls back to a local compile. `lfa distcc worker stop` and
 (never a broad process-name kill); `disable` removes the saved
 configuration and `clean` removes `$PREFIX/tmp/lfa-distcc` while keeping
 configuration. See [DISTCC.md](DISTCC.md).
+
+### 9.10 `snapshot` or `migrate` refuses, fails verify, or restore/import fails
+
+Symptom: `lfa snapshot`/`lfa migrate` refuses with `is in use (...)`,
+`Not enough free space`, `Instance ... already exists`, checksum/invalid
+member errors, or a restore/import fails partway.
+
+`lfa snapshot create`/`restore` and `lfa migrate export`/`import` refuse while
+the instance appears busy (headless server, LFA guest sshd, desktop session
+or proot process using the rootfs). Stop only that instance's own components
+with `lfa headless stop -i NAME`, `lfa ssh stop -i NAME` or
+`lfa stop -i NAME`; keep other instances and Termux's sshd on `8022` alone.
+Never use a broad process-name kill.
+
+Check free space with `df -h "$PREFIX"`. Snapshot creation needs at least the
+rootfs `du -sk` size in the temp filesystem and the snapshot/output
+filesystem; restore and import additionally keep the old rootfs on disk
+while the new one extracts and may save a pre-restore snapshot first.
+`lfa snapshot list -i NAME` (or `--json`) shows stored snapshots and
+`lfa snapshot delete -i NAME LABEL` frees space. The automatic
+`pre-restore-...` snapshot printed by restore/import (or listed by
+`lfa snapshot list`) can be restored with
+`lfa snapshot restore -i NAME LABEL` to recover the previous rootfs.
+
+`verify` checksum mismatches, invalid outer members, malformed manifests and
+unsafe inner paths mean the archive is corrupted, tampered with, or not an
+LFA snapshot/migration archive; copy it again or re-export. `zstd is
+required to read zstd-compressed archives` means the archive was created on a
+device with `zstd`; install `zstd` on this device or re-create with
+`LFA_SNAPSHOT_COMPRESSION=gzip` for cross-device use. Migration archives
+must be imported with `lfa migrate import FILE`; local snapshots are restored
+with `lfa snapshot restore LABEL`. Existing target rootfs replacement requires
+`--force` (or `--force --no-pre-restore` to skip the automatic safety
+snapshot). Snapshots live under `$PREFIX/var/lib/lfa/snapshots` (0700
+directories, 0600 files) and default migration output is
+`~/<instance>.lfa-migrate.tar.gz`; archives are not encrypted, so keep them
+private. See [SNAPSHOTS.md](SNAPSHOTS.md).
 
 ## 10. Performance and Android limits
 

@@ -805,3 +805,51 @@ mismatches rely on distcc itself and local fallback. Discovery scans only one
 /24 per interface or an explicit private `/24`-`/30`; it is not an mDNS or
 broadcast protocol. No speedup benchmark is promised and Termux's sshd/desktop
 processes are untouched.
+
+## D36: Snapshots and migration share a checksummed full-rootfs archive with pre-restore safety
+
+Decision: `lfa snapshot` and `lfa migrate` use one `lfa-snapshot-v1` outer
+archive containing `manifest.json`, `rootfs.tar.gz` or `rootfs.tar.zst`
+(`zstd` when installed, otherwise `gzip`, override
+`LFA_SNAPSHOT_COMPRESSION`) and `lfa-config.tar.gz`. The manifest records the
+kind (`snapshot` or `migration`), source metadata, `rootfs_sha256`/
+`config_sha256`, archive bytes and `rootfs_disk_kib`; verification checks the
+outer member allowlist, manifest fields, checksums and inner tar paths before
+any extraction. Local snapshots live under
+`$PREFIX/var/lib/lfa/snapshots/<instance>/` (0700 directories, 0600 archives);
+migration exports default to `~/<instance>.lfa-migrate.tar.gz`. Rootfs
+archives exclude volatile path contents (`/proc`, `/sys`, `/dev`, `/run`,
+`/tmp`), package cache/list directories and common cache/log trees while
+keeping the directory entries. Host display/headless preferences are optional
+(`--no-state`) and archived with headless `AUTOSTART=0`; slot files, boot
+hooks, PID/log/runtime files and LFA guest-SSH state stay outside the archive.
+Creation refuses busy instances (headless server, LFA guest sshd or
+proot/desktop session) and checks free space on the temp and output
+filesystems; restore/import check target free space against
+`rootfs_disk_kib`. Restoring or `--force` importing over an existing rootfs
+first saves a `pre-restore-...` snapshot unless `--no-pre-restore`, moves the
+old rootfs aside, extracts the new one with rollback on failure, and for a new
+migration target name restores preferences under that target name while
+never copying runtime state. `--force` is required to overwrite an output
+file or existing target.
+
+Why: full rootfs archives are simple, portable between proot-distro layouts
+and use only `tar`, `sha256sum`, `gzip` (or `zstd` when available), so they
+work in Termux without a daemon or native helper. A manifest plus checksums
+makes corrupted or mismatched copies fail before touching a live rootfs;
+validating inner tar paths rejects absolute/`..` entries. A pre-restore
+snapshot and move-aside rollback make a bad rollback or replacement
+recoverable, while busy detection and free-space preflight avoid clobbering
+running sessions or filling storage mid-extract. Reusing one format for
+snapshots and migration avoids two backup implementations with different
+safety properties.
+
+Cost: snapshots are full copies, not incremental or deduplicated, so time and
+storage scale with the rootfs and old snapshots must be deleted manually.
+Archives are not encrypted and contain guest files/credentials; they are
+mode 0600. The excluded volatile/cache paths cannot be restored from a
+snapshot, and validation audits member names rather than symlink targets in
+untrusted archives. Default compression depends on the device; zstd archives
+require `zstd` to verify or restore. Restore/import replaces the whole rootfs
+rather than merging, and busy detection is best-effort via LFA state files
+and `/proc` command lines.

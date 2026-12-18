@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `2953` checks with 0 failures. The same suite runs on the
+> The test suite runs `3113` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -475,6 +475,15 @@ as experimental only.
   extracts into a new instance (or replaces with `--force`) while copying
   display/headless preferences without boot hooks, PID/log state or slots.
   See [docs/BUNDLE.md](docs/BUNDLE.md).
+- `lfa snapshot` and `lfa migrate` save full rootfs snapshots
+  (`manifest.json`, `rootfs.tar.gz`/`rootfs.tar.zst` and `lfa-config.tar.gz`
+  with SHA-256 checksums) under `$PREFIX/var/lib/lfa/snapshots/<instance>/`
+  and export portable migration archives (`~/<instance>.lfa-migrate.tar.gz`).
+  Volatile `/proc`, `/sys`, `/dev`, `/run`, `/tmp` contents and package
+  caches/lists/logs are excluded; busy instances and low free space are
+  refused; restoring or replacing an existing rootfs first saves a
+  pre-restore snapshot (`--no-pre-restore` skips). See
+  [docs/SNAPSHOTS.md](docs/SNAPSHOTS.md).
 - `lfa tailscale` is a temporary-only Tailscale userspace spike under
   `$PREFIX/tmp/lfa-tailscale-test`: `spike` downloads the Termux/Android build
   (`bropines/tailscale-termux-cli` release binaries), verifies both against
@@ -643,6 +652,7 @@ is accepted.
 | `lfa headless` | background server without desktop/X11/VNC/Pulse; `start`, `stop`, `status`, `list`, `enable`, `disable`, `logs` |
 | `lfa memguard` | sample free RAM, warn on low/critical memory, and optionally stop headless servers; `status`, `check`, `start`, `stop`, `disable`, `logs` |
 | `lfa bundle` | portable instance bundles with manifest and checksums: `create`, `info`, `verify`, `restore` |
+| `lfa snapshot` / `lfa migrate` | full rootfs snapshots with manifest/checksums, pre-restore rollback safety, and portable migration export/import |
 | `lfa tailscale` | temporary userspace Tailscale spike (Termux build + SHA-256 verify), start/stop, login and `serve` passthrough under `$PREFIX/tmp/lfa-tailscale-test` |
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
@@ -712,6 +722,11 @@ lfa memguard check --low-mb 1000 --critical-mb 500
 lfa bundle create -i ubuntu -o ~/ubuntu.lfa-bundle.tar.gz
 lfa bundle verify ~/ubuntu.lfa-bundle.tar.gz
 lfa bundle restore ~/ubuntu.lfa-bundle.tar.gz -i ubuntu-copy
+lfa snapshot create -i ubuntu --label before-upgrade
+lfa snapshot list -i ubuntu --json
+lfa snapshot restore -i ubuntu before-upgrade
+lfa migrate export -i ubuntu -o ~/storage/downloads/ubuntu.lfa-migrate.tar.gz
+lfa migrate import ~/storage/downloads/ubuntu.lfa-migrate.tar.gz -i ubuntu-copy
 lfa tailscale spike
 lfa tailscale status
 lfa tailscale serve --bg http://127.0.0.1:8080
@@ -1000,6 +1015,42 @@ existing output/target requires `--force`. Restore copies the rootfs and
 forces headless `AUTOSTART=0`, never imports boot hooks or PID/logs, and
 leaves slots to be allocated on first use. Existing target processes are
 stopped only with `--force`. See [docs/BUNDLE.md](docs/BUNDLE.md).
+
+### Snapshots and portable migration
+
+Save rollback points locally and move an instance to another phone:
+
+```bash
+lfa snapshot create -i ubuntu --label before-upgrade
+lfa snapshot list -i ubuntu                        # --json for scripts
+lfa snapshot verify -i ubuntu before-upgrade
+lfa snapshot restore -i ubuntu before-upgrade      # saves pre-restore first
+lfa snapshot restore -i ubuntu before-upgrade --no-pre-restore
+lfa snapshot delete -i ubuntu before-upgrade
+lfa migrate export -i ubuntu                       # ~/ubuntu.lfa-migrate.tar.gz
+lfa migrate export -i ubuntu -o ~/storage/downloads/ubuntu.lfa-migrate.tar.gz
+lfa migrate verify ~/ubuntu.lfa-migrate.tar.gz
+lfa migrate import ~/ubuntu.lfa-migrate.tar.gz -i ubuntu-copy
+lfa migrate import ~/ubuntu.lfa-migrate.tar.gz -i ubuntu --force
+```
+
+Snapshots are stored under `$PREFIX/var/lib/lfa/snapshots/<instance>/` with
+`0700` directories and `0600` archives. Both snapshots and migration archives
+use format `lfa-snapshot-v1` containing `manifest.json`,
+`rootfs.tar.gz`/`rootfs.tar.zst` and `lfa-config.tar.gz` with SHA-256
+checksums, safe inner path validation and a `rootfs_disk_kib` size for
+free-space preflight. Volatile `/proc`, `/sys`, `/dev`, `/run`, `/tmp`
+contents, package caches/lists and common cache/log trees are excluded while
+the directory entries remain; host display/headless preferences are optional
+(`--no-state`) with `AUTOSTART=0`. Creating, restoring or exporting refuses
+while the instance appears busy (headless server, guest sshd, desktop or
+proot session). Restore and `--force` import over an existing rootfs first
+save a `pre-restore-...` snapshot unless `--no-pre-restore`, check target
+free space, and move the old rootfs aside with rollback on extraction
+failure; migration import removes old target slot/headless state on
+replacement and restores preferences under the target name without copying
+slots, boot hooks, PID/log state or LFA guest-SSH state. See
+[docs/SNAPSHOTS.md](docs/SNAPSHOTS.md).
 
 ### Tailscale userspace spike (temporary)
 
@@ -2536,7 +2587,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=2953 FAIL=0
+./tests/test-all.sh   # expect: PASS=3113 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

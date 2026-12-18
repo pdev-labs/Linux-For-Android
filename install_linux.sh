@@ -147,6 +147,14 @@ if [ -f "$LFA_DIR/lib/lfa-distcc.sh" ]; then
     . "$LFA_DIR/lib/lfa-distcc.sh"
 fi
 
+# Full-instance snapshots and portable migration archives (`lfa snapshot`,
+# `lfa migrate`). Definitions only; nothing is archived until a subcommand
+# runs, and snapshots live under $PREFIX/var/lib/lfa/snapshots.
+if [ -f "$LFA_DIR/lib/lfa-snapshots.sh" ]; then
+    # shellcheck source=lib/lfa-snapshots.sh
+    . "$LFA_DIR/lib/lfa-snapshots.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1701,6 +1709,8 @@ Usage: lfa <command> [options]
   headless                 background server without desktop/X11/VNC/Pulse
   memguard                 memory guardian: sample free RAM, warn and relieve
   bundle                   portable instance bundles: create, info, verify, restore
+  snapshot                 full instance snapshots with rollback safety
+  migrate                  move an instance between phones (export/import)
   tailscale                temporary userspace Tailscale spike and serve helper
   storage                  Android shared storage: status, repair, run helpers
   web                      share the desktop with a browser on the LAN
@@ -1807,6 +1817,13 @@ Examples:
   lfa bundle create -i ubuntu -o ~/ubuntu.lfa-bundle.tar.gz
   lfa bundle verify ~/ubuntu.lfa-bundle.tar.gz
   lfa bundle restore ~/ubuntu.lfa-bundle.tar.gz -i ubuntu-copy
+  lfa snapshot create -i ubuntu --label before-upgrade
+  lfa snapshot list -i ubuntu
+  lfa snapshot verify -i ubuntu before-upgrade
+  lfa snapshot restore -i ubuntu before-upgrade
+  lfa migrate export -i ubuntu -o ~/ubuntu.lfa-migrate.tar.gz
+  lfa migrate verify ~/ubuntu.lfa-migrate.tar.gz
+  lfa migrate import ~/ubuntu.lfa-migrate.tar.gz -i ubuntu-copy
   lfa tailscale spike
   lfa tailscale status
   lfa tailscale serve --bg http://127.0.0.1:8080
@@ -7607,6 +7624,8 @@ lfa_cli() {
             headless) lfa_headless_usage ;;
             memguard) lfa_memguard_usage ;;
             bundle) lfa_bundle_usage ;;
+            snapshot) lfa_snapshot_usage ;;
+            migrate) lfa_migrate_usage ;;
             tailscale) lfa_tailscale_usage ;;
             *) lfa_cli_usage ;;
         esac
@@ -7765,7 +7784,8 @@ lfa_cli() {
         memguard) lfa_memguard_cmd "$@" ;;
         memguard) lfa_memguard_cmd "$@" ;;
         bundle) lfa_bundle_cmd "$@" ;;
-        bundle) lfa_bundle_cmd "$@" ;;
+        snapshot) lfa_snapshot_cmd "$@" ;;
+        migrate) lfa_migrate_cmd "$@" ;;
         tailscale) lfa_tailscale_cmd "$@" ;;
         appimage|app) lfa_cli_appimage "$@" ;;
         storage) lfa_cli_storage "$@" ;;
@@ -10172,6 +10192,10 @@ EOF
     if [ -f "$LFA_DIR/lib/lfa-distcc.sh" ]; then
         cp -f "$LFA_DIR/lib/lfa-distcc.sh" "$PREFIX/bin/lfa-distcc.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-distcc.sh" 2>/dev/null || true
+    fi
+    if [ -f "$LFA_DIR/lib/lfa-snapshots.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-snapshots.sh" "$PREFIX/bin/lfa-snapshots.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-snapshots.sh" 2>/dev/null || true
     fi
     for _lfa_arch in aarch64 x86_64 arm; do
         for _lfa_kind in "copyup-$_lfa_arch-glibc.so" "clone-$_lfa_arch-bionic"; do

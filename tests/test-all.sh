@@ -8051,6 +8051,462 @@ check "Y36b changelog distcc" 'lfa distcc' "$REPO/CHANGELOG.md"
 check "Y36b test report distcc" 'Distributed builds' "$REPO/docs/TEST-REPORT.md"
 check "Y36b incompatible distcc" 'lfa distcc' "$REPO/docs/INCOMPATIBLE.md"
 
+echo "===== Y37: snapshots and portable migration ====="
+fresh_env
+Y37="$T/y37"
+mkdir -p "$Y37"
+B37() { LFA_SNAPSHOT_COMPRESSION=gzip timeout 90 bash "$REPO/install_linux.sh" --cli snapshot "$@"; }
+M37() { LFA_SNAPSHOT_COMPRESSION=gzip timeout 90 bash "$REPO/install_linux.sh" --cli migrate "$@"; }
+AR37="$PREFIX/var/lib/lfa/snapshots"
+R37="$PREFIX/var/lib/proot-distro/containers/sinst/rootfs"
+mkdir -p "$R37/etc" "$R37/home/dev" "$R37/bin" "$R37/proc" "$R37/sys" "$R37/dev" \
+    "$R37/run" "$R37/tmp" "$R37/var/log" "$R37/var/cache/apt" \
+    "$R37/var/lib/apt/lists" "$R37/root/.cache" "$R37/home/dev/.cache/sub"
+cat > "$R37/etc/termux-linux-manager.conf" <<'CONF37'
+DISTRO="debian"
+DE="xfce4"
+SERVER="vnc"
+USER_NAME="dev"
+CONF37
+printf 'snapshot-original\n' > "$R37/home/dev/hello.txt"
+ln -s hello.txt "$R37/home/dev/link.txt"
+printf '#!/bin/sh\necho snap-tool\n' > "$R37/bin/snap-tool"
+chmod 755 "$R37/bin/snap-tool"
+printf 'volatile-proc\n' > "$R37/proc/1"
+printf 'volatile-sys\n' > "$R37/sys/k"
+printf 'volatile-dev\n' > "$R37/dev/null"
+printf 'volatile-run\n' > "$R37/run/sock"
+printf 'volatile-tmp\n' > "$R37/tmp/junk"
+printf 'volatile-log\n' > "$R37/var/log/syslog"
+printf 'volatile-apt-cache\n' > "$R37/var/cache/apt/pkgcache.bin"
+printf 'volatile-apt-list\n' > "$R37/var/lib/apt/lists/x"
+printf 'volatile-root-cache\n' > "$R37/root/.cache/r"
+printf 'volatile-home-cache\n' > "$R37/home/dev/.cache/sub/c"
+mkdir -p "$HOME/.config/linux-for-android/display" "$PREFIX/var/lib/lfa/headless/sinst"
+printf 'PROFILE=desktop\nDPI=128\n' > "$HOME/.config/linux-for-android/display/sinst.conf"
+chmod 600 "$HOME/.config/linux-for-android/display/sinst.conf"
+printf 'USER=dev\nROOT=0\nAUTOSTART=1\nSSH=1\nLAN=0\n' > "$PREFIX/var/lib/lfa/headless/sinst/config"
+chmod 600 "$PREFIX/var/lib/lfa/headless/sinst/config"
+
+# Help and CLI discovery.
+B37 help > "$Y37/help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 snapshot help exit $rc"; }
+check "Y37 help usage" 'Usage: lfa snapshot' "$Y37/help.log"
+check "Y37 help create" 'save a full rootfs snapshot' "$Y37/help.log"
+check "Y37 help restore" 'pre-restore snapshot' "$Y37/help.log"
+check "Y37 help format" 'lfa-snapshot-v1' "$Y37/help.log"
+check "Y37 help exclusions" '/proc, /sys, /dev, /run, /tmp' "$Y37/help.log"
+check "Y37 help label" '--label LABEL' "$Y37/help.log"
+M37 help > "$Y37/mhelp.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 migrate help exit $rc"; }
+check "Y37 migrate usage" 'Usage: lfa migrate' "$Y37/mhelp.log"
+check "Y37 migrate export" 'create a portable instance archive' "$Y37/mhelp.log"
+check "Y37 migrate import" 'verify and import into a new instance' "$Y37/mhelp.log"
+check "Y37 migrate default" '~/<instance>.lfa-migrate.tar.gz' "$Y37/mhelp.log"
+bash "$REPO/install_linux.sh" --cli help > "$Y37/clihelp.log" 2>&1
+check "Y37 CLI help snapshot" 'snapshot                 full instance snapshots with rollback safety' "$Y37/clihelp.log"
+check "Y37 CLI help migrate" 'migrate                  move an instance between phones (export/import)' "$Y37/clihelp.log"
+check "Y37 CLI example snapshot" 'lfa snapshot create -i ubuntu --label before-upgrade' "$Y37/clihelp.log"
+check "Y37 CLI example migrate export" 'lfa migrate export -i ubuntu -o ~/ubuntu.lfa-migrate.tar.gz' "$Y37/clihelp.log"
+check "Y37 CLI example migrate import" 'lfa migrate import ~/ubuntu.lfa-migrate.tar.gz -i ubuntu-copy' "$Y37/clihelp.log"
+
+# Default timestamp label, permissions, archive members and manifest.
+B37 create -i sinst > "$Y37/create-default.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 create default exit $rc"; cat "$Y37/create-default.log" >&2; }
+check "Y37 create default output" "Snapshot created: $AR37/sinst/" "$Y37/create-default.log"
+check "Y37 create instance metadata" 'Instance: sinst (debian, desktop xfce4, backend vnc)' "$Y37/create-default.log"
+check "Y37 create state included" 'Includes LFA display/headless preferences.' "$Y37/create-default.log"
+check "Y37 create compression" 'compression: gzip' "$Y37/create-default.log"
+[ -d "$AR37" ] && [ "$(stat -c %a "$AR37")" = "700" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 snapshot store perms"; }
+[ -d "$AR37/sinst" ] && [ "$(stat -c %a "$AR37/sinst")" = "700" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 snapshot instance dir perms"; }
+default_snap="$(ls "$AR37/sinst"/*.lfa-snapshot.tar.gz 2>/dev/null | head -n 1)"
+[ -n "$default_snap" ] && [ "$(stat -c %a "$default_snap")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 snapshot file mode"; }
+B37 list -i sinst --json > "$Y37/list0.json" 2>/dev/null; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 list json initial exit $rc"; }
+if python3 - "$Y37/list0.json" "$AR37" <<'PY37L0'
+import json, re, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert len(d) == 1, d
+e = d[0]
+assert e["instance"] == "sinst" and e["format"] == "lfa-snapshot-v1", e
+assert e["kind"] == "snapshot" and e["compression"] == "gzip", e
+assert e["config_included"] is True and e["distro"] == "debian", e
+assert e["desktop"] == "xfce4" and e["backend"] == "vnc", e
+assert e["bytes"] > 0 and e["lfa_version"], e
+assert re.match(r"^[0-9]{8}-[0-9]{6}(-[0-9]+)?$", e["label"]), e
+assert e["file"].startswith(sys.argv[2] + "/sinst/") and e["file"].endswith(".lfa-snapshot.tar.gz"), e
+PY37L0
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y37 list initial JSON"; fi
+if python3 - "$default_snap" "$Y37/members.txt" <<'PY37M0'
+import io, json, sys, tarfile
+with tarfile.open(sys.argv[1], "r:gz") as outer:
+    names = sorted(outer.getnames())
+    assert names == ["lfa-config.tar.gz", "manifest.json", "rootfs.tar.gz"], names
+    m = json.load(outer.extractfile("manifest.json"))
+    assert m["format"] == "lfa-snapshot-v1" and m["kind"] == "snapshot", m
+    assert m["instance"] == "sinst" and m["label"], m
+    assert m["rootfs_file"] == "rootfs.tar.gz" and m["config_file"] == "lfa-config.tar.gz", m
+    assert m["rootfs_disk_kib"] > 0 and m["rootfs_bytes"] > 0 and m["config_bytes"] > 0, m
+    assert m["config_included"] is True and len(m["rootfs_sha256"]) == 64, m
+    assert "proc" in m["excluded"] and "tmp" in m["excluded"], m
+PY37M0
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y37 archive members/manifest"; fi
+B37 create -i sinst --no-state > "$Y37/default2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y37 create default uniqueness" "Snapshot created: $AR37/sinst/" "$Y37/default2.log" || { fail=$((fail+1)); echo "FAIL: Y37 second default create exit $rc"; }
+B37 list -i sinst --json > "$Y37/list-unique.json" 2>/dev/null
+if python3 - "$Y37/list-unique.json" <<'PY37U0'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+labels = [x["label"] for x in d]
+assert len(labels) >= 2 and len(labels) == len(set(labels)), labels
+assert any(x["config_included"] is False for x in d), d
+PY37U0
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y37 default labels unique"; fi
+
+# Explicit labels, overwrite refusal/force, verify and excluded paths.
+B37 create -i sinst --label base > "$Y37/create-base.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 create base exit $rc"; cat "$Y37/create-base.log" >&2; }
+B37 create -i sinst --label base > "$Y37/exists.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y37 existing snapshot refusal" "Snapshot already exists: $AR37/sinst/base.lfa-snapshot.tar.gz" "$Y37/exists.log" || { fail=$((fail+1)); echo "FAIL: Y37 existing snapshot exit $rc"; }
+check "Y37 existing snapshot force hint" 'use --force to overwrite' "$Y37/exists.log"
+B37 create -i sinst --label base --force > "$Y37/force.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 forced create exit $rc"; }
+B37 verify -i sinst base > "$Y37/verify.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y37 verify output" "[ok] Snapshot verified: $AR37/sinst/base.lfa-snapshot.tar.gz" "$Y37/verify.log" || { fail=$((fail+1)); echo "FAIL: Y37 verify exit $rc"; }
+if python3 - "$AR37/sinst/base.lfa-snapshot.tar.gz" <<'PY37EX'
+import io, sys, tarfile
+with tarfile.open(sys.argv[1], "r:gz") as outer:
+    raw = outer.extractfile("rootfs.tar.gz").read()
+with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as inner:
+    names = {n[2:] if n.startswith("./") else n for n in inner.getnames()}
+assert "home/dev/hello.txt" in names and "etc/termux-linux-manager.conf" in names, names
+assert "bin/snap-tool" in names and "home/dev/link.txt" in names, names
+assert "tmp" in names and "proc" in names and "sys" in names and "dev" in names and "run" in names, names
+for bad in ("tmp/junk", "proc/1", "sys/k", "dev/null", "run/sock",
+            "var/log/syslog", "var/cache/apt/pkgcache.bin",
+            "var/lib/apt/lists/x", "root/.cache/r", "home/dev/.cache/sub/c"):
+    assert bad not in names, bad
+PY37EX
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y37 volatile path exclusions"; fi
+B37 create -i sinst --no-state --label nostate > "$Y37/nostate.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y37 no-state create output" 'No LFA host preferences included.' "$Y37/nostate.log" || { fail=$((fail+1)); echo "FAIL: Y37 no-state create exit $rc"; }
+B37 verify -i sinst nostate > /dev/null 2>&1 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 verify no-state snapshot"; }
+
+# List text/JSON, filtering and errors.
+B37 list -i sinst > "$Y37/list.log" 2>&1
+check "Y37 list header" 'SNAPSHOTS' "$Y37/list.log"
+check "Y37 list base row" 'base' "$Y37/list.log"
+check "Y37 list path" "$AR37/sinst/base.lfa-snapshot.tar.gz" "$Y37/list.log"
+B37 list > "$Y37/list-all.log" 2>&1
+check "Y37 list all" 'sinst' "$Y37/list-all.log"
+B37 list -i noinst > "$Y37/list-none.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y37 list none" 'No snapshots found.' "$Y37/list-none.log" || { fail=$((fail+1)); echo "FAIL: Y37 list none exit $rc"; }
+B37 list -i 'Bad Name!' > "$Y37/badinst.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y37 list bad instance" 'Invalid instance name: Bad Name!' "$Y37/badinst.log" || { fail=$((fail+1)); echo "FAIL: Y37 bad instance exit $rc"; }
+B37 list --bogus > "$Y37/badlist.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y37 list unknown option" 'Unknown snapshot option: --bogus' "$Y37/badlist.log" || { fail=$((fail+1)); echo "FAIL: Y37 bad list option exit $rc"; }
+
+# Restore: rootfs, pre-restore safety snapshot, rollback of that snapshot.
+printf 'modified\n' > "$R37/home/dev/hello.txt"
+printf 'extra\n' > "$R37/home/dev/extra.txt"
+B37 restore -i sinst base > "$Y37/restore.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 restore exit $rc"; cat "$Y37/restore.log" >&2; }
+check "Y37 restore output" '[ok] Snapshot restored for sinst: base.' "$Y37/restore.log"
+check "Y37 restore rootfs path" "Rootfs: $R37" "$Y37/restore.log"
+check "Y37 restore content" 'snapshot-original' "$R37/home/dev/hello.txt"
+[ ! -e "$R37/home/dev/extra.txt" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 restore kept extra file"; }
+[ -x "$R37/bin/snap-tool" ] && [ -L "$R37/home/dev/link.txt" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 restore mode/symlink"; }
+check "Y37 restore display prefs" 'DPI=128' "$HOME/.config/linux-for-android/display/sinst.conf"
+check "Y37 restore headless autostart off" 'AUTOSTART=0' "$PREFIX/var/lib/lfa/headless/sinst/config"
+check "Y37 restore headless ssh pref" 'SSH=1' "$PREFIX/var/lib/lfa/headless/sinst/config"
+pre37="$(sed -n 's/^     Pre-restore snapshot: //p' "$Y37/restore.log" | head -n 1)"
+[ -n "$pre37" ] && [ -f "$AR37/sinst/$pre37.lfa-snapshot.tar.gz" ] && [ "$(stat -c %a "$AR37/sinst/$pre37.lfa-snapshot.tar.gz")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 pre-restore snapshot missing/mode"; }
+B37 verify -i sinst "$pre37" > "$Y37/preverify.log" 2>&1 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 pre-restore verify"; }
+B37 restore -i sinst "$pre37" --no-pre-restore > "$Y37/rollback.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 rollback restore exit $rc"; }
+check "Y37 rollback content" 'modified' "$R37/home/dev/hello.txt"
+[ -f "$R37/home/dev/extra.txt" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 rollback missing extra"; }
+check "Y37 restore no-pre-restore output" 'Pre-restore snapshot: skipped (--no-pre-restore)' "$Y37/rollback.log"
+n_before37="$(ls "$AR37/sinst"/*.lfa-snapshot.tar.gz 2>/dev/null | wc -l | tr -d ' ')"
+B37 restore -i sinst base --no-pre-restore > /dev/null 2>&1; rc=$?
+n_after37="$(ls "$AR37/sinst"/*.lfa-snapshot.tar.gz 2>/dev/null | wc -l | tr -d ' ')"
+[ "$rc" = "0" ] && [ "$n_before37" = "$n_after37" ] && check "Y37 restore base again" 'snapshot-original' "$R37/home/dev/hello.txt" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 --no-pre-restore added snapshot"; }
+# --no-state restore keeps current host preferences.
+printf 'PROFILE=desktop\nDPI=555\n' > "$HOME/.config/linux-for-android/display/sinst.conf"
+chmod 600 "$HOME/.config/linux-for-android/display/sinst.conf"
+B37 restore -i sinst base --no-state --no-pre-restore > "$Y37/restore-nostate.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y37 restore no-state keeps prefs" 'DPI=555' "$HOME/.config/linux-for-android/display/sinst.conf" || { fail=$((fail+1)); echo "FAIL: Y37 restore no-state exit $rc"; }
+printf 'PROFILE=desktop\nDPI=128\n' > "$HOME/.config/linux-for-android/display/sinst.conf"
+chmod 600 "$HOME/.config/linux-for-android/display/sinst.conf"
+printf 'USER=dev\nROOT=0\nAUTOSTART=1\nSSH=1\nLAN=0\n' > "$PREFIX/var/lib/lfa/headless/sinst/config"
+chmod 600 "$PREFIX/var/lib/lfa/headless/sinst/config"
+
+# Busy instance checks (proot, headless server, guest sshd, false positive).
+( exec -a "$R37/bin/sh" sleep 30 ) & busy37=$!
+wait_cmdline "$busy37" '/containers/sinst/rootfs' || true
+B37 restore -i sinst base --no-pre-restore > "$Y37/busy-proot.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y37 busy proot restore" 'is in use (running proot session)' "$Y37/busy-proot.log" || { fail=$((fail+1)); echo "FAIL: Y37 busy proot restore exit $rc"; }
+kill "$busy37" 2>/dev/null || true
+wait "$busy37" 2>/dev/null || true
+printf '%s 0\n' "$$" > "$PREFIX/var/lib/lfa/headless/sinst/server.pid"
+chmod 600 "$PREFIX/var/lib/lfa/headless/sinst/server.pid"
+B37 create -i sinst --label busyhl > "$Y37/busy-hl.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y37 busy headless create" 'is in use (headless server)' "$Y37/busy-hl.log" || { fail=$((fail+1)); echo "FAIL: Y37 busy headless exit $rc"; }
+[ ! -e "$AR37/sinst/busyhl.lfa-snapshot.tar.gz" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 busy headless left snapshot"; }
+rm -f "$PREFIX/var/lib/lfa/headless/sinst/server.pid"
+mkdir -p "$PREFIX/var/lib/lfa/instances/sinst.ssh"
+( exec -a "$PREFIX/bin/sshd-sinst" sleep 30 ) & ssh37=$!
+wait_cmdline "$ssh37" 'sshd-sinst' || true
+printf '%s\n' "$ssh37" > "$PREFIX/var/lib/lfa/instances/sinst.ssh/wrapper.pid"
+B37 create -i sinst --label busyssh > "$Y37/busy-ssh.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y37 busy guest sshd create" 'is in use (guest sshd)' "$Y37/busy-ssh.log" || { fail=$((fail+1)); echo "FAIL: Y37 busy guest sshd exit $rc"; }
+[ ! -e "$AR37/sinst/busyssh.lfa-snapshot.tar.gz" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 busy ssh left snapshot"; }
+kill "$ssh37" 2>/dev/null || true
+wait "$ssh37" 2>/dev/null || true
+rm -rf "$PREFIX/var/lib/lfa/instances/sinst.ssh"
+python3 -c 'import time; time.sleep(20)' "$R37" & mention37=$!
+wait_cmdline "$mention37" '/containers/sinst/rootfs' || true
+B37 create -i sinst --label mention --no-state > "$Y37/mention.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 shell mentioning path treated as busy (exit $rc)"; cat "$Y37/mention.log" >&2; }
+kill "$mention37" 2>/dev/null || true
+wait "$mention37" 2>/dev/null || true
+B37 delete -i sinst mention > /dev/null 2>&1
+
+# Restore refusal when busy leaves rootfs untouched.
+printf 'untouched-while-busy\n' > "$R37/home/dev/hello.txt"
+( exec -a "$R37/bin/sh" sleep 30 ) & busy37b=$!
+wait_cmdline "$busy37b" '/containers/sinst/rootfs' || true
+B37 restore -i sinst base --no-pre-restore > /dev/null 2>&1
+check "Y37 busy restore untouched" 'untouched-while-busy' "$R37/home/dev/hello.txt"
+kill "$busy37b" 2>/dev/null || true
+wait "$busy37b" 2>/dev/null || true
+B37 restore -i sinst base --no-pre-restore > /dev/null 2>&1
+
+# Volume/space preflight for create, restore and import.
+mkdir -p "$Y37/lowbin"
+cat > "$Y37/lowbin/df" <<'FAKEDF37'
+#!/bin/sh
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n'
+printf 'fake 1000 999 1 99%% /fake\n'
+FAKEDF37
+chmod +x "$Y37/lowbin/df"
+( PATH="$Y37/lowbin:$PATH"; B37 create -i sinst --label nospace > "$Y37/nospace.log" 2>&1 ); rc=$?
+[ "$rc" = "1" ] && check "Y37 create low space" 'Not enough free space for a full snapshot' "$Y37/nospace.log" || { fail=$((fail+1)); echo "FAIL: Y37 create low space exit $rc"; }
+[ ! -e "$AR37/sinst/nospace.lfa-snapshot.tar.gz" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 low space created snapshot"; }
+printf 'before-space-restore\n' > "$R37/home/dev/hello.txt"
+( PATH="$Y37/lowbin:$PATH"; B37 restore -i sinst base --no-pre-restore > "$Y37/restore-space.log" 2>&1 ); rc=$?
+[ "$rc" = "1" ] && check "Y37 restore low space" 'Not enough free space to extract rootfs' "$Y37/restore-space.log" || { fail=$((fail+1)); echo "FAIL: Y37 restore low space exit $rc"; }
+check "Y37 restore low space untouched" 'before-space-restore' "$R37/home/dev/hello.txt"
+B37 restore -i sinst base --no-pre-restore > /dev/null 2>&1
+
+# Delete and error paths.
+B37 create -i sinst --label delme --no-state > /dev/null 2>&1
+B37 delete -i sinst delme > "$Y37/delete.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y37 delete output" '[ok] Snapshot deleted: sinst/delme.' "$Y37/delete.log" || { fail=$((fail+1)); echo "FAIL: Y37 delete exit $rc"; }
+[ ! -e "$AR37/sinst/delme.lfa-snapshot.tar.gz" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 delete left file"; }
+B37 delete -i sinst delme > "$Y37/delete-missing.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y37 delete missing" 'Snapshot not found: sinst/delme.' "$Y37/delete-missing.log" || { fail=$((fail+1)); echo "FAIL: Y37 delete missing exit $rc"; }
+B37 create -i sinst --label 'bad/label' > "$Y37/badlabel.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y37 invalid label" 'Invalid snapshot label: bad/label' "$Y37/badlabel.log" || { fail=$((fail+1)); echo "FAIL: Y37 invalid label exit $rc"; }
+B37 create --bogus > "$Y37/badopt.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y37 create unknown option" 'Unknown snapshot option: --bogus' "$Y37/badopt.log" || { fail=$((fail+1)); echo "FAIL: Y37 create bad option exit $rc"; }
+B37 restore -i sinst nosuch > "$Y37/restore-missing.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y37 restore missing" 'Snapshot not found: sinst/nosuch.' "$Y37/restore-missing.log" || { fail=$((fail+1)); echo "FAIL: Y37 restore missing exit $rc"; }
+B37 verify -i sinst > "$Y37/verify-noarg.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y37 verify usage" 'Usage: lfa snapshot verify' "$Y37/verify-noarg.log" || { fail=$((fail+1)); echo "FAIL: Y37 verify noarg exit $rc"; }
+B37 bogus > "$Y37/bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y37 unknown subcommand" 'Unknown snapshot command: bogus' "$Y37/bogus.log" || { fail=$((fail+1)); echo "FAIL: Y37 snapshot bogus exit $rc"; }
+
+# Malformed/tampered archives.
+mkdir -p "$AR37/bunsafe"
+python3 - "$AR37/bunsafe/unsafe.lfa-snapshot.tar.gz" <<'PY37UN'
+import hashlib, io, json, os, sys, tarfile, tempfile
+out = sys.argv[1]
+with tempfile.TemporaryDirectory() as td:
+    def add(tf, name, data):
+        ti = tarfile.TarInfo(name); ti.size = len(data)
+        tf.addfile(ti, io.BytesIO(data))
+    with tarfile.open(os.path.join(td, "rootfs.tar.gz"), "w:gz") as tf:
+        add(tf, "../escape.txt", b"escape\n")
+    with tarfile.open(os.path.join(td, "lfa-config.tar.gz"), "w:gz") as tf:
+        add(tf, "ok.txt", b"ok\n")
+    def sha(p): return hashlib.sha256(open(p, "rb").read()).hexdigest()
+    m = {
+        "format": "lfa-snapshot-v1", "kind": "snapshot", "lfa_version": "test",
+        "instance": "bunsafe", "label": "unsafe", "distro": "debian",
+        "desktop": "none", "backend": "none", "created": "2026-12-18T00:00:00",
+        "compression": "gzip", "config_included": True,
+        "rootfs_file": "rootfs.tar.gz", "rootfs_sha256": sha(os.path.join(td, "rootfs.tar.gz")),
+        "rootfs_bytes": os.path.getsize(os.path.join(td, "rootfs.tar.gz")),
+        "rootfs_disk_kib": 4,
+        "config_file": "lfa-config.tar.gz", "config_sha256": sha(os.path.join(td, "lfa-config.tar.gz")),
+        "config_bytes": os.path.getsize(os.path.join(td, "lfa-config.tar.gz")),
+        "excluded": "proc,sys,dev,run,tmp",
+    }
+    open(os.path.join(td, "manifest.json"), "w").write(json.dumps(m, indent=2) + "\n")
+    with tarfile.open(out, "w:gz") as tf:
+        for n in ("manifest.json", "rootfs.tar.gz", "lfa-config.tar.gz"):
+            tf.add(os.path.join(td, n), arcname=n)
+PY37UN
+B37 verify -i bunsafe unsafe > "$Y37/unsafe.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y37 unsafe inner paths" 'unsafe paths' "$Y37/unsafe.log" || { fail=$((fail+1)); echo "FAIL: Y37 unsafe inner exit $rc"; }
+M37 import "$AR37/bunsafe/unsafe.lfa-snapshot.tar.gz" -i bunsafe2 > "$Y37/unsafe-import.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && [ ! -e "$PREFIX/var/lib/proot-distro/containers/bunsafe2/rootfs" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 unsafe import created target"; }
+rm -rf "$AR37/bunsafe"
+mkdir -p "$Y37/tamper"
+tar -xzf "$AR37/sinst/base.lfa-snapshot.tar.gz" -C "$Y37/tamper"
+printf 'tamper\n' >> "$Y37/tamper/rootfs.tar.gz"
+( cd "$Y37/tamper" && tar -czf "$AR37/sinst/tampered.lfa-snapshot.tar.gz" manifest.json rootfs.tar.gz lfa-config.tar.gz )
+B37 verify -i sinst tampered > "$Y37/tamper.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y37 tamper checksum" 'rootfs.tar.gz checksum mismatch' "$Y37/tamper.log" || { fail=$((fail+1)); echo "FAIL: Y37 tamper exit $rc"; }
+rm -f "$AR37/sinst/tampered.lfa-snapshot.tar.gz"
+mkdir -p "$Y37/unknown"
+tar -xzf "$AR37/sinst/base.lfa-snapshot.tar.gz" -C "$Y37/unknown"
+printf 'x\n' > "$Y37/unknown/extra.txt"
+( cd "$Y37/unknown" && tar -czf "$AR37/sinst/unknown.lfa-snapshot.tar.gz" manifest.json rootfs.tar.gz lfa-config.tar.gz extra.txt )
+B37 verify -i sinst unknown > "$Y37/unknown.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y37 unknown outer member" 'Invalid archive member list' "$Y37/unknown.log" || { fail=$((fail+1)); echo "FAIL: Y37 unknown member exit $rc"; }
+rm -f "$AR37/sinst/unknown.lfa-snapshot.tar.gz"
+mkdir -p "$Y37/badmanifest"
+tar -xzf "$AR37/sinst/base.lfa-snapshot.tar.gz" -C "$Y37/badmanifest"
+sed -i '/rootfs_disk_kib/d' "$Y37/badmanifest/manifest.json"
+( cd "$Y37/badmanifest" && tar -czf "$AR37/sinst/badmanifest.lfa-snapshot.tar.gz" manifest.json rootfs.tar.gz lfa-config.tar.gz )
+B37 verify -i sinst badmanifest > "$Y37/badmanifest.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y37 malformed manifest" 'Unsupported or malformed snapshot manifest.' "$Y37/badmanifest.log" || { fail=$((fail+1)); echo "FAIL: Y37 malformed manifest exit $rc"; }
+rm -f "$AR37/sinst/badmanifest.lfa-snapshot.tar.gz"
+
+# Legacy installed-rootfs layout.
+L37="$PREFIX/var/lib/proot-distro/installed-rootfs/legacyinst"
+mkdir -p "$L37/etc" "$L37/bin" "$L37/home/dev"
+printf 'DISTRO="alpine"\nDE="none"\nSERVER="none"\n' > "$L37/etc/termux-linux-manager.conf"
+printf 'legacy-original\n' > "$L37/home/dev/hello.txt"
+B37 create -i legacyinst --label legacy --no-state > "$Y37/legacy-create.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 legacy create exit $rc"; cat "$Y37/legacy-create.log" >&2; }
+printf 'legacy-changed\n' > "$L37/home/dev/hello.txt"
+B37 restore -i legacyinst legacy --no-state --no-pre-restore > "$Y37/legacy-restore.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y37 legacy restore" 'legacy-original' "$L37/home/dev/hello.txt" && [ ! -e "$PREFIX/var/lib/proot-distro/containers/legacyinst" ] || { fail=$((fail+1)); echo "FAIL: Y37 legacy restore exit $rc"; }
+
+# Migration export, verify, import and pre-restore safety.
+M37 export -i sinst -o "$Y37/src.lfa-migrate.tar.gz" > "$Y37/mexport.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 migrate export exit $rc"; cat "$Y37/mexport.log" >&2; }
+check "Y37 migrate export output" "[ok] Migration archive created: $Y37/src.lfa-migrate.tar.gz" "$Y37/mexport.log"
+check "Y37 migrate export state" 'Includes LFA display/headless preferences.' "$Y37/mexport.log"
+[ "$(stat -c %a "$Y37/src.lfa-migrate.tar.gz")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 migrate archive mode"; }
+if python3 - "$Y37/src.lfa-migrate.tar.gz" <<'PY37MM'
+import json, sys, tarfile
+with tarfile.open(sys.argv[1], "r:gz") as outer:
+    assert sorted(outer.getnames()) == ["lfa-config.tar.gz", "manifest.json", "rootfs.tar.gz"], outer.getnames()
+    m = json.load(outer.extractfile("manifest.json"))
+    assert m["format"] == "lfa-snapshot-v1" and m["kind"] == "migration", m
+    assert m["instance"] == "sinst" and m["label"].startswith("migration-"), m
+    assert m["compression"] == "gzip" and m["config_included"] is True, m
+    assert m["rootfs_disk_kib"] > 0 and len(m["rootfs_sha256"]) == 64, m
+PY37MM
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y37 migrate manifest"; fi
+M37 export -i sinst -o "$Y37/src.lfa-migrate.tar.gz" > "$Y37/mexists.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y37 migrate output exists" "Output exists: $Y37/src.lfa-migrate.tar.gz" "$Y37/mexists.log" || { fail=$((fail+1)); echo "FAIL: Y37 migrate exists exit $rc"; }
+M37 export -i sinst -o "$Y37/src.lfa-migrate.tar.gz" --force > /dev/null 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 migrate force export exit $rc"; }
+M37 verify "$Y37/src.lfa-migrate.tar.gz" > "$Y37/mverify.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y37 migrate verify output" "[ok] Migration archive verified: $Y37/src.lfa-migrate.tar.gz" "$Y37/mverify.log" || { fail=$((fail+1)); echo "FAIL: Y37 migrate verify exit $rc"; }
+M37 verify "$AR37/sinst/base.lfa-snapshot.tar.gz" > "$Y37/kindsnap.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y37 migrate kind mismatch" "Archive is not a migration archive (found kind 'snapshot')." "$Y37/kindsnap.log" || { fail=$((fail+1)); echo "FAIL: Y37 migrate kind mismatch exit $rc"; }
+M37 verify "$Y37/nosuch.tar.gz" > "$Y37/mmissing.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y37 migrate verify missing" 'Archive not found:' "$Y37/mmissing.log" || { fail=$((fail+1)); echo "FAIL: Y37 migrate missing exit $rc"; }
+M37 import > "$Y37/mnoarg.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y37 migrate import usage" 'Usage: lfa migrate import FILE' "$Y37/mnoarg.log" || { fail=$((fail+1)); echo "FAIL: Y37 migrate noarg exit $rc"; }
+M37 bogus > "$Y37/mbogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y37 migrate unknown subcommand" 'Unknown migrate command: bogus' "$Y37/mbogus.log" || { fail=$((fail+1)); echo "FAIL: Y37 migrate bogus exit $rc"; }
+M37 import "$Y37/src.lfa-migrate.tar.gz" -i msrcimport > "$Y37/mimport.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 migrate import exit $rc"; cat "$Y37/mimport.log" >&2; }
+check "Y37 migrate import output" '[ok] Migration imported as msrcimport.' "$Y37/mimport.log"
+check "Y37 migrate import rootfs" 'snapshot-original' "$PREFIX/var/lib/proot-distro/containers/msrcimport/rootfs/home/dev/hello.txt"
+check "Y37 migrate import display prefs" 'DPI=128' "$HOME/.config/linux-for-android/display/msrcimport.conf"
+[ "$(stat -c %a "$HOME/.config/linux-for-android/display/msrcimport.conf")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 migrate display conf mode"; }
+check "Y37 migrate import headless autostart off" 'AUTOSTART=0' "$PREFIX/var/lib/lfa/headless/msrcimport/config"
+check "Y37 migrate import headless ssh" 'SSH=1' "$PREFIX/var/lib/lfa/headless/msrcimport/config"
+[ ! -e "$PREFIX/var/lib/lfa/instances/msrcimport.env" ] && [ ! -e "$HOME/.termux/boot/lfa-headless-msrcimport.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 import created slot/boot hook"; }
+# Default export path and --no-state import.
+M37 export -i sinst --no-state > "$Y37/mdef.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && [ -f "$HOME/sinst.lfa-migrate.tar.gz" ] && check "Y37 migrate default output" "Migration archive created: $HOME/sinst.lfa-migrate.tar.gz" "$Y37/mdef.log" || { fail=$((fail+1)); echo "FAIL: Y37 migrate default export exit $rc"; }
+check "Y37 migrate no-state export" 'No LFA host preferences included.' "$Y37/mdef.log"
+M37 import "$HOME/sinst.lfa-migrate.tar.gz" -i mnstate --no-state > "$Y37/mnstate.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && [ ! -e "$HOME/.config/linux-for-android/display/mnstate.conf" ] && [ ! -e "$PREFIX/var/lib/lfa/headless/mnstate/config" ] && check "Y37 migrate no-state rootfs" 'snapshot-original' "$PREFIX/var/lib/proot-distro/containers/mnstate/rootfs/home/dev/hello.txt" || { fail=$((fail+1)); echo "FAIL: Y37 migrate no-state import"; }
+
+# Existing target refusal, --force pre-restore snapshot and recovery.
+MOLD="$PREFIX/var/lib/proot-distro/containers/mold/rootfs"
+mkdir -p "$MOLD/home/dev" "$PREFIX/var/lib/lfa/instances/mold.ssh" "$PREFIX/var/lib/lfa/headless/mold"
+printf 'old-target\n' > "$MOLD/home/dev/hello.txt"
+printf 'PROFILE=desktop\nDPI=777\n' > "$HOME/.config/linux-for-android/display/mold.conf"
+chmod 600 "$HOME/.config/linux-for-android/display/mold.conf"
+printf 'USER=old\nROOT=0\nAUTOSTART=1\nSSH=0\nLAN=0\n' > "$PREFIX/var/lib/lfa/headless/mold/config"
+chmod 600 "$PREFIX/var/lib/lfa/headless/mold/config"
+printf 'SLOT=1\nINSTANCE=mold\n' > "$PREFIX/var/lib/lfa/instances/mold.env"
+printf 'key\n' > "$PREFIX/var/lib/lfa/instances/mold.ssh/ssh_host_ed25519_key"
+chmod 600 "$PREFIX/var/lib/lfa/instances/mold.ssh/ssh_host_ed25519_key"
+M37 import "$Y37/src.lfa-migrate.tar.gz" -i mold > "$Y37/mold-exists.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y37 import existing refusal" "Instance 'mold' already exists (use --force to replace it)." "$Y37/mold-exists.log" || { fail=$((fail+1)); echo "FAIL: Y37 import exists exit $rc"; }
+check "Y37 import existing untouched" 'old-target' "$MOLD/home/dev/hello.txt"
+M37 import "$Y37/src.lfa-migrate.tar.gz" -i mold --force > "$Y37/mold-force.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 import force exit $rc"; cat "$Y37/mold-force.log" >&2; }
+check "Y37 import force rootfs" 'snapshot-original' "$MOLD/home/dev/hello.txt"
+check "Y37 import force display prefs" 'DPI=128' "$HOME/.config/linux-for-android/display/mold.conf"
+check "Y37 import force headless prefs" 'AUTOSTART=0' "$PREFIX/var/lib/lfa/headless/mold/config"
+check "Y37 import force headless ssh" 'SSH=1' "$PREFIX/var/lib/lfa/headless/mold/config"
+[ ! -e "$PREFIX/var/lib/lfa/instances/mold.env" ] && [ ! -e "$PREFIX/var/lib/lfa/instances/mold.ssh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 import force left old slot/ssh state"; }
+pre_mold="$(sed -n 's/^     Pre-restore snapshot: //p' "$Y37/mold-force.log" | head -n 1)"
+[ -n "$pre_mold" ] && [ -f "$AR37/mold/$pre_mold.lfa-snapshot.tar.gz" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 import pre-restore snapshot missing"; }
+B37 restore -i mold "$pre_mold" --no-pre-restore > "$Y37/mold-recover.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y37 import pre-restore recovers rootfs" 'old-target' "$MOLD/home/dev/hello.txt" && check "Y37 import pre-restore recovers prefs" 'DPI=777' "$HOME/.config/linux-for-android/display/mold.conf" || { fail=$((fail+1)); echo "FAIL: Y37 import pre-restore recovery exit $rc"; }
+# --force --no-pre-restore skips the automatic snapshot.
+MNOP="$PREFIX/var/lib/proot-distro/containers/mnopre/rootfs"
+mkdir -p "$MNOP/home/dev"
+printf 'old-nopre\n' > "$MNOP/home/dev/hello.txt"
+M37 import "$Y37/src.lfa-migrate.tar.gz" -i mnopre --force --no-pre-restore > "$Y37/mnopre.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y37 import no-pre-restore rootfs" 'snapshot-original' "$MNOP/home/dev/hello.txt" && [ ! -e "$AR37/mnopre" ] || { fail=$((fail+1)); echo "FAIL: Y37 import no-pre-restore exit $rc/left snapshot"; }
+# Space preflight for import.
+( PATH="$Y37/lowbin:$PATH"; M37 import "$Y37/src.lfa-migrate.tar.gz" -i mspacelow > "$Y37/import-space.log" 2>&1 ); rc=$?
+[ "$rc" = "1" ] && check "Y37 import low space" 'Not enough free space to extract rootfs' "$Y37/import-space.log" || { fail=$((fail+1)); echo "FAIL: Y37 import low space exit $rc"; }
+[ ! -e "$PREFIX/var/lib/proot-distro/containers/mspacelow/rootfs" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 import low space created rootfs"; }
+
+# Syntax and wiring.
+bash -n "$REPO/lib/lfa-snapshots.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 snapshot syntax"; }
+check "Y37 module source" '. "$LFA_DIR/lib/lfa-snapshots.sh"' "$REPO/install_linux.sh"
+check "Y37 runtime copy" 'cp -f "$LFA_DIR/lib/lfa-snapshots.sh" "$PREFIX/bin/lfa-snapshots.sh"' "$REPO/install_linux.sh"
+check "Y37 CLI dispatch snapshot" 'snapshot) lfa_snapshot_cmd "$@" ;;' "$REPO/install_linux.sh"
+check "Y37 CLI dispatch migrate" 'migrate) lfa_migrate_cmd "$@" ;;' "$REPO/install_linux.sh"
+check "Y37 CLI help snapshot case" 'snapshot) lfa_snapshot_usage ;;' "$REPO/install_linux.sh"
+
+echo "===== Y37b: snapshot and migration documentation ====="
+[ -s "$REPO/docs/SNAPSHOTS.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37b snapshot guide missing"; }
+check "Y37b guide snapshot command" 'lfa snapshot' "$REPO/docs/SNAPSHOTS.md"
+check "Y37b guide migrate command" 'lfa migrate' "$REPO/docs/SNAPSHOTS.md"
+check "Y37b guide format" 'lfa-snapshot-v1' "$REPO/docs/SNAPSHOTS.md"
+check "Y37b guide manifest" 'manifest.json' "$REPO/docs/SNAPSHOTS.md"
+check "Y37b guide rootfs gzip" 'rootfs.tar.gz' "$REPO/docs/SNAPSHOTS.md"
+check "Y37b guide rootfs zstd" 'rootfs.tar.zst' "$REPO/docs/SNAPSHOTS.md"
+check "Y37b guide config member" 'lfa-config.tar.gz' "$REPO/docs/SNAPSHOTS.md"
+check "Y37b guide checksum field" 'rootfs_sha256' "$REPO/docs/SNAPSHOTS.md"
+check "Y37b guide disk field" 'rootfs_disk_kib' "$REPO/docs/SNAPSHOTS.md"
+check "Y37b guide volatile paths" '/proc, /sys, /dev, /run, /tmp' "$REPO/docs/SNAPSHOTS.md"
+check "Y37b guide pre-restore" 'pre-restore' "$REPO/docs/SNAPSHOTS.md"
+check "Y37b guide no-pre-restore" '--no-pre-restore' "$REPO/docs/SNAPSHOTS.md"
+check "Y37b guide free space" 'free space' "$REPO/docs/SNAPSHOTS.md"
+check "Y37b guide permissions" '0600' "$REPO/docs/SNAPSHOTS.md"
+check "Y37b guide default migrate path" '~/<instance>.lfa-migrate.tar.gz' "$REPO/docs/SNAPSHOTS.md"
+check "Y37b guide honest limits" 'Honest limits' "$REPO/docs/SNAPSHOTS.md"
+check "Y37b README link" 'docs/SNAPSHOTS.md' "$REPO/README.md"
+check "Y37b README snapshot" 'lfa snapshot' "$REPO/README.md"
+check "Y37b README migrate" 'lfa migrate' "$REPO/README.md"
+check "Y37b docs index" 'SNAPSHOTS.md' "$REPO/docs/README.md"
+check "Y37b architecture module" 'lfa-snapshots.sh' "$REPO/docs/ARCHITECTURE.md"
+check "Y37b architecture pre-restore" 'pre-restore' "$REPO/docs/ARCHITECTURE.md"
+check "Y37b decisions snapshots" 'D36' "$REPO/docs/DECISIONS.md"
+check "Y37b changelog snapshots" 'lfa snapshot' "$REPO/CHANGELOG.md"
+check "Y37b test report snapshots" 'Snapshots and migration' "$REPO/docs/TEST-REPORT.md"
+check "Y37b troubleshooting snapshots" 'lfa snapshot' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y37b troubleshooting section" '9.10' "$REPO/docs/TROUBLESHOOTING.md"
+
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
 grep -qF 'docs/TROUBLESHOOTING.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z README does not link the troubleshooting guide"; }
