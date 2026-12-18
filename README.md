@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `2236` checks with 0 failures. The same suite runs on the
+> The test suite runs `2353` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -475,6 +475,16 @@ as experimental only.
   extracts into a new instance (or replaces with `--force`) while copying
   display/headless preferences without boot hooks, PID/log state or slots.
   See [docs/BUNDLE.md](docs/BUNDLE.md).
+- `lfa tailscale` is a temporary-only Tailscale userspace spike under
+  `$PREFIX/tmp/lfa-tailscale-test`: `spike` downloads the Termux/Android build
+  (`bropines/tailscale-termux-cli` release binaries), verifies both against
+  `SHA256SUMS`, isolates `HOME`/XDG/`TMPDIR`, tests
+  `tailscaled --tun=userspace-networking`, checks the local API and
+  `tailscale serve` command, writes `spike-report.json`, and stops the test
+  daemon. Official static Linux binaries hit Android seccomp `SIGSYS`
+  (`faccessat2`) in the CLI, hence the Android build; nothing is installed
+  system-wide or uses `/dev/net/tun`. A live tailnet login/serve still needs
+  your account. See [docs/TAILSCALE.md](docs/TAILSCALE.md).
 
 ### Portability and convenience
 
@@ -601,6 +611,7 @@ is accepted.
 | `lfa headless` | background server without desktop/X11/VNC/Pulse; `start`, `stop`, `status`, `list`, `enable`, `disable`, `logs` |
 | `lfa memguard` | sample free RAM, warn on low/critical memory, and optionally stop headless servers; `status`, `check`, `start`, `stop`, `disable`, `logs` |
 | `lfa bundle` | portable instance bundles with manifest and checksums: `create`, `info`, `verify`, `restore` |
+| `lfa tailscale` | temporary userspace Tailscale spike (Termux build + SHA-256 verify), start/stop, login and `serve` passthrough under `$PREFIX/tmp/lfa-tailscale-test` |
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
@@ -659,6 +670,9 @@ lfa memguard check --low-mb 1000 --critical-mb 500
 lfa bundle create -i ubuntu -o ~/ubuntu.lfa-bundle.tar.gz
 lfa bundle verify ~/ubuntu.lfa-bundle.tar.gz
 lfa bundle restore ~/ubuntu.lfa-bundle.tar.gz -i ubuntu-copy
+lfa tailscale spike
+lfa tailscale status
+lfa tailscale serve --bg http://127.0.0.1:8080
 lfa appimage add ~/Foo.AppImage
 lfa appimage run Foo
 lfa storage status
@@ -944,6 +958,40 @@ existing output/target requires `--force`. Restore copies the rootfs and
 forces headless `AUTOSTART=0`, never imports boot hooks or PID/logs, and
 leaves slots to be allocated on first use. Existing target processes are
 stopped only with `--force`. See [docs/BUNDLE.md](docs/BUNDLE.md).
+
+### Tailscale userspace spike (temporary)
+
+Experiment with Tailscale inside proot without `/dev/net/tun` or a persistent
+install:
+
+```bash
+lfa tailscale doctor
+lfa tailscale spike                  # download/test under $PREFIX/tmp/lfa-tailscale-test
+lfa tailscale status --json
+lfa tailscale start
+lfa tailscale login                  # interactive tailnet login
+lfa tailscale serve --bg http://127.0.0.1:8080
+lfa tailscale stop
+lfa tailscale clean
+```
+
+Everything (binaries, downloaded files, `HOME`/XDG, `TMPDIR`, state, socket,
+logs and report) stays in `$PREFIX/tmp/lfa-tailscale-test` (override:
+`LFA_TAILSCALE_ROOT`). `spike` downloads the Termux/Android Tailscale build
+from `bropines/tailscale-termux-cli`'s latest release, verifies
+`tailscale-<asset>` and `tailscaled-<asset>` against the release
+`SHA256SUMS`, stages them in the temp root, runs
+`tailscaled --tun=userspace-networking` with an isolated environment and
+temp state/socket, checks the local API plus `tailscale serve --help/status`,
+writes a mode-`0600` `spike-report.json`, and stops its test daemon. Official
+static Linux binaries crash in the Termux CLI with Android seccomp `SIGSYS`
+(`faccessat2`), which is why the spike uses the Android build; for tests,
+`LFA_TAILSCALE_TARBALL` and `LFA_TAILSCALE_BASE_URL` give offline/local
+sources. `start` refuses unless the report says `ready: true`. Nothing is
+copied to `$PREFIX/bin` by these commands, no Android VPN slot or Termux sshd
+is touched, and a live tailnet login/inbound serve still needs your Tailscale
+account and verification from another device. See
+[docs/TAILSCALE.md](docs/TAILSCALE.md).
 
 ### USB devices
 
@@ -2355,7 +2403,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=2236 FAIL=0
+./tests/test-all.sh   # expect: PASS=2353 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

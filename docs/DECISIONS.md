@@ -657,3 +657,44 @@ The format carries only host display/headless preferences, not passwords,
 plans or browser state outside the rootfs. `--force` stops the target session
 and replaces it without merging. Host tests use a tiny fixture rootfs and
 crafted archives; real large cross-device restores remain device checks.
+
+## D32: Tailscale starts as a temporary userspace spike with a verified Termux/Android build
+
+Decision: `lfa tailscale` keeps every downloaded binary, checksum list,
+`HOME`/XDG dir, `TMPDIR`, state file, socket, log, PID and report under
+`$PREFIX/tmp/lfa-tailscale-test` (override `LFA_TAILSCALE_ROOT`). `spike`
+downloads the Termux/Android release's `tailscale-<asset>` and
+`tailscaled-<asset>` plus `SHA256SUMS` from
+`bropines/tailscale-termux-cli`'s latest release (or a local tarball/mirror
+for offline tests), verifies both 64-hex SHA-256 entries, stages the
+binaries in the temp root, runs `tailscaled --tun=userspace-networking` with
+`HOME`, XDG dirs and `TMPDIR` pointing inside the temp root, verifies the
+local CLI API and `tailscale serve --help/status`, writes a mode-`0600`
+`spike-report.json` with `binary_mode: temp-only` and `ready`, then stops the
+test daemon. `start` refuses unless the report is ready; `login` and `serve`
+are explicit passthroughs with the same isolated environment; `clean`
+removes the temp root. Nothing is installed into `$PREFIX/bin` as a
+Tailscale binary, no package is added, and no Android VPN slot or
+`/dev/net/tun` is used.
+
+Why: proot has no TUN device and Android VpnService is outside Termux's
+control. Userspace networking can work as an ordinary Termux user, but on
+the real phone the official static Linux build crashed in the CLI with
+`SIGSYS: bad system call` (`syscall.faccessat2` from Go's `os/exec.LookPath`
+during clipboard init) because Android's seccomp policy rejects
+`faccessat2` for `GOOS=linux`; only `tailscaled` started. The
+Termux/Android build (`GOOS=android`) runs the CLI and daemon in the temp
+root. Verifying release checksums and isolating `HOME`/XDG/`TMPDIR` prevents
+download tampering and keeps Tailscale logs/cache out of the real Termux home.
+
+Cost: the spike is not a persistent service: Termux/reboot removes it, there
+is no boot hook or autostart, and the only optional long-running daemon is
+still in the temp root. The Termux/Android build is a third-party packaging
+of upstream Tailscale (reports as `App=tailscale-cli`, `DeviceModel=Termux`),
+not an official Termux or Tailscale package; checksums verify release
+integrity, not the project's trustworthiness. `spike` verifies local API and
+serve command availability, not live tailnet connectivity;
+`live_serve_verified` stays false and `auth_required` true until a user logs
+in and tests `serve` from another device. Host tests use fake
+binaries/tarballs and a `file://` release mirror; real downloads depend on
+network and architecture.

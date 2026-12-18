@@ -74,6 +74,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | Two instances collide on display/VNC/Pulse/SSH | [§3.10a](#310a-two-instances-collide-on-display-vnc-pulse-or-ssh-ports) |
 | Headless server will not stay up or is not reachable | [§3.10b](#310b-headless-server-will-not-stay-up-or-is-not-reachable) |
 | SSH dies after a few minutes | [§9.4](#94-ssh-dies-randomly) |
+| `lfa tailscale` spike fails or serve is unreachable | [§9.6](#96-tailscale-userspace-spike-or-serve-fails) |
 | Install or desktop is very slow | [§10.1](#101-everything-is-slow) |
 | Android kills Termux (signal 9) | [§10.2](#102-android-kills-termux-signal-9) |
 | `lfa memguard` says low/critical, or why did memory not recover? | [§10.4](#104-memory-guardian-warnings-and-relief) |
@@ -1827,6 +1828,45 @@ Do not open port 5901 to the LAN. Use the SSH tunnel from §4.4; it works with
 the default localhost binding and keeps VNC traffic inside SSH. If you need VNC
 without SSH, understand that the VNC password is the only protection and the
 connection is unencrypted.
+
+### 9.6 Tailscale userspace spike or serve fails
+
+Symptom: `lfa tailscale spike` fails downloading/extracting/starting, or
+`lfa tailscale serve --bg http://127.0.0.1:8080` asks for login/returns an
+error, or nothing is reachable from another device.
+
+Run the diagnostics first:
+
+```bash
+lfa tailscale doctor
+lfa tailscale status --json
+tail -n 80 "$PREFIX/tmp/lfa-tailscale-test/spike.log" 2>/dev/null
+cat "$PREFIX/tmp/lfa-tailscale-test/spike-report.json" 2>/dev/null
+```
+
+Everything is temporary under `$PREFIX/tmp/lfa-tailscale-test` (including
+`HOME`/XDG, `TMPDIR`, binaries, downloads, state, socket, logs and report).
+The spike needs `curl` or `wget`, `sha256sum` (or `shasum`), and `tar` when
+using `LFA_TAILSCALE_TARBALL`. It downloads the Termux/Android build
+(`tailscale-<asset>`, `tailscaled-<asset>`, `SHA256SUMS`) from
+`bropines/tailscale-termux-cli`'s latest release, or use
+`LFA_TAILSCALE_BASE_URL` for a mirror; a missing or mismatched checksum is
+refused before staging. Official static Linux tarballs do not work for the
+CLI in Termux: `tailscale version/status/serve` crashes with `SIGSYS: bad
+system call` (`faccessat2`) from Go's `os/exec.LookPath` under Android's
+seccomp policy — that is why the spike uses the Android/Termux build, not
+the static Linux one. `spike` stops its test daemon before returning;
+`start` refuses unless `spike-report.json` says `ready: true`. A ready spike
+means the userspace daemon, local API and serve command work — it does
+**not** mean a tailnet login exists. Run `lfa tailscale start`, then
+`lfa tailscale login` and complete the account login; run
+`lfa tailscale serve --bg http://127.0.0.1:8080` only after login (before
+login it reaches the daemon and returns `Logged out.`), and test the
+published URL from another device. If serve still fails, check
+`lfa tailscale serve status`. No `/dev/net/tun`, root, Android VPN slot,
+persistent install or package is used; Termux's sshd and other instances are
+untouched. Use `lfa tailscale clean` to remove the temp root. See
+[TAILSCALE.md](TAILSCALE.md).
 
 ## 10. Performance and Android limits
 

@@ -1,6 +1,6 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=2236 FAIL=0`.
+> Current development suite: `PASS=2353 FAIL=0`.
 
 ## Instance slots, 2026-12-17
 
@@ -51,6 +51,18 @@ Host verification of `lfa bundle` (`feat/bundle`).
 | Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-bundle.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-bundle.sh` to `$PREFIX/bin` |
 | Bundle lifecycle on the phone | **phone-verified with temporary fixture instances** (`bphonesrc`/`bphonedst`, removed afterward): created a mode-`0600` bundle whose outer members were exactly `manifest.json`, `rootfs.tar.gz`, `lfa-config.tar.gz`; `info --json` parsed with format `lfa-bundle-v1` and 64-hex checksums; `verify` passed; a tampered copy was rejected; restore recovered file content, symlink and executable bit, restored display/headless configs mode `0600` under the target name with `AUTOSTART=0` and no boot hook; re-restore refused and left existing data untouched; `--force` restored the original content; cleanup trap removed all fixtures; the real `ubuntu` proot session stayed alive |
 | Honest limit | Phone verification used a tiny fixture rootfs, not a full-size rootfs bundle; full-size archive/verify/restore time and cross-device storage behavior were not measured. Bundles are not encrypted and `--force` replaces the target without merging |
+
+## Tailscale userspace spike, 2026-12-18
+
+Host verification of the temporary-only `lfa tailscale` spike (`feat/tailscale`).
+
+| Check | Result |
+|---|---|
+| Host tests (Y33/Y33b) | **host-verified (116 checks)**: fake tarball/binaries and a local `file://` release mirror cover help/CLI/doctor, temp-root-only staging (no persistent binary/state), SHA-256 verification and tampered-checksum refusal, isolated `HOME`/XDG/`TMPDIR` for daemon and CLI with no writes into the real home, userspace-networking/state/socket arguments, local API and serve help/status checks, `spike-report.json` schema/ready/error/isolation fields, modes `0700` dirs and `0600` report, spike daemon stop/socket cleanup, post-spike status JSON/text, ready-report gate for start, idempotent start, login and serve passthrough, stop/idempotence, failed download report, clean removing only the temp root, default root path, and documentation/links |
+| First phone attempt (official static Linux tarball) | **phone-observed failure**: the static build downloaded and `tailscaled --tun=userspace-networking` started, but `tailscale version/status/serve` died with `SIGSYS: bad system call` at `syscall.faccessat2` from Go `os/exec.LookPath` in clipboard init (Android seccomp blocks `faccessat2` for `GOOS=linux`). The initial test also wrote log/cache under the real `$HOME/.local/share/tailscale` because env isolation was not yet added; those temp-test artifacts were removed and the module now isolates `HOME`/XDG/`TMPDIR` inside the temp root. |
+| Phone verification (`feat/tailscale`, `temp-test-wireless`) | **phone-verified**: deployed updated runtime, ran `lfa fix -i temp-test-wireless`; `lfa tailscale spike` downloaded the Termux/Android release `tailscale-aarch64`/`tailscaled-aarch64` plus `SHA256SUMS`, verified both SHA-256 entries, staged only under `$PREFIX/tmp/lfa-tailscale-test` (mode `0700`, report `0600`), and returned ready with version `1.106.7-dev20261124`, `binary_mode: temp-only`, `userspace_networking: true`, `daemon_started: true`, `api_ok: true`, `serve_help_ok: true`, `serve_status_reachable: true`, `api_output: "Logged out."`, `serve_status: "No serve config"`, `auth_required: true`, `live_serve_verified: false`. Temp root perms `0700` for root/bin/home/tmp/run/state; no `tailscale`/`tailscaled` in `$PREFIX/bin`; no state/log/cache in real `$HOME/.local/share/tailscale`, `$HOME/.cache/Tailscale`, `$HOME/.tailscale` or `$HOME/.config/tailscale`. `start` started the temp daemon, `status`/`doctor` showed it reachable with `Logged out.`, `serve --bg http://127.0.0.1:8080` reached the daemon and returned `Logged out.` (exit 1, no serve config), `serve status` returned `No serve config`, `login --help` forwarded to `tailscale up --help`, `stop` stopped only the temp daemon, and `clean` removed the temp root. End state: no temp root, no temp tailscaled process, no outside Tailscale artifacts; headless `temp-test-wireless` remained stopped and the active `ubuntu` proot remained untouched. |
+| Full host suite | `./tests/test-all.sh` passed all **2353** checks (`PASS=2353 FAIL=0`) after reconciling the README count; the only failures in the first full run were the three stale README count assertions before that update. |
+| Honest limit | Live tailnet login and inbound `tailscale serve` connectivity were **not** verified because they need the user's Tailscale account and a second device; the spike verifies userspace daemon, local API and serve CLI/passthrough only. The `bropines/tailscale-termux-cli` build is a third-party Android/Termux packaging of upstream Tailscale (verified against its release `SHA256SUMS`); no persistent install, package, boot hook, Android VPN slot, `/dev/net/tun` or Termux sshd change was made. This feature is deliberately temp-only |
 
 ## Scratch sessions, 2026-12-17
 

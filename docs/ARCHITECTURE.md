@@ -139,6 +139,21 @@ uses an old-container move-aside/rollback path for `--force`, and copies host
 preferences only under the target name. Slots and live SSH/boot/PID state are
 deliberately not part of the bundle.
 
+`lib/lfa-tailscale.sh` is a temporary userspace spike, not an installed
+service. All binaries, downloads, `HOME`/XDG dirs, `TMPDIR`, state, socket,
+logs, PID and `spike-report.json` live under `$PREFIX/tmp/lfa-tailscale-test`
+(override `LFA_TAILSCALE_ROOT`). `spike` downloads the Termux/Android build's
+`tailscale-<asset>` and `tailscaled-<asset>` release files plus
+`SHA256SUMS`, verifies both SHA-256 entries, stages them in the temp root,
+and runs `tailscaled --tun=userspace-networking` with isolated environment
+variables against the temp state/socket. It checks the local CLI API and
+`tailscale serve --help` / `serve status`, records the report, and stops the
+test daemon. The Android build is required because official static Linux
+binaries call `faccessat2` from Go's `os/exec.LookPath` and hit Android's
+seccomp `SIGSYS`. `start` only proceeds after `ready: true`; `login` and
+`serve` are passthroughs to the temp CLI with the same isolated environment,
+keeping the temporary boundary and avoiding `/dev/net/tun`.
+
 The VNC server runs inside the proot session, which is why the launcher keeps an
 `exec sleep 2147483647` alive: `proot --kill-on-exit` would otherwise reap
 the server when the login command returns. `exec` matters for shutdown: a

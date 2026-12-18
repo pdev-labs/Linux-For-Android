@@ -6312,6 +6312,292 @@ check "Y32b troubleshooting bundle" 'lfa bundle' "$REPO/docs/TROUBLESHOOTING.md"
 check "Y32b decisions bundle" 'bundle' "$REPO/docs/DECISIONS.md"
 check "Y32b test report" 'Instance bundles' "$REPO/docs/TEST-REPORT.md"
 
+echo "===== Y33: temporary Tailscale userspace spike ====="
+fresh_env
+Y33="$T/y33"
+mkdir -p "$Y33/tarsrc/tailscale_test"
+cat > "$Y33/tarsrc/tailscale_test/tailscale" <<'FAKETS33'
+#!/bin/bash
+printf 'TAILSCALE %s\n' "$*" >> "${LFA_TEST_TS_LOG:-/dev/null}"
+printf 'TAILSCALE_ENV HOME=%s XDG_CONFIG_HOME=%s XDG_CACHE_HOME=%s XDG_DATA_HOME=%s XDG_STATE_HOME=%s TMPDIR=%s\n' "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$TMPDIR" >> "${LFA_TEST_TS_LOG:-/dev/null}"
+case " $* " in
+    *" version "*) echo "1.106.6"; echo "  tailscale commit: fake"; exit 0 ;;
+    *" serve --help "*) echo "USAGE: tailscale serve [flags]"; exit 0 ;;
+    *" serve status "*) echo "No serve config"; exit 0 ;;
+    *" serve "*) echo "serve-ok $*"; exit 0 ;;
+    *" up "*) echo "login-url https://example.invalid/a"; exit 0 ;;
+    *" status "*) echo "Logged out."; exit 0 ;;
+esac
+exit 0
+FAKETS33
+cat > "$Y33/tarsrc/tailscale_test/tailscaled" <<'FAKETSD33'
+#!/bin/bash
+printf 'TAILSCALED %s\n' "$*" >> "${LFA_TEST_TS_LOG:-/dev/null}"
+printf 'TAILSCALED_ENV HOME=%s XDG_CONFIG_HOME=%s XDG_CACHE_HOME=%s XDG_DATA_HOME=%s XDG_STATE_HOME=%s TMPDIR=%s\n' "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$TMPDIR" >> "${LFA_TEST_TS_LOG:-/dev/null}"
+sock=""
+for a in "$@"; do
+    case "$a" in
+        --socket=*) sock="${a#--socket=}" ;;
+    esac
+done
+[ -n "$sock" ] && : > "$sock"
+trap '[ -n "$sock" ] && rm -f "$sock"; exit 0' TERM INT
+while :; do sleep 0.1; done
+FAKETSD33
+chmod +x "$Y33/tarsrc/tailscale_test/tailscale" "$Y33/tarsrc/tailscale_test/tailscaled"
+tar -czf "$Y33/fake-tailscale.tgz" -C "$Y33/tarsrc" tailscale_test
+export LFA_TEST_TS_LOG="$Y33/ts.log"
+: > "$LFA_TEST_TS_LOG"
+export LFA_TAILSCALE_ROOT="$Y33/tsroot"
+export LFA_TAILSCALE_TARBALL="$Y33/fake-tailscale.tgz"
+TS33() { timeout 45 bash "$REPO/install_linux.sh" --cli tailscale "$@"; }
+
+# Help/CLI/doctor before any download.
+TS33 help > "$Y33/help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 tailscale help exit $rc"; }
+check "Y33 help usage" 'Usage: lfa tailscale' "$Y33/help.log"
+check "Y33 help temp root" '$PREFIX/tmp/lfa-tailscale-test' "$Y33/help.log"
+check "Y33 help userspace" 'userspace networking' "$Y33/help.log"
+check "Y33 help serve" 'tailscale serve' "$Y33/help.log"
+check "Y33 help no tun" '/dev/net/tun' "$Y33/help.log"
+check "Y33 help auth" 'Tailscale account' "$Y33/help.log"
+bash "$REPO/install_linux.sh" --cli help > "$Y33/clihelp.log" 2>&1
+check "Y33 CLI help tailscale" 'tailscale                temporary userspace Tailscale spike and serve helper' "$Y33/clihelp.log"
+TS33 doctor > "$Y33/doctor0.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 doctor exit $rc"; }
+check "Y33 doctor arch" 'architecture:' "$Y33/doctor0.log"
+check "Y33 doctor no tun" 'no /dev/net/tun required; no root or Android VPN slot' "$Y33/doctor0.log"
+check "Y33 doctor isolation" "isolation:      HOME/XDG/TMPDIR under $Y33/tsroot/home and $Y33/tsroot/tmp" "$Y33/doctor0.log"
+check "Y33 doctor no binary" 'tailscale:      no' "$Y33/doctor0.log"
+check "Y33 doctor no report" 'spike report:   no (ready=false)' "$Y33/doctor0.log"
+
+# The spike downloads only under the temp root, tests userspace daemon/API
+# and serve command, writes the report, and stops its test daemon.
+TS33 spike > "$Y33/spike.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 spike exit $rc"; cat "$Y33/spike.log" >&2; cat "$Y33/tsroot/spike.log" >&2 2>/dev/null || true; }
+check "Y33 spike output" 'Tailscale temp spike passed' "$Y33/spike.log"
+check "Y33 spike temp-only output" 'Binary mode: temporary under' "$Y33/spike.log"
+check "Y33 spike report output" 'Report: ' "$Y33/spike.log"
+[ -x "$Y33/tsroot/bin/tailscale" ] && [ -x "$Y33/tsroot/bin/tailscaled" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 staged temp binaries missing"; }
+[ "$(stat -c %a "$Y33/tsroot")" = "700" ] && [ "$(stat -c %a "$Y33/tsroot/spike-report.json")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 temp root/report perms"; }
+[ "$(stat -c %a "$Y33/tsroot/home")" = "700" ] && [ "$(stat -c %a "$Y33/tsroot/tmp")" = "700" ] && [ "$(stat -c %a "$Y33/tsroot/bin")" = "700" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 temp home/tmp/bin perms"; }
+[ ! -e "$T/home/.local/share/tailscale" ] && [ ! -e "$T/home/.cache/Tailscale" ] && [ ! -e "$T/home/.config/tailscale" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 spike wrote outside temp root HOME"; }
+check "Y33 temp daemon HOME" "TAILSCALED_ENV HOME=$Y33/tsroot/home XDG_CONFIG_HOME=$Y33/tsroot/home/.config XDG_CACHE_HOME=$Y33/tsroot/home/.cache XDG_DATA_HOME=$Y33/tsroot/home/.local/share XDG_STATE_HOME=$Y33/tsroot/home/.local/state TMPDIR=$Y33/tsroot/tmp" "$LFA_TEST_TS_LOG"
+check "Y33 temp CLI HOME" "TAILSCALE_ENV HOME=$Y33/tsroot/home XDG_CONFIG_HOME=$Y33/tsroot/home/.config XDG_CACHE_HOME=$Y33/tsroot/home/.cache XDG_DATA_HOME=$Y33/tsroot/home/.local/share XDG_STATE_HOME=$Y33/tsroot/home/.local/state TMPDIR=$Y33/tsroot/tmp" "$LFA_TEST_TS_LOG"
+[ ! -e "$PREFIX/bin/tailscale" ] && [ ! -e "$PREFIX/bin/tailscaled" ] && [ ! -e "$PREFIX/var/lib/lfa/tailscale" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 spike wrote outside temp root"; }
+if python3 - "$Y33/tsroot/spike-report.json" "$Y33/tsroot" <<'PY33R'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["format"] == "lfa-tailscale-spike-v1", d
+assert d["root"] == sys.argv[2], d
+assert d["temp_home"] == sys.argv[2] + "/home", d
+assert d["temp_tmp"] == sys.argv[2] + "/tmp", d
+assert d["binary_mode"] == "temp-only", d
+assert d["userspace_networking"] is True, d
+assert d["downloaded"] is True, d
+assert d["daemon_started"] is True, d
+assert d["api_ok"] is True, d
+assert d["serve_help_ok"] is True, d
+assert d["serve_status_reachable"] is True, d
+assert d["auth_required"] is True, d
+assert d["live_serve_verified"] is False, d
+assert d["ready"] is True, d
+assert d["error"] == "", d
+assert d["version"] == "1.106.6", d
+assert "Logged out" in d["api_output"], d
+assert "No serve config" in d["serve_status"], d
+PY33R
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y33 spike report JSON"; fi
+check "Y33 spike tailscaled userspace args" "TAILSCALED --tun=userspace-networking --state=$Y33/tsroot/state/tailscaled.state --socket=$Y33/tsroot/run/tailscaled.sock" "$LFA_TEST_TS_LOG"
+check "Y33 spike version call" 'TAILSCALE --socket=' "$LFA_TEST_TS_LOG"
+check "Y33 spike status call" ' status' "$LFA_TEST_TS_LOG"
+check "Y33 spike serve help call" ' serve --help' "$LFA_TEST_TS_LOG"
+check "Y33 spike serve status call" ' serve status' "$LFA_TEST_TS_LOG"
+check "Y33 spike log version" 'Temp binary version: 1.106.6' "$Y33/tsroot/spike.log"
+[ ! -e "$Y33/tsroot/tailscaled.pid" ] && [ ! -e "$Y33/tsroot/run/tailscaled.sock" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 spike left daemon/socket"; }
+! pgrep -f "$Y33/tsroot/bin/tailscaled" >/dev/null 2>&1 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 spike test daemon still running"; }
+
+# Status after spike and JSON shape.
+TS33 status > "$Y33/status1.txt" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 status after spike exit $rc"; }
+check "Y33 status temp-only" 'binary mode:    temp-only (nothing installed under $PREFIX/bin)' "$Y33/status1.txt"
+check "Y33 status ready" 'spike report:   yes (ready=true)' "$Y33/status1.txt"
+check "Y33 status stopped" 'daemon:         stopped' "$Y33/status1.txt"
+check "Y33 status version" 'version:        1.106.6' "$Y33/status1.txt"
+TS33 status --json > "$Y33/status1.json" 2>/dev/null; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 status json exit $rc"; }
+if python3 - "$Y33/status1.json" "$Y33/tsroot" <<'PY33S'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["root"] == sys.argv[2], d
+assert d["temp_only"] is True and d["binary_mode"] == "temp-only", d
+assert d["tailscale_binary"] is True and d["tailscaled_binary"] is True, d
+assert d["report"] is True and d["ready"] is True, d
+assert d["running"] is False and d["pid"] == 0, d
+assert d["version"] == "1.106.6", d
+PY33S
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y33 status JSON"; fi
+
+# Start daemon, idempotent start, doctor, login and serve passthrough.
+TS33 start > "$Y33/start.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 start exit $rc"; cat "$Y33/start.log" >&2; }
+check "Y33 start output" 'Temp tailscaled started' "$Y33/start.log"
+check "Y33 start socket output" "Socket: $Y33/tsroot/run/tailscaled.sock" "$Y33/start.log"
+TSPID="$(awk '{print $1}' "$Y33/tsroot/tailscaled.pid" 2>/dev/null)"
+kill -0 "$TSPID" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 temp tailscaled pid not alive"; }
+[ -S "$Y33/tsroot/run/tailscaled.sock" ] || [ -e "$Y33/tsroot/run/tailscaled.sock" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 temp socket missing"; }
+[ "$(stat -c %a "$Y33/tsroot/run")" = "700" ] && [ "$(stat -c %a "$Y33/tsroot/state")" = "700" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 temp run/state perms"; }
+TS33 start > "$Y33/start2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 second start exit $rc"; }
+check "Y33 already running" "Temp tailscaled is already running (pid $TSPID)" "$Y33/start2.log"
+TS33 status --json > "$Y33/status2.json" 2>/dev/null
+if python3 - "$Y33/status2.json" "$TSPID" <<'PY33S2'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["running"] is True and d["pid"] == int(sys.argv[2]), d
+assert "Logged out" in d["status"], d
+assert d["status_rc"] == 0, d
+PY33S2
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y33 running status JSON"; fi
+TS33 doctor > "$Y33/doctor1.log" 2>&1
+check "Y33 doctor running" "daemon running: yes (pid $TSPID)" "$Y33/doctor1.log"
+check "Y33 doctor cli reachable" 'cli:            reachable (Logged out.)' "$Y33/doctor1.log"
+TS33 login --auth-key=tskey-fake > "$Y33/login.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 login exit $rc"; }
+check "Y33 login pass-through" "TAILSCALE --socket=$Y33/tsroot/run/tailscaled.sock up --auth-key=tskey-fake" "$LFA_TEST_TS_LOG"
+TS33 serve --bg http://127.0.0.1:8080 > "$Y33/serve.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 serve exit $rc"; }
+check "Y33 serve pass-through" "TAILSCALE --socket=$Y33/tsroot/run/tailscaled.sock serve --bg http://127.0.0.1:8080" "$LFA_TEST_TS_LOG"
+check "Y33 serve output" 'serve-ok' "$Y33/serve.log"
+TS33 serve > "$Y33/serve-noarg.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 serve no args exit $rc"; }
+
+# Stop and idempotence.
+TS33 stop > "$Y33/stop.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 stop exit $rc"; }
+check "Y33 stop output" 'Temp tailscaled stopped.' "$Y33/stop.log"
+! kill -0 "$TSPID" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 temp tailscaled still alive"; }
+[ ! -e "$Y33/tsroot/tailscaled.pid" ] && [ ! -e "$Y33/tsroot/run/tailscaled.sock" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 stop left pid/socket"; }
+TS33 stop > "$Y33/stop2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 second stop exit $rc"; }
+check "Y33 stop not running" 'Temp tailscaled is not running.' "$Y33/stop2.log"
+TS33 login > "$Y33/login-stopped.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 login stopped exit $rc"; }
+check "Y33 login stopped msg" 'Temp tailscaled is not running' "$Y33/login-stopped.log"
+TS33 serve --bg http://127.0.0.1:8080 > "$Y33/serve-stopped.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 serve stopped exit $rc"; }
+
+# Start requires a ready spike report; spike failure stays in temp root.
+LFA_TAILSCALE_ROOT="$Y33/noreport" TS33 start > "$Y33/start-noreport.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 start without report exit $rc"; }
+check "Y33 start without report msg" "No ready tailscale spike report" "$Y33/start-noreport.log"
+LFA_TAILSCALE_ROOT="$Y33/failroot" LFA_TAILSCALE_TARBALL=/nonexistent/file.tgz TS33 spike > "$Y33/spike-fail.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 failed spike exit $rc"; }
+check "Y33 failed spike msg" 'Tailscale temp spike did not pass' "$Y33/spike-fail.log"
+[ -f "$Y33/failroot/spike-report.json" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 failed spike did not write report"; }
+if python3 - "$Y33/failroot/spike-report.json" <<'PY33F'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["ready"] is False, d
+assert d["error"] == "download failed", d
+assert d["daemon_started"] is False, d
+assert d["api_ok"] is False, d
+PY33F
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y33 failed spike report JSON"; fi
+TS33 bogus > "$Y33/bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 bogus exit $rc"; }
+
+# Clean stops a running temp daemon and removes only the temp root.
+TS33 start >/dev/null 2>&1
+TSPID2="$(awk '{print $1}' "$Y33/tsroot/tailscaled.pid" 2>/dev/null)"
+TS33 clean > "$Y33/clean.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 clean exit $rc"; }
+check "Y33 clean output" "Temporary tailscale root removed: $Y33/tsroot" "$Y33/clean.log"
+[ ! -e "$Y33/tsroot" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 clean left temp root"; }
+! kill -0 "$TSPID2" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 clean left daemon running"; }
+
+# Default download path: a local file:// release with SHA256SUMS, and a
+# tampered checksum that must be refused before staging.
+TS_ASSET="$(case "$(uname -m)" in aarch64|arm64) echo aarch64;; armv7l|armv8l|arm) echo arm;; x86_64|amd64) echo x86_64;; i386|i686) echo i686;; *) echo unknown;; esac)"
+mkdir -p "$Y33/release" "$Y33/badrelease"
+cp "$Y33/tarsrc/tailscale_test/tailscale" "$Y33/release/tailscale-$TS_ASSET"
+cp "$Y33/tarsrc/tailscale_test/tailscaled" "$Y33/release/tailscaled-$TS_ASSET"
+cp "$Y33/tarsrc/tailscale_test/tailscale" "$Y33/badrelease/tailscale-$TS_ASSET"
+cp "$Y33/tarsrc/tailscale_test/tailscaled" "$Y33/badrelease/tailscaled-$TS_ASSET"
+( cd "$Y33/release" && sha256sum "tailscale-$TS_ASSET" "tailscaled-$TS_ASSET" | sed 's|  |  ./|' > SHA256SUMS )
+( cd "$Y33/badrelease" && sha256sum "tailscale-$TS_ASSET" "tailscaled-$TS_ASSET" | sed 's|  |  ./|' > SHA256SUMS && awk 'NR==1{$1="0000000000000000000000000000000000000000000000000000000000000000"} {print}' SHA256SUMS > sums.tmp && mv sums.tmp SHA256SUMS )
+export LFA_TEST_TS_LOG="$Y33/release-ts.log"
+: > "$LFA_TEST_TS_LOG"
+unset LFA_TAILSCALE_TARBALL
+LFA_TAILSCALE_ROOT="$Y33/releaseroot" LFA_TAILSCALE_BASE_URL="file://$Y33/release" TS33 spike > "$Y33/release-spike.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 release spike exit $rc"; cat "$Y33/release-spike.log" >&2; cat "$Y33/releaseroot/spike.log" >&2 2>/dev/null || true; }
+check "Y33 release spike pass" 'Tailscale temp spike passed' "$Y33/release-spike.log"
+[ -x "$Y33/releaseroot/bin/tailscale" ] && [ -x "$Y33/releaseroot/bin/tailscaled" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 release binaries not staged"; }
+[ -r "$Y33/releaseroot/download/SHA256SUMS" ] && [ ! -e "$Y33/releaseroot/download/tailscale-$TS_ASSET" ] && [ ! -e "$Y33/releaseroot/download/tailscaled-$TS_ASSET" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 release checksum/download cleanup"; }
+check "Y33 release fake version" 'Temp binary version: 1.106.6' "$Y33/releaseroot/spike.log"
+if python3 - "$Y33/releaseroot/spike-report.json" "$Y33/releaseroot" <<'PY33REL'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["ready"] is True, d
+assert d["root"] == sys.argv[2], d
+assert d["temp_home"] == sys.argv[2] + "/home", d
+assert d["binary_mode"] == "temp-only", d
+PY33REL
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y33 release report JSON"; fi
+LFA_TAILSCALE_ROOT="$Y33/badroot" LFA_TAILSCALE_BASE_URL="file://$Y33/badrelease" TS33 spike > "$Y33/bad-spike.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 bad checksum spike exit $rc"; }
+[ ! -e "$Y33/badroot/bin/tailscale" ] && [ ! -e "$Y33/badroot/bin/tailscaled" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 bad checksum staged binaries"; }
+check "Y33 checksum mismatch logged" 'Checksum mismatch for tailscale-' "$Y33/badroot/spike.log"
+if python3 - "$Y33/badroot/spike-report.json" <<'PY33BAD'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["ready"] is False, d
+assert d["downloaded"] is False, d
+assert d["error"] == "download failed", d
+PY33BAD
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y33 bad checksum report JSON"; fi
+
+# Default root path and syntax/wiring.
+unset LFA_TAILSCALE_ROOT LFA_TAILSCALE_BASE_URL
+export LFA_TAILSCALE_TARBALL="$Y33/fake-tailscale.tgz"
+TS33 status --json > "$Y33/status-default.json" 2>/dev/null
+if python3 - "$Y33/status-default.json" "$PREFIX/tmp/lfa-tailscale-test" <<'PY33D'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["root"] == sys.argv[2], d
+assert d["temp_only"] is True, d
+PY33D
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y33 default temp root"; fi
+bash -n "$REPO/lib/lfa-tailscale.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33 tailscale syntax"; }
+check "Y33 runtime copy" 'cp -f "$LFA_DIR/lib/lfa-tailscale.sh" "$PREFIX/bin/lfa-tailscale.sh"' "$REPO/install_linux.sh"
+check "Y33 CLI dispatch" 'tailscale) lfa_tailscale_cmd "$@"' "$REPO/install_linux.sh"
+
+echo "===== Y33b: Tailscale spike documentation ====="
+[ -s "$REPO/docs/TAILSCALE.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y33b tailscale guide missing"; }
+check "Y33b guide command" 'lfa tailscale' "$REPO/docs/TAILSCALE.md"
+check "Y33b guide temp root" 'lfa-tailscale-test' "$REPO/docs/TAILSCALE.md"
+check "Y33b guide userspace" 'userspace-networking' "$REPO/docs/TAILSCALE.md"
+check "Y33b guide serve" 'tailscale serve' "$REPO/docs/TAILSCALE.md"
+check "Y33b guide report" 'spike-report.json' "$REPO/docs/TAILSCALE.md"
+check "Y33b guide no tun" '/dev/net/tun' "$REPO/docs/TAILSCALE.md"
+check "Y33b guide temp-only" 'temp-only' "$REPO/docs/TAILSCALE.md"
+check "Y33b guide honest limits" 'Honest limits' "$REPO/docs/TAILSCALE.md"
+check "Y33b README link" 'docs/TAILSCALE.md' "$REPO/README.md"
+check "Y33b README command" 'lfa tailscale' "$REPO/README.md"
+check "Y33b docs index" 'TAILSCALE.md' "$REPO/docs/README.md"
+check "Y33b architecture module" 'lfa-tailscale.sh' "$REPO/docs/ARCHITECTURE.md"
+check "Y33b troubleshooting tailscale" 'lfa tailscale' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y33b guide bropines" 'bropines/tailscale-termux-cli' "$REPO/docs/TAILSCALE.md"
+check "Y33b guide SHA256SUMS" 'SHA256SUMS' "$REPO/docs/TAILSCALE.md"
+check "Y33b guide faccessat2" 'faccessat2' "$REPO/docs/TAILSCALE.md"
+check "Y33b guide SIGSYS" 'SIGSYS' "$REPO/docs/TAILSCALE.md"
+check "Y33b guide HOME" 'HOME' "$REPO/docs/TAILSCALE.md"
+check "Y33b guide TMPDIR" 'TMPDIR' "$REPO/docs/TAILSCALE.md"
+check "Y33b decisions tailscale" 'Tailscale' "$REPO/docs/DECISIONS.md"
+check "Y33b decisions faccessat2" 'faccessat2' "$REPO/docs/DECISIONS.md"
+check "Y33b troubleshooting SIGSYS" 'SIGSYS' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y33b test report" 'Tailscale' "$REPO/docs/TEST-REPORT.md"
+
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
 grep -qF 'docs/TROUBLESHOOTING.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z README does not link the troubleshooting guide"; }

@@ -15,6 +15,21 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- `lfa tailscale` (`lib/lfa-tailscale.sh`) adds a temporary-only Tailscale
+  userspace spike under `$PREFIX/tmp/lfa-tailscale-test` (override
+  `LFA_TAILSCALE_ROOT`), including isolated `HOME`/XDG/`TMPDIR`. `spike`
+  downloads the Termux/Android build (`tailscale-<asset>`,
+  `tailscaled-<asset>`, `SHA256SUMS` from `bropines/tailscale-termux-cli`) or
+  a local tarball/mirror for offline tests, verifies both SHA-256 entries,
+  stages binaries only in the temp root, runs `tailscaled
+  --tun=userspace-networking` with temp state/socket, verifies the local API
+  and `tailscale serve --help/status`, writes `spike-report.json` (mode
+  `0600`) and stops the test daemon. The Android build is used because
+  official static Linux binaries hit Android seccomp `SIGSYS` (`faccessat2`)
+  in the CLI. `start`/`stop`, `login` and `serve` passthroughs,
+  `status`/`doctor` and `clean` stay inside that temp root; no persistent
+  install, package, `/dev/net/tun` or Android VPN slot is used. See
+  [docs/TAILSCALE.md](docs/TAILSCALE.md).
 - `lfa bundle` (`lib/lfa-bundle.sh`) creates `lfa-bundle-v1` portable
   `.lfa-bundle.tar.gz` archives (mode 0600) containing `manifest.json`,
   `rootfs.tar.gz` and `lfa-config.tar.gz` with SHA-256 checksums. `info`
