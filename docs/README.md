@@ -21,6 +21,7 @@ Start here to understand the project rather than install it.
 | [SLOTS.md](SLOTS.md) | Instance slots: per-instance display/VNC/Pulse/SSH ports, locking, and opt-in guest sshd |
 | [HEADLESS.md](HEADLESS.md) | Headless background servers: no desktop, opt-in guest sshd, PID/log state, and Termux:Boot hook |
 | [MEMGUARD.md](MEMGUARD.md) | Memory guardian: polling `/proc/meminfo`, thresholds, notifications, and opt-in headless relief |
+| [BUNDLE.md](BUNDLE.md) | Portable instance bundles: create/info/verify/restore, manifest, checksums, and safe replacement |
 | [ADB.md](ADB.md) | Phone as its own adb host: Wireless debugging, the guest adb client, limits, and recovery |
 | [issues.md](../issues.md) | Every known defect and limitation, with severity and status |
 | [ghissue.md](../ghissue.md) | Repository-level improvements: metadata, CI, releases |

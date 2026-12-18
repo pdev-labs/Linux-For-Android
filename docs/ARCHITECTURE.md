@@ -128,6 +128,17 @@ start time. Its only optional action beyond notifications is
 headless servers only; it never signals desktop/shell processes or changes
 Android LMK configuration.
 
+`lib/lfa-bundle.sh` handles portable archives. `create` stages
+`manifest.json`, a gzipped rootfs tar and an optional LFA preferences tar
+(`display/<instance>.conf` plus headless config with `AUTOSTART=0`), hashes
+the inner archives, and writes the outer `.lfa-bundle.tar.gz` atomically with
+mode 0600. `verify` allowlists outer members, checks SHA-256 by streaming the
+inner archives, and validates inner tar paths; `restore` repeats verification
+before extracting into `$PREFIX/var/lib/proot-distro/containers/<name>/rootfs`,
+uses an old-container move-aside/rollback path for `--force`, and copies host
+preferences only under the target name. Slots and live SSH/boot/PID state are
+deliberately not part of the bundle.
+
 The VNC server runs inside the proot session, which is why the launcher keeps an
 `exec sleep 2147483647` alive: `proot --kill-on-exit` would otherwise reap
 the server when the login command returns. `exec` matters for shutdown: a

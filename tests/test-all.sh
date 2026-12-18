@@ -6075,6 +6075,243 @@ check "Y31b troubleshooting memguard" 'lfa memguard' "$REPO/docs/TROUBLESHOOTING
 check "Y31b decisions memguard" 'memory guardian' "$REPO/docs/DECISIONS.md"
 check "Y31b test report" 'Memory guardian' "$REPO/docs/TEST-REPORT.md"
 
+echo "===== Y32: portable instance bundles ====="
+fresh_env
+Y32="$T/y32"
+mkdir -p "$Y32"
+B32() { timeout 90 bash "$REPO/install_linux.sh" --cli bundle "$@"; }
+B32ROOT="$PREFIX/var/lib/proot-distro/containers/bsrc/rootfs"
+mkdir -p "$B32ROOT/etc" "$B32ROOT/home/dev" "$B32ROOT/bin"
+cat > "$B32ROOT/etc/termux-linux-manager.conf" <<'CONF32'
+DISTRO="debian"
+DE="xfce4"
+SERVER="vnc"
+USER_NAME="dev"
+CONF32
+printf 'bundle-host\n' > "$B32ROOT/etc/hostname"
+printf 'bundle-original\n' > "$B32ROOT/home/dev/hello.txt"
+ln -s hello.txt "$B32ROOT/home/dev/link.txt"
+printf '#!/bin/sh\necho bundle-tool\n' > "$B32ROOT/bin/bundle-tool"
+chmod 755 "$B32ROOT/bin/bundle-tool"
+mkdir -p "$HOME/.config/linux-for-android/display" "$PREFIX/var/lib/lfa/headless/bsrc"
+printf 'PROFILE=desktop\nDPI=128\n' > "$HOME/.config/linux-for-android/display/bsrc.conf"
+chmod 600 "$HOME/.config/linux-for-android/display/bsrc.conf"
+{
+    printf 'USER=dev\nROOT=0\n'
+    printf 'COMMAND_B64=%s\n' "$(printf 'echo headless-from-bundle' | base64 | tr -d '\n')"
+    printf 'SSH=1\nLAN=0\nAUTOSTART=1\n'
+} > "$PREFIX/var/lib/lfa/headless/bsrc/config"
+chmod 600 "$PREFIX/var/lib/lfa/headless/bsrc/config"
+
+# Help and CLI discovery.
+B32 help > "$Y32/help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 bundle help exit $rc"; }
+check "Y32 help usage" 'Usage: lfa bundle' "$Y32/help.log"
+check "Y32 help create" 'pack an installed instance' "$Y32/help.log"
+check "Y32 help verify" 'validate members, checksums' "$Y32/help.log"
+check "Y32 help restore" 'verify and restore a bundle' "$Y32/help.log"
+check "Y32 help format" 'lfa-bundle-v1' "$Y32/help.log"
+check "Y32 help mode" 'mode 0600' "$Y32/help.log"
+bash "$REPO/install_linux.sh" --cli help > "$Y32/clihelp.log" 2>&1
+check "Y32 CLI help bundle" 'bundle                   portable instance bundles: create, info, verify, restore' "$Y32/clihelp.log"
+
+# Create default bundle path.
+B32 create -i bsrc > "$Y32/create.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 create exit $rc"; cat "$Y32/create.log" >&2; }
+BUNDLE32="$HOME/bsrc.lfa-bundle.tar.gz"
+check "Y32 create output" "[ok] Bundle created: $BUNDLE32" "$Y32/create.log"
+check "Y32 create distro output" 'Instance: bsrc (debian, desktop xfce4, backend vnc)' "$Y32/create.log"
+check "Y32 create state output" 'Includes LFA display/headless preferences.' "$Y32/create.log"
+[ -s "$BUNDLE32" ] && [ "$(stat -c %a "$BUNDLE32")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 bundle missing/mode"; }
+# Outer member list is exactly the three expected files.
+tar -tzf "$BUNDLE32" | sort > "$Y32/members.log"
+printf '%s\n' lfa-config.tar.gz manifest.json rootfs.tar.gz > "$Y32/members.expected"
+cmp -s "$Y32/members.log" "$Y32/members.expected" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 outer member list"; cat "$Y32/members.log" >&2; }
+
+# Create refuses an existing output without --force and overwrites with it.
+B32 create -i bsrc > "$Y32/create-exists.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 overwrite refusal exit $rc"; }
+check "Y32 overwrite refusal msg" 'Output exists:' "$Y32/create-exists.log"
+B32 create -i bsrc --force > "$Y32/create-force.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 force create exit $rc"; }
+
+# Info text and JSON.
+B32 info "$BUNDLE32" > "$Y32/info.txt" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 info exit $rc"; }
+check "Y32 info format" 'format:          lfa-bundle-v1' "$Y32/info.txt"
+check "Y32 info instance" 'instance:        bsrc' "$Y32/info.txt"
+check "Y32 info distro" 'distro:          debian' "$Y32/info.txt"
+check "Y32 info desktop" 'desktop:         xfce4' "$Y32/info.txt"
+check "Y32 info backend" 'backend:         vnc' "$Y32/info.txt"
+check "Y32 info config included" 'config included: true' "$Y32/info.txt"
+B32 info "$BUNDLE32" --json > "$Y32/info.json" 2>/dev/null; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 info json exit $rc"; }
+if python3 - "$Y32/info.json" <<'PY32I'
+import json, re, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["format"] == "lfa-bundle-v1", d
+assert d["instance"] == "bsrc", d
+assert d["distro"] == "debian" and d["desktop"] == "xfce4" and d["backend"] == "vnc", d
+assert d["config_included"] is True, d
+assert d["rootfs_file"] == "rootfs.tar.gz" and d["config_file"] == "lfa-config.tar.gz", d
+assert re.fullmatch(r"[0-9a-f]{64}", d["rootfs_sha256"]), d
+assert re.fullmatch(r"[0-9a-f]{64}", d["config_sha256"]), d
+assert d["rootfs_bytes"] > 0 and d["config_bytes"] > 0, d
+assert d["created"].startswith("20"), d
+PY32I
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y32 info JSON"; fi
+
+# Verify succeeds.
+B32 verify "$BUNDLE32" > "$Y32/verify.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 verify exit $rc"; cat "$Y32/verify.log" >&2; }
+check "Y32 verify output" "[ok] Bundle verified: $BUNDLE32" "$Y32/verify.log"
+
+# Checksum mismatch is rejected.
+mkdir -p "$Y32/tamper"
+tar -xzf "$BUNDLE32" -C "$Y32/tamper"
+printf 'tamper\n' >> "$Y32/tamper/rootfs.tar.gz"
+( cd "$Y32/tamper" && tar -czf "$Y32/tampered.lfa-bundle.tar.gz" manifest.json rootfs.tar.gz lfa-config.tar.gz )
+B32 verify "$Y32/tampered.lfa-bundle.tar.gz" > "$Y32/tamper.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 tamper verify exit $rc"; }
+check "Y32 tamper checksum msg" 'rootfs.tar.gz checksum mismatch' "$Y32/tamper.log"
+B32 restore "$Y32/tampered.lfa-bundle.tar.gz" -i btamper > "$Y32/tamper-restore.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 tamper restore exit $rc"; }
+[ ! -e "$PREFIX/var/lib/proot-distro/containers/btamper" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 tampered restore created container"; }
+
+# Unknown outer member is rejected.
+mkdir -p "$Y32/unknown"
+cp "$Y32/tamper/manifest.json" "$Y32/tamper/rootfs.tar.gz" "$Y32/tamper/lfa-config.tar.gz" "$Y32/unknown/" 2>/dev/null || true
+printf 'x\n' > "$Y32/unknown/extra.txt"
+( cd "$Y32/unknown" && tar -czf "$Y32/unknown-member.lfa-bundle.tar.gz" manifest.json rootfs.tar.gz lfa-config.tar.gz extra.txt )
+B32 info "$Y32/unknown-member.lfa-bundle.tar.gz" > "$Y32/unknown.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 unknown member exit $rc"; }
+check "Y32 unknown member msg" 'Invalid bundle member list' "$Y32/unknown.log"
+
+# Unsafe inner rootfs path is rejected by verify.
+python3 - "$Y32/unsafe" <<'PY32UN'
+import hashlib, io, json, os, sys, tarfile
+root = sys.argv[1]
+os.makedirs(root, exist_ok=True)
+def add_bytes(tf, name, data):
+    info = tarfile.TarInfo(name)
+    info.size = len(data)
+    tf.addfile(info, io.BytesIO(data))
+with tarfile.open(os.path.join(root, "rootfs.tar.gz"), "w:gz") as tf:
+    add_bytes(tf, "../escape.txt", b"escape\n")
+with tarfile.open(os.path.join(root, "lfa-config.tar.gz"), "w:gz") as tf:
+    add_bytes(tf, "safe.txt", b"ok\n")
+def sha(path):
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+manifest = {
+    "format": "lfa-bundle-v1", "lfa_version": "2.0.0-alpha", "instance": "bunsafe",
+    "distro": "debian", "desktop": "none", "backend": "none",
+    "created": "2026-12-18T00:00:00", "config_included": True,
+    "rootfs_file": "rootfs.tar.gz", "rootfs_sha256": sha(os.path.join(root, "rootfs.tar.gz")),
+    "rootfs_bytes": os.path.getsize(os.path.join(root, "rootfs.tar.gz")),
+    "config_file": "lfa-config.tar.gz", "config_sha256": sha(os.path.join(root, "lfa-config.tar.gz")),
+    "config_bytes": os.path.getsize(os.path.join(root, "lfa-config.tar.gz")),
+}
+open(os.path.join(root, "manifest.json"), "w").write(json.dumps(manifest, indent=2) + "\n")
+with tarfile.open(os.path.join(root, "..", "unsafe.lfa-bundle.tar.gz"), "w:gz") as tf:
+    for name in ("manifest.json", "rootfs.tar.gz", "lfa-config.tar.gz"):
+        tf.add(os.path.join(root, name), arcname=name)
+PY32UN
+B32 verify "$Y32/unsafe.lfa-bundle.tar.gz" > "$Y32/unsafe.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 unsafe inner tar exit $rc"; }
+check "Y32 unsafe inner msg" 'unsafe paths' "$Y32/unsafe.log"
+
+# Restore into a new instance: rootfs, symlink, executable, display and
+# headless preferences, but no autostart hook/PID/log.
+B32 restore "$BUNDLE32" -i brestored > "$Y32/restore.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 restore exit $rc"; cat "$Y32/restore.log" >&2; }
+check "Y32 restore output" '[ok] Bundle restored as brestored.' "$Y32/restore.log"
+R32="$PREFIX/var/lib/proot-distro/containers/brestored/rootfs"
+[ -f "$R32/home/dev/hello.txt" ] && check "Y32 restore file" 'bundle-original' "$R32/home/dev/hello.txt" || { fail=$((fail+1)); echo "FAIL: Y32 restored hello missing"; }
+[ -L "$R32/home/dev/link.txt" ] && [ "$(readlink "$R32/home/dev/link.txt")" = "hello.txt" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 restored symlink"; }
+[ -x "$R32/bin/bundle-tool" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 restored executable mode"; }
+check "Y32 restore guest conf" 'DISTRO="debian"' "$R32/etc/termux-linux-manager.conf"
+[ -f "$HOME/.config/linux-for-android/display/brestored.conf" ] && [ "$(stat -c %a "$HOME/.config/linux-for-android/display/brestored.conf")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 restored display conf/mode"; }
+check "Y32 restore display DPI" 'DPI=128' "$HOME/.config/linux-for-android/display/brestored.conf"
+HC32="$PREFIX/var/lib/lfa/headless/brestored/config"
+[ -f "$HC32" ] && [ "$(stat -c %a "$HC32")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 restored headless conf/mode"; }
+check "Y32 restore headless command" 'echo headless-from-bundle' <(printf '%s\n' "$(sed -n 's/^COMMAND_B64=//p' "$HC32" | base64 -d)")
+check "Y32 restore headless autostart off" 'AUTOSTART=0' "$HC32"
+check "Y32 restore headless ssh pref" 'SSH=1' "$HC32"
+[ ! -e "$PREFIX/var/lib/lfa/headless/brestored/server.pid" ] && [ ! -e "$HOME/.termux/boot/lfa-headless-brestored.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 restore imported runtime/boot state"; }
+B32OUT="$(bash "$REPO/install_linux.sh" --cli list 2>/dev/null)"
+printf '%s\n' "$B32OUT" | grep -Fxq '  - brestored' && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 restored instance not listed"; }
+
+# Existing target is refused without --force and left untouched.
+printf 'local-change\n' > "$R32/home/dev/hello.txt"
+B32 restore "$BUNDLE32" -i brestored > "$Y32/restore-exists.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 existing restore exit $rc"; }
+check "Y32 existing restore msg" "Instance 'brestored' already exists" "$Y32/restore-exists.log"
+check "Y32 existing restore untouched" 'local-change' "$R32/home/dev/hello.txt"
+
+# --force replaces rootfs and removes old LFA state/ssh state/backups.
+mkdir -p "$PREFIX/var/lib/lfa/instances/brestored.ssh" "$PREFIX/var/lib/lfa/instances"
+printf 'SLOT=1\nINSTANCE=brestored\n' > "$PREFIX/var/lib/lfa/instances/brestored.env"
+B32 restore "$BUNDLE32" -i brestored --force > "$Y32/restore-force.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 force restore exit $rc"; cat "$Y32/restore-force.log" >&2; }
+check "Y32 force restore content" 'bundle-original' "$R32/home/dev/hello.txt"
+[ ! -e "$PREFIX/var/lib/lfa/instances/brestored.env" ] && [ ! -e "$PREFIX/var/lib/lfa/instances/brestored.ssh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 force restore left old slot/ssh state"; }
+! compgen -G "$PREFIX/var/lib/proot-distro/containers/brestored.lfa-bundle-old.*" >/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 force restore left backup dir"; }
+
+# --no-state create/restore skips host preferences.
+B32 create -i bsrc -o "$Y32/nostate.lfa-bundle.tar.gz" --no-state > "$Y32/create-nostate.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 create no-state exit $rc"; }
+check "Y32 create no-state output" 'No LFA host preferences included.' "$Y32/create-nostate.log"
+B32 info "$Y32/nostate.lfa-bundle.tar.gz" > "$Y32/info-nostate.log" 2>&1
+check "Y32 info no-state false" 'config included: false' "$Y32/info-nostate.log"
+B32 restore "$Y32/nostate.lfa-bundle.tar.gz" -i bnostate > "$Y32/restore-nostate.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 restore no-state exit $rc"; }
+[ -f "$PREFIX/var/lib/proot-distro/containers/bnostate/rootfs/home/dev/hello.txt" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 no-state rootfs missing"; }
+[ ! -e "$HOME/.config/linux-for-android/display/bnostate.conf" ] && [ ! -e "$PREFIX/var/lib/lfa/headless/bnostate/config" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 no-state imported preferences"; }
+# Restoring with --no-state from a config-included bundle also skips prefs.
+B32 restore "$BUNDLE32" -i bnostate2 --no-state > "$Y32/restore-nostate2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 restore --no-state exit $rc"; }
+[ ! -e "$HOME/.config/linux-for-android/display/bnostate2.conf" ] && [ ! -e "$PREFIX/var/lib/lfa/headless/bnostate2/config" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 restore --no-state imported preferences"; }
+
+# Error paths.
+B32 info "$Y32/nope.tar.gz" > "$Y32/missing.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 missing bundle exit $rc"; }
+B32 info > "$Y32/noarg.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 info no arg exit $rc"; }
+B32 restore > "$Y32/noarg-r.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 restore no arg exit $rc"; }
+B32 bogus > "$Y32/bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 bogus exit $rc"; }
+B32 create -i nosuch > "$Y32/noinst.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 missing source exit $rc"; }
+B32 restore "$BUNDLE32" -i 'Bad Name!' > "$Y32/badtarget.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 bad target exit $rc"; }
+
+# Syntax and wiring.
+bash -n "$REPO/lib/lfa-bundle.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 bundle syntax"; }
+check "Y32 runtime copy" 'cp -f "$LFA_DIR/lib/lfa-bundle.sh" "$PREFIX/bin/lfa-bundle.sh"' "$REPO/install_linux.sh"
+check "Y32 CLI dispatch" 'bundle) lfa_bundle_cmd "$@"' "$REPO/install_linux.sh"
+
+echo "===== Y32b: bundle documentation ====="
+[ -s "$REPO/docs/BUNDLE.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32b bundle guide missing"; }
+check "Y32b guide command" 'lfa bundle' "$REPO/docs/BUNDLE.md"
+check "Y32b guide format" 'lfa-bundle-v1' "$REPO/docs/BUNDLE.md"
+check "Y32b guide members" 'manifest.json' "$REPO/docs/BUNDLE.md"
+check "Y32b guide rootfs" 'rootfs.tar.gz' "$REPO/docs/BUNDLE.md"
+check "Y32b guide config" 'lfa-config.tar.gz' "$REPO/docs/BUNDLE.md"
+check "Y32b guide checksum" 'SHA-256' "$REPO/docs/BUNDLE.md"
+check "Y32b guide mode" '0600' "$REPO/docs/BUNDLE.md"
+check "Y32b guide force" '--force' "$REPO/docs/BUNDLE.md"
+check "Y32b guide slots" 'slots' "$REPO/docs/BUNDLE.md"
+check "Y32b guide autostart" 'autostart' "$REPO/docs/BUNDLE.md"
+check "Y32b guide honest limits" 'Honest limits' "$REPO/docs/BUNDLE.md"
+check "Y32b README link" 'docs/BUNDLE.md' "$REPO/README.md"
+check "Y32b README command" 'lfa bundle' "$REPO/README.md"
+check "Y32b docs index" 'BUNDLE.md' "$REPO/docs/README.md"
+check "Y32b architecture module" 'lfa-bundle.sh' "$REPO/docs/ARCHITECTURE.md"
+check "Y32b troubleshooting bundle" 'lfa bundle' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y32b decisions bundle" 'bundle' "$REPO/docs/DECISIONS.md"
+check "Y32b test report" 'Instance bundles' "$REPO/docs/TEST-REPORT.md"
+
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
 grep -qF 'docs/TROUBLESHOOTING.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z README does not link the troubleshooting guide"; }

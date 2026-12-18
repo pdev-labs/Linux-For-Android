@@ -1,6 +1,6 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=2144 FAIL=0`.
+> Current development suite: `PASS=2236 FAIL=0`.
 
 ## Instance slots, 2026-12-17
 
@@ -40,6 +40,17 @@ Host verification of `lfa memguard` (`feat/memguard`).
 | Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-memguard.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-memguard.sh` to `$PREFIX/bin` |
 | Memory status and monitor on the phone | **phone-verified in `temp-test-wireless`**: real `/proc/meminfo` status/check reported `level: ok`, `available_mb: 3313`, `total_mb: 7504`, auto thresholds `900/450 MB` and swap values; with `LFA_MEMINFO_FILE` fixtures and `LFA_NO_ANDROID_NOTIFY=1`, the monitor started as a live PID with interval 0.2s, logged `LEVEL=ok` → `LEVEL=low` → `LEVEL=critical` → `LEVEL=ok` at 1953/683/390/1953 MB, updated status JSON (`running:true`, last level/available), stopped cleanly, and `disable` removed the state directory; the active `ubuntu` proot session remained alive |
 | Honest limit | Real notifications and `--action stop-headless` on the phone were not triggered (no real memory pressure was induced; notifications were suppressed to avoid disturbing the device); those paths are host-verified with fixtures/stubs. The guardian is a polling tool and cannot prevent sudden memory spikes or change Android LMK settings |
+
+## Instance bundles, 2026-12-18
+
+Host verification of `lfa bundle` (`feat/bundle`).
+
+| Check | Result |
+|---|---|
+| Host tests (Y32/Y32b, 92 checks) | **host-verified**: tiny fixture rootfs and crafted archives cover help/CLI usage, create default/custom/force/no-state output, mode `0600`, exact outer members, JSON/text info, checksum verification, tampered archive rejection, unknown outer member rejection, unsafe inner (`../`) path rejection before extraction, restore of files/symlinks/executable bits and guest config, display/headless preference restore under the target name with `AUTOSTART=0` and no PID/log/boot hook, existing-target refusal and untouched data, `--force` replacement plus old slot/SSH cleanup and no leftover backup, `--no-state` create/restore, error paths, and documentation/links |
+| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-bundle.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-bundle.sh` to `$PREFIX/bin` |
+| Bundle lifecycle on the phone | **phone-verified with temporary fixture instances** (`bphonesrc`/`bphonedst`, removed afterward): created a mode-`0600` bundle whose outer members were exactly `manifest.json`, `rootfs.tar.gz`, `lfa-config.tar.gz`; `info --json` parsed with format `lfa-bundle-v1` and 64-hex checksums; `verify` passed; a tampered copy was rejected; restore recovered file content, symlink and executable bit, restored display/headless configs mode `0600` under the target name with `AUTOSTART=0` and no boot hook; re-restore refused and left existing data untouched; `--force` restored the original content; cleanup trap removed all fixtures; the real `ubuntu` proot session stayed alive |
+| Honest limit | Phone verification used a tiny fixture rootfs, not a full-size rootfs bundle; full-size archive/verify/restore time and cross-device storage behavior were not measured. Bundles are not encrypted and `--force` replaces the target without merging |
 
 ## Scratch sessions, 2026-12-17
 

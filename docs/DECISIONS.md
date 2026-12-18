@@ -631,3 +631,29 @@ Host tests use `LFA_MEMINFO_FILE` fixtures and a fake notification command;
 real thresholds, notification delivery and LMK behavior remain device checks.
 The guardian is a single global watcher, not per-instance, because Android's
 memory pressure applies to the whole Termux process.
+
+## D31: portable bundles carry rootfs and safe preferences, never live state
+
+Decision: `lfa bundle` defines a `lfa-bundle-v1` archive with exactly
+`manifest.json`, `rootfs.tar.gz` and `lfa-config.tar.gz`. Manifest fields and
+SHA-256 checksums cover both inner archives; verify rejects unknown/duplicate
+outer members, checksum mismatches, and absolute or `..` inner paths. Create
+writes atomically with mode `0600`. Restore creates a new container, or moves
+an existing one aside only with explicit `--force` and rolls back on
+extraction failure. Display and headless preferences are copied under the
+target instance name; boot hooks, PID/log files, SSH host keys and slot state
+are not imported, and headless `AUTOSTART` is forced to 0.
+
+Why: the existing backup/export paths move only a proot-distro archive and
+leave host preferences behind, while a full "phone clone" risks port
+collisions and stale autostart/ssh state. Restricting the bundle format to
+three known members and validating before extraction keeps a shared bundle
+from writing outside the target rootfs. Reallocating slots on the target is
+the only safe behavior when the source phone's instances may still exist.
+
+Cost: bundles are full rootfs copies, not incremental or encrypted; creation,
+verification and restore read large archives and need matching free space.
+The format carries only host display/headless preferences, not passwords,
+plans or browser state outside the rootfs. `--force` stops the target session
+and replaces it without merging. Host tests use a tiny fixture rootfs and
+crafted archives; real large cross-device restores remain device checks.

@@ -15,6 +15,14 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- `lfa bundle` (`lib/lfa-bundle.sh`) creates `lfa-bundle-v1` portable
+  `.lfa-bundle.tar.gz` archives (mode 0600) containing `manifest.json`,
+  `rootfs.tar.gz` and `lfa-config.tar.gz` with SHA-256 checksums. `info`
+  reads metadata, `verify` checks member allowlists/checksums/safe inner
+  paths, and `restore` extracts into a new instance (or replaces with
+  `--force`) while copying display/headless preferences under the target
+  name, forcing headless `AUTOSTART=0`, and never importing boot hooks,
+  PID/log state, SSH state or slots. See [docs/BUNDLE.md](docs/BUNDLE.md).
 - `lfa memguard` (`lib/lfa-memguard.sh`) watches Android memory pressure from
   `/proc/meminfo` (`MemAvailable`, or `MemFree+Buffers+Cached`), classifies
   ok/low/critical with auto 12%/6% thresholds (256/128 MiB floors), logs

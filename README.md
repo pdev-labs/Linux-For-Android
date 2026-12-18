@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `2144` checks with 0 failures. The same suite runs on the
+> The test suite runs `2236` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -468,6 +468,13 @@ as experimental only.
   (`--action stop-headless`). `status`, one-shot `check` (exit `0`/`1`/`2`),
   `start`, `logs`, `stop` and `disable` manage it. It never changes Android
   LMK settings or kills arbitrary processes. See [docs/MEMGUARD.md](docs/MEMGUARD.md).
+- `lfa bundle` packs an installed instance into one `.lfa-bundle.tar.gz`
+  (mode `0600`) containing `manifest.json`, `rootfs.tar.gz` and
+  `lfa-config.tar.gz`, plus SHA-256 checksums. `info` reads metadata,
+  `verify` validates members/checksums/safe inner paths, and `restore`
+  extracts into a new instance (or replaces with `--force`) while copying
+  display/headless preferences without boot hooks, PID/log state or slots.
+  See [docs/BUNDLE.md](docs/BUNDLE.md).
 
 ### Portability and convenience
 
@@ -593,6 +600,7 @@ is accepted.
 | `lfa ssh` | opt-in guest sshd on the instance slot port; `status`, `enable`, `start`, `stop`, `disable`, `--lan` |
 | `lfa headless` | background server without desktop/X11/VNC/Pulse; `start`, `stop`, `status`, `list`, `enable`, `disable`, `logs` |
 | `lfa memguard` | sample free RAM, warn on low/critical memory, and optionally stop headless servers; `status`, `check`, `start`, `stop`, `disable`, `logs` |
+| `lfa bundle` | portable instance bundles with manifest and checksums: `create`, `info`, `verify`, `restore` |
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
@@ -648,6 +656,9 @@ lfa headless start -i ubuntu --ssh
 lfa headless status -i ubuntu
 lfa memguard status
 lfa memguard check --low-mb 1000 --critical-mb 500
+lfa bundle create -i ubuntu -o ~/ubuntu.lfa-bundle.tar.gz
+lfa bundle verify ~/ubuntu.lfa-bundle.tar.gz
+lfa bundle restore ~/ubuntu.lfa-bundle.tar.gz -i ubuntu-copy
 lfa appimage add ~/Foo.AppImage
 lfa appimage run Foo
 lfa storage status
@@ -909,6 +920,30 @@ on a critical transition and logs `relieved-instance=NAME`; it never kills
 desktops, shells or unrelated processes and never changes Android's low-memory
 killer. A polling monitor cannot prevent a sudden spike between samples. See
 [docs/MEMGUARD.md](docs/MEMGUARD.md).
+
+### Portable instance bundles
+
+Pack and move an installed distribution with its guest files and LFA
+preferences:
+
+```bash
+lfa bundle create -i ubuntu                        # ~/ubuntu.lfa-bundle.tar.gz
+lfa bundle create -i ubuntu -o ~/storage/downloads/ubuntu.lfa-bundle.tar.gz
+lfa bundle info ~/ubuntu.lfa-bundle.tar.gz         # --json for scripts
+lfa bundle verify ~/ubuntu.lfa-bundle.tar.gz
+lfa bundle restore ~/ubuntu.lfa-bundle.tar.gz -i ubuntu-copy
+lfa bundle restore ~/ubuntu.lfa-bundle.tar.gz -i ubuntu --force
+```
+
+The archive is format `lfa-bundle-v1` with `manifest.json`,
+`rootfs.tar.gz` and `lfa-config.tar.gz`; SHA-256 checksums cover both inner
+archives. The outer member list and inner paths are validated (no absolute
+or `..` entries), bundles are written atomically with mode `0600`, and an
+existing output/target requires `--force`. Restore copies the rootfs and
+(unless `--no-state`) display/headless preferences under the target name,
+forces headless `AUTOSTART=0`, never imports boot hooks or PID/logs, and
+leaves slots to be allocated on first use. Existing target processes are
+stopped only with `--force`. See [docs/BUNDLE.md](docs/BUNDLE.md).
 
 ### USB devices
 
@@ -2320,7 +2355,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=2144 FAIL=0
+./tests/test-all.sh   # expect: PASS=2236 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

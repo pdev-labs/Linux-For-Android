@@ -66,6 +66,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | Android files are not visible in the distro | [§8.1](#81-android-files-are-not-visible-in-the-distro) |
 | Disk full | [§8.2](#82-disk-full) |
 | Backup, restore, export, import fails | [§8.3](#83-backup-restore-export-and-import) |
+| `lfa bundle` create/verify/restore fails | [§8.5](#85-bundle-create-verify-or-restore-fails) |
 | Uninstalled distro still appears | [§8.4](#84-uninstalled-distro-still-appears) |
 | Guest has no internet or DNS fails | [§9.1](#91-guest-has-no-internet) |
 | `apt` TLS or clock errors | [§9.2](#92-apt-tls-or-clock-errors) |
@@ -1686,6 +1687,31 @@ ls -la "$PREFIX/var/lib/proot-distro/containers/<instance>"
 
 Stop all sessions, then remove that directory only after confirming the name.
 Never remove the whole `proot-distro` tree; other instances live there.
+
+### 8.5 Bundle create, verify or restore fails
+
+Symptom: `lfa bundle restore` refuses a bundle, reports a checksum mismatch,
+says an instance already exists, or leaves no visible new instance.
+
+Check and inspect first:
+
+```bash
+lfa bundle verify ~/name.lfa-bundle.tar.gz
+lfa bundle info ~/name.lfa-bundle.tar.gz
+lfa list
+```
+
+`verify` failing with a checksum or unsafe-path error means the file is
+truncated, modified or not an `lfa-bundle-v1` archive; re-copy the bundle.
+Outer members are limited to `manifest.json`, `rootfs.tar.gz` and
+`lfa-config.tar.gz`; inner paths may not be absolute or contain `..`.
+Restore refuses an existing instance name to avoid merging or overwriting;
+choose another `-i NAME` or pass `--force` (which stops the target's headless
+and guest-SSH state and replaces the old container). Create with an existing
+output path likewise needs `--force`. Bundles are full rootfs archives and
+are mode `0600` because they can contain private files; make sure the target
+phone has free space. Restored instances get their slot lazily on first use,
+and headless autostart is deliberately off. See [BUNDLE.md](BUNDLE.md).
 
 ## 9. Network and SSH
 
