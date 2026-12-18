@@ -19,7 +19,41 @@ fi
 LFA_DISPLAY_TMP="${LFA_DISPLAY_TMP:-$PREFIX/tmp/lfa-display}"
 LFA_DISPLAY_GUEST_SRC="${LFA_DISPLAY_GUEST_SRC:-$LFA_DISPLAY_SELF_DIR/lfa-display-guest.sh}"
 LFA_DISPLAY_HOST_CONF="${LFA_DISPLAY_HOST_CONF:-$HOME/.config/linux-for-android/display}"
-LFA_DISPLAY_SCREEN="${LFA_DISPLAY_SCREEN:-:1}"
+LFA_DISPLAY_SCREEN="${LFA_DISPLAY_SCREEN:-}"
+if ! declare -F lfa_slots_load_default >/dev/null 2>&1; then
+    if [ -f "$PREFIX/bin/lfa-slots.sh" ]; then
+        # shellcheck source=/dev/null
+        . "$PREFIX/bin/lfa-slots.sh"
+    elif [ -n "$LFA_DISPLAY_SELF_DIR" ] && [ -f "$LFA_DISPLAY_SELF_DIR/lfa-slots.sh" ]; then
+        # shellcheck source=/dev/null
+        . "$LFA_DISPLAY_SELF_DIR/lfa-slots.sh"
+    fi
+fi
+
+lfa_display_screen_for() {  # $1 = instance -> display (env override wins)
+    local _inst="${1:-}" _d="${LFA_DISPLAY_SCREEN:-}" _s=""
+    if [ -z "$_d" ] && [ -n "$_inst" ] && declare -F lfa_slots_load_default >/dev/null 2>&1; then
+        _s="$( ( lfa_slots_load_default "$_inst" >/dev/null 2>&1 || true; printf '%s\n' "${LFA_SLOT_DISPLAY:-:1}" ) )"
+        [ -n "$_s" ] && _d="$_s"
+    fi
+    [ -n "$_d" ] || _d=":1"
+    printf '%s\n' "$_d"
+}
+
+lfa_display_vnc_port_for() {  # $1 = instance; $2 = screen
+    local _inst="${1:-}" _screen="${2:-:1}" _p=""
+    if [ -n "$_inst" ] && declare -F lfa_slots_load_default >/dev/null 2>&1; then
+        _p="$( ( lfa_slots_load_default "$_inst" >/dev/null 2>&1 || true; printf '%s\n' "${LFA_SLOT_VNC_PORT:-}" ) )"
+    fi
+    if [ -z "$_p" ]; then
+        case "$_screen" in
+            :*[!0-9]*|:'') _p=5901 ;;
+            :*) _p=$((5900 + ${_screen#:})) ;;
+            *) _p=5901 ;;
+        esac
+    fi
+    printf '%s\n' "$_p"
+}
 
 lfa_display_error() {
     echo "[!] $*" >&2
@@ -46,7 +80,8 @@ How it works:
   no XFCE session is present.  Existing non-LFA lines in ~/.Xresources are
   preserved; only the marked LFA block is replaced.
 
-  Geometry comes from xdpyinfo/xrandr on DISPLAY :1.  A 6-inch phone-sized X
+  Geometry comes from xdpyinfo/xrandr on the instance's DISPLAY (:1 for
+  the first instance).  A 6-inch phone-sized X
   screen (for example 1280x720) suggests "phone"; a desktop-sized screen
   (1366x768 or larger) suggests "desktop".  Auto mode watches for changes
   every 2 seconds.  If Android/DeX keeps the X resolution fixed, switch
@@ -184,7 +219,7 @@ lfa_display_login() { # $1=instance, rest = guest command
 
 lfa_display_call_guest() { # $1=instance, $2=action, $3=profile, $4=forced dpi; output on stdout
     local _inst="$1" _action="$2" _profile="${3:-}" _forced="${4:-0}"
-    local _user _home _guest _root _LFA_DISPLAY_GUEST_FILE
+    local _user _home _guest _root _screen _LFA_DISPLAY_GUEST_FILE
     _root="$(lfa_display_rootfs "$_inst")"
     if [ ! -d "$_root" ]; then
         lfa_display_error "Rootfs missing for $_inst."
@@ -193,19 +228,24 @@ lfa_display_call_guest() { # $1=instance, $2=action, $3=profile, $4=forced dpi; 
     lfa_display_prepare_guest || return 1
     _user="$(lfa_display_user "$_inst")"
     _home="$(lfa_display_guest_home "$_inst" "$_user")"
+    _screen="$(lfa_display_screen_for "$_inst")"
     _LFA_DISPLAY_GUEST_FILE="$(lfa_display_guest_path)"
     _guest="/tmp${_LFA_DISPLAY_GUEST_FILE#$PREFIX/tmp}"
     proot-distro login "$_inst" --user "$_user" --shared-tmp -- \
-        env HOME="$_home" DISPLAY="$LFA_DISPLAY_SCREEN" \
+        env HOME="$_home" DISPLAY="$_screen" \
         LFA_DISPLAY_PROFILE="$_profile" LFA_DISPLAY_DPI="$_forced" \
         sh "$_guest" "$_action" "$_profile" "$_forced"
 }
 
-lfa_display_display_live() {
-    if [ -S "$PREFIX/tmp/.X11-unix/X1" ]; then
+lfa_display_display_live() {  # optional $1 = instance
+    local _inst="${1:-}" _screen _dnum _vnc
+    _screen="$(lfa_display_screen_for "$_inst")"
+    _dnum="${_screen#:}"
+    _vnc="$(lfa_display_vnc_port_for "$_inst" "$_screen")"
+    if [ -S "$PREFIX/tmp/.X11-unix/X$_dnum" ]; then
         return 0
     fi
-    if (exec 3<>/dev/tcp/127.0.0.1/5901) 2>/dev/null; then
+    if (exec 3<>/dev/tcp/127.0.0.1/"$_vnc") 2>/dev/null; then
         return 0
     fi
     return 1
@@ -253,7 +293,7 @@ lfa_display_watch_stop() { # $1=instance
 }
 
 lfa_display_watch_start() { # $1=instance
-    local _inst="$1" _user _home _guest _runner _pidfile _pid _i _setsid _LFA_DISPLAY_GUEST_FILE
+    local _inst="$1" _user _home _guest _runner _pidfile _pid _i _setsid _screen _LFA_DISPLAY_GUEST_FILE
     if _pid="$(lfa_display_watch_pid "$_inst" 2>/dev/null)"; then
         echo "Display watcher already running (pid $_pid)."
         return 0
@@ -262,6 +302,7 @@ lfa_display_watch_start() { # $1=instance
     mkdir -p "$LFA_DISPLAY_TMP" 2>/dev/null || true
     _user="$(lfa_display_user "$_inst")"
     _home="$(lfa_display_guest_home "$_inst" "$_user")"
+    _screen="$(lfa_display_screen_for "$_inst")"
     _LFA_DISPLAY_GUEST_FILE="$(lfa_display_guest_path)"
     _guest="/tmp${_LFA_DISPLAY_GUEST_FILE#$PREFIX/tmp}"
     _runner="$LFA_DISPLAY_TMP/watch-runner-$_inst.sh"
@@ -281,12 +322,12 @@ WATCHRUNNER
     if [ -n "$_setsid" ]; then
         "$_setsid" sh "$_runner" "$_pidfile" \
             proot-distro login "$_inst" --user "$_user" --shared-tmp -- \
-            env HOME="$_home" DISPLAY="$LFA_DISPLAY_SCREEN" \
+            env HOME="$_home" DISPLAY="$_screen" \
             sh "$_guest" watch "$_inst" >"$(lfa_display_watch_log "$_inst")" 2>&1 &
     else
         sh "$_runner" "$_pidfile" \
             proot-distro login "$_inst" --user "$_user" --shared-tmp -- \
-            env HOME="$_home" DISPLAY="$LFA_DISPLAY_SCREEN" \
+            env HOME="$_home" DISPLAY="$_screen" \
             sh "$_guest" watch "$_inst" >"$(lfa_display_watch_log "$_inst")" 2>&1 &
     fi
     _i=0
@@ -309,7 +350,7 @@ lfa_display_parse_kv() { # $1=file, $2=key
 
 lfa_display_apply_to() { # $1=instance, $2=profile, $3=forced dpi (empty/0 = auto), $4=watch flag (1/0)
     local _inst="$1" _profile="$2" _forced="${3:-0}" _watch="${4:-1}"
-    local _out _rc _resolved _dpi _geom _eff
+    local _out _rc _resolved _dpi _geom _eff _display
     case "$_profile" in
         phone|desktop|auto) ;;
         *) lfa_display_error "Profile must be phone, desktop, or auto."; return 2 ;;
@@ -340,10 +381,11 @@ lfa_display_apply_to() { # $1=instance, $2=profile, $3=forced dpi (empty/0 = aut
     lfa_display_state_set "$_inst" GEOMETRY "${_geom:-none}"
     lfa_display_state_set "$_inst" UPDATED "$(date +%s 2>/dev/null || echo 0)"
     if [ "$_profile" = "auto" ] && [ "$_watch" = "1" ]; then
-        if lfa_display_display_live; then
+        if lfa_display_display_live "$_inst"; then
             lfa_display_watch_start "$_inst" || true
         else
-            echo "Display watcher not started: display $LFA_DISPLAY_SCREEN is not running."
+            _display="$(lfa_display_screen_for "$_inst")"
+            echo "Display watcher not started: display $_display is not running."
             echo "  After the desktop starts: lfa display watch on -i $_inst"
         fi
     elif [ "$_profile" != "auto" ]; then
@@ -355,7 +397,8 @@ lfa_display_apply_to() { # $1=instance, $2=profile, $3=forced dpi (empty/0 = aut
 
 lfa_display_status_out() { # $1=instance, $2=json flag
     local _inst="$1" _json="${2:-0}" _profile _forced _resolved _dpi _geom
-    local _live _cur _sug _wpid _wstate _out
+    local _live _cur _sug _wpid _wstate _out _display
+    _display="$(lfa_display_screen_for "$_inst")"
     _profile="$(lfa_display_state_get "$_inst" PROFILE 2>/dev/null || true)"
     _forced="$(lfa_display_state_get "$_inst" FORCED_DPI 2>/dev/null || true)"
     _resolved="$(lfa_display_state_get "$_inst" RESOLVED 2>/dev/null || true)"
@@ -380,10 +423,10 @@ lfa_display_status_out() { # $1=instance, $2=json flag
         _wpid=""; _wstate="stopped"
     fi
     if [ "$_json" = "1" ]; then
-        printf '{"instance":"%s","profile":"%s","resolved":"%s","dpi":%s,"forced_dpi":%s,"geometry":"%s","live_geometry":"%s","current_dpi":%s,"suggested":"%s","watcher":"%s","watcher_pid":%s}\n' \
+        printf '{"instance":"%s","profile":"%s","resolved":"%s","dpi":%s,"forced_dpi":%s,"geometry":"%s","live_geometry":"%s","current_dpi":%s,"suggested":"%s","watcher":"%s","watcher_pid":%s,"display":"%s"}\n' \
             "$_inst" "$_profile" "$_resolved" "${_dpi:-0}" "${_forced:-0}" \
             "${_geom:-none}" "${_live:-none}" "${_cur:-0}" "${_sug:-}" \
-            "$_wstate" "${_wpid:-0}"
+            "$_wstate" "${_wpid:-0}" "$_display"
         return 0
     fi
     echo "Display profile for $_inst"
@@ -396,11 +439,11 @@ lfa_display_status_out() { # $1=instance, $2=json flag
         echo "  suggested:  $_sug"
     fi
     echo "  watcher:    $_wstate${_wpid:+ (pid $_wpid)}"
-    echo "  display:    $LFA_DISPLAY_SCREEN"
+    echo "  display:    $_display"
 }
 
 lfa_display_startup_hook() { # $1 = instance, called from start-linux
-    local _inst="${1:-}" _profile _forced _i=0
+    local _inst="${1:-}" _profile _forced _i=0 _display _dnum _vnc
     [ -n "$_inst" ] || return 0
     [ -r "$(lfa_display_state_file "$_inst")" ] || return 0
     _profile="$(lfa_display_state_get "$_inst" PROFILE 2>/dev/null || true)"
@@ -409,8 +452,11 @@ lfa_display_startup_hook() { # $1 = instance, called from start-linux
     [ -n "$_forced" ] || _forced=0
     # Give Termux:X11/VNC a moment to create the display socket.  Applying
     # while no display exists would fall back to the phone profile for auto.
-    while [ ! -S "$PREFIX/tmp/.X11-unix/X1" ] && [ "$_i" -lt 30 ]; do
-        (exec 3<>/dev/tcp/127.0.0.1/5901) 2>/dev/null && break
+    _display="$(lfa_display_screen_for "$_inst")"
+    _dnum="${_display#:}"
+    _vnc="$(lfa_display_vnc_port_for "$_inst" "$_display")"
+    while [ ! -S "$PREFIX/tmp/.X11-unix/X$_dnum" ] && [ "$_i" -lt 30 ]; do
+        (exec 3<>/dev/tcp/127.0.0.1/"$_vnc") 2>/dev/null && break
         sleep 0.5
         _i=$((_i + 1))
     done

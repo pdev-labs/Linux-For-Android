@@ -8,6 +8,26 @@
 #
 # Definitions only. Nothing runs when this file is sourced.
 
+LFA_GPU_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo "")"
+if ! declare -F lfa_slots_load_default >/dev/null 2>&1; then
+    if [ -f "$PREFIX/bin/lfa-slots.sh" ]; then
+        # shellcheck source=/dev/null
+        . "$PREFIX/bin/lfa-slots.sh"
+    elif [ -n "$LFA_GPU_SELF_DIR" ] && [ -f "$LFA_GPU_SELF_DIR/lfa-slots.sh" ]; then
+        # shellcheck source=/dev/null
+        . "$LFA_GPU_SELF_DIR/lfa-slots.sh"
+    fi
+fi
+
+lfa_gpu_slot_display() {  # $1 = instance -> display from slot (fallback :1)
+    local _inst="${1:-}" _d=":1"
+    if [ -n "$_inst" ] && declare -F lfa_slots_load_default >/dev/null 2>&1; then
+        _d="$( ( lfa_slots_load_default "$_inst" >/dev/null 2>&1 || true; printf '%s\n' "${LFA_SLOT_DISPLAY:-:1}" ) )"
+        [ -n "$_d" ] || _d=":1"
+    fi
+    printf '%s\n' "$_d"
+}
+
 lfa_gpu_conf_get() {  # $1 = instance, $2 = config key
     local _name="$1" _key="$2" _conf _value=""
     _conf="$(pd_conf "$_name" 2>/dev/null || true)"
@@ -115,8 +135,9 @@ lfa_gpu_instance_exists() {  # $1 = instance
 }
 
 lfa_gpu_guest_probe_output() {  # $1 = instance, $2 = user, $3 = NEED_VIRGL
-    local _name="$1" _user="$2" _need="${3:-1}"
-    lfa_gpu_guest_run "$_name" "$_user" bash -lc '
+    local _name="$1" _user="$2" _need="${3:-1}" _display
+    _display="$(lfa_gpu_slot_display "$_name")"
+    lfa_gpu_guest_run "$_name" "$_user" env DISPLAY="$_display" bash -lc '
         export DISPLAY="${DISPLAY:-:1}"
         if [ "$1" = "1" ]; then
             export GALLIUM_DRIVER=virpipe
@@ -363,6 +384,7 @@ lfa_gpu_status_one() {  # $1 = instance
         esac
     fi
     echo "  instance: $_name"
+    echo "    display:  $(lfa_gpu_slot_display "$_name")"
     echo "    backend:  $_backend"
     echo "    config:   NEED_VIRGL=$_need"
     echo "    package:  $_pkg"

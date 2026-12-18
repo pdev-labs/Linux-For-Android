@@ -266,8 +266,8 @@ check "D x11 pkg" 'x11-repo' "$T/d.log"
 check "D x11 auto-install" 'pkg install -y termux-x11-nightly' "$T/prefix/bin/start-linux"
 check "D x11 manual hint" 'pkg install x11-repo && pkg install termux-x11-nightly' "$T/prefix/bin/start-linux"
 check "D x11 user fallback" 'X11_USER="${USER_NAME:-${LINUX_USER:-user}}"' "$T/prefix/bin/start-linux"
-check "D x11 private runtime" "XDG_RUNTIME_DIR=/tmp/xdg-" "$T/prefix/bin/start-linux"
-check "D x11 detached" 'nohup termux-x11 :1' "$T/prefix/bin/start-linux"
+check "D x11 private runtime" 'export XDG_RUNTIME_DIR=$_slot_xdg' "$T/prefix/bin/start-linux"
+check "D x11 detached" 'nohup termux-x11 "$_slot_display"' "$T/prefix/bin/start-linux"
 check "D light mode saved" 'COLOR_MODE="light"' "$T/home/.config/linux-for-android/setup.conf"
 check "D light mode conf" 'COLOR_MODE="light"' "$T/prefix/var/lib/proot-distro/installed-rootfs/ubuntu/etc/termux-linux-manager.conf"
 DROOT="$T/prefix/var/lib/proot-distro/installed-rootfs/ubuntu"
@@ -1100,13 +1100,13 @@ check "V password gate" 'vnc-password' "$VS"
 check "V noninteractive vncpasswd" 'vncpasswd -f' "$VS"
 check "V keepalive launcher" 'exec sleep 2147483647' "$T/prefix/bin/start-linux"
 check "V stop escalates stuck wrapper" 'pkill -9 -P "$VNC_PID"' "$T/prefix/bin/stop-linux"
-check "V legacy Xvnc kill fallback" "pkill -f '^/usr/bin/Xvnc :1( |$)'" "$T/prefix/bin/stop-linux"
+check "V legacy Xvnc kill fallback" 'pkill -f "^/usr/bin/Xvnc $_slot_display( |\$)"' "$T/prefix/bin/stop-linux"
 check "V vnc config geometry" '.config/tigervnc/config' "$T/prefix/bin/start-linux"
-check "V xvnc fallback" 'Xvnc :1 -geometry' "$T/prefix/bin/start-linux"
+check "V xvnc fallback" 'Xvnc $_slot_display -geometry' "$T/prefix/bin/start-linux"
 check "V vnc session var" 'VNC_SES="startxfce4"' "$T/prefix/bin/start-linux"
 check "V clears stale runtime" 'rm -rf "$PREFIX/tmp/xdg-$X11_USER-$DISTRO"' "$T/prefix/bin/start-linux"
 check "V clears dbus sockets" 'rm -f "$PREFIX"/tmp/dbus-*' "$T/prefix/bin/start-linux"
-check "V clears stale X1 socket" 'rm -f "$PREFIX/tmp/.X11-unix/X1"' "$T/prefix/bin/start-linux"
+check "V clears stale X1 socket" 'rm -f "$PREFIX/tmp/.X11-unix/X${_d}"' "$T/prefix/bin/start-linux"
 check_absent "V no legacy vncserver flags" 'vncserver -geometry' "$T/prefix/bin/start-linux"
 check "V stop pidfile" 'lfa-vnc-$DISTRO.pid' "$T/prefix/bin/stop-linux"
 check "V start uses bash login" '/bin/bash -l' "$T/prefix/bin/start-linux"
@@ -1333,7 +1333,7 @@ check "Y1 menu dispatch" '--menu' "$T/prefix/lib/linux-for-android/install_linux
 check "Y1 notice bypass env" 'LFA_NO_NOTICE' "$T/prefix/bin/start-linux"
 check "Y1 linux wrapper desktop" '--desktop' "$T/prefix/bin/linux"
 check "Y1 restart option" '--restart' "$T/prefix/bin/start-linux"
-check "Y1 duplicate session guard" 'is already running on display :1' "$T/prefix/bin/start-linux"
+check "Y1 duplicate session guard" 'is already running on display $_slot_display' "$T/prefix/bin/start-linux"
 check "Y1 stop kills guest session" 'lfa_kill_guest_session' "$T/prefix/bin/stop-linux"
 check "Y1 cursor env in session" 'XCURSOR_THEME=Adwaita' "$T/prefix/bin/start-linux"
 check "Y1 switch restarts desktop" 'Restarting the desktop on' "$T/prefix/lib/linux-for-android/install_linux.sh"
@@ -4490,7 +4490,7 @@ check "Y26 lxqt env dpi" 'QT_FONT_DPI=110' "$C26ROOT/home/dev/.config/environmen
 check "Y26 lxqt env cursor" 'XCURSOR_SIZE=24' "$C26ROOT/home/dev/.config/environment.d/90-lfa-display.conf"
 
 # Without a display the helper still writes files for the next session.
-HOME="$C26ROOT/home/dev" DISPLAY= XDG_CURRENT_DESKTOP=LXQt \
+HOME="$C26ROOT/home/dev" DISPLAY='' XDG_CURRENT_DESKTOP=LXQt \
     PATH="$T/fakebin:/usr/bin:/bin" \
     timeout 20 sh "$REPO/lib/lfa-display-guest.sh" apply phone 0 > "$Y26/nodisplay.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 no-display exit $rc"; }
@@ -4704,6 +4704,7 @@ printf "ROOTFS=%s\n" "$LFA_SCRATCH_ROOTFS" > "$2/rootfs"
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 system prepare exit $rc"; cat "$Y27/sys-prep.log" >&2; }
 SID="$(sed -n 's/^ID=//p' "$HOME27S/id")"
 STREE="$(sed -n 's/^TREE=//p' "$HOME27S/tree")"
+# shellcheck disable=SC2034  # asserted via the generated login file
 SLOGIN="$(sed -n 's/^LOGIN=//p' "$HOME27S/login")"
 check "Y27 system clone dir" "$PREFIX/var/lib/proot-distro/containers/lfa-scratch-$SID" "$HOME27S/tree"
 check "Y27 system login name" "LOGIN=lfa-scratch-$SID" "$HOME27S/login"
@@ -4941,7 +4942,9 @@ printf "%s\n" "$LFA_SCRATCH_PRELOAD_GUEST" > "$2/preload"
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast prepare exit $rc"; cat "$Y28/prepare.log" >&2; }
 FID="$(sed -n '1p' "$Y28/out")"
 FTREE="$(sed -n '2p' "$Y28/out")"
+# shellcheck disable=SC2034  # asserted via the output fixture
 FROOTFS="$(sed -n '3p' "$Y28/out")"
+# shellcheck disable=SC2034  # asserted via the output fixture
 FMODE="$(sed -n '4p' "$Y28/out")"
 FCLONE="$FTREE/rootfs"
 check "Y28 fast prepare message" "(fast) ready for fast-scratch" "$Y28/prepare.log"
@@ -5028,7 +5031,7 @@ lfa_scratch_prepare fast-scratch dev fast 0
 ' _ "$REPO" > "$Y28/missing.log" 2>&1; rc=$?
 [ "$rc" != "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast accepted without shim"; }
 check "Y28 fast missing shim message" 'copy-up shim' "$Y28/missing.log"
-[ ! -e "$PREFIX/var/lib/proot-distro/containers/lfa-scratch-"* ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast created tree without shim"; }
+! compgen -G "$PREFIX/var/lib/proot-distro/containers/lfa-scratch-*" >/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast created tree without shim"; }
 # The missing-shim test needs the env unset for the preflight case.
 unset LFA_SCRATCH_COPYUP_SO
 export LFA_SCRATCH_COPYUP_SO="$Y28/liblfa-copyup.so"
@@ -5038,7 +5041,7 @@ lfa_scratch_prepare fast-scratch dev fast 0
 ' _ "$REPO" > "$Y28/nospace.log" 2>&1; rc=$?
 [ "$rc" != "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast ignored preflight space"; }
 check "Y28 fast preflight message" 'Not enough free space for scratch' "$Y28/nospace.log"
-[ ! -e "$PREFIX/var/lib/proot-distro/containers/lfa-scratch-"* ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast no-space created tree"; }
+! compgen -G "$PREFIX/var/lib/proot-distro/containers/lfa-scratch-*" >/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y28 fast no-space created tree"; }
 
 # A filesystem/SELinux that denies hardlinks (e.g. Termux app data on some
 # Android devices) must be refused at probe time, never silently full-copied.
@@ -5086,6 +5089,416 @@ check "Y28b README fast" 'hardlink' "$REPO/README.md"
 check "Y28b guide hardlink refusal" 'Working hardlinks are required' "$REPO/docs/SCRATCH.md"
 check "Y28b guide no silent copy fallback" 'never silently' "$REPO/docs/SCRATCH.md"
 check "Y28b troubleshooting hardlink refusal" 'hardlinks are not supported' "$REPO/docs/TROUBLESHOOTING.md"
+
+echo "===== Y29: instance slots and opt-in guest sshd ====="
+fresh_env
+Y29="$T/y29"
+mkdir -p "$Y29"
+export LFA_TEST_PD_LOG="$Y29/pd.log"
+export LFA_TEST_PULSE_LOG="$Y29/pulse.log"
+: > "$LFA_TEST_PD_LOG"; : > "$LFA_TEST_PULSE_LOG"
+
+cat > "$T/fakebin/pulseaudio" <<'FAKEPULSE29'
+#!/bin/bash
+printf 'PULSE_RUNTIME_PATH=%s ARGS=%s\n' "${PULSE_RUNTIME_PATH:-}" "$*" >> "${LFA_TEST_PULSE_LOG:-/dev/null}"
+if [ "${1:-}" = "--check" ]; then
+    [ -s "${PULSE_RUNTIME_PATH:-}/pid" ] && exit 0
+    exit 1
+fi
+exit 0
+FAKEPULSE29
+cat > "$T/fakebin/proot-distro" <<'FAKEPD29'
+#!/bin/bash
+printf '%s\n' "$*" >> "${LFA_TEST_PD_LOG:-/dev/null}"
+hostdir=""; inst=""; prev=""
+for a in "$@"; do
+    if [ "$prev" = "--bind" ]; then
+        case "$a" in *:/tmp/lfa-ssh) hostdir="${a%:/tmp/lfa-ssh}" ;; esac
+    fi
+    case "$a" in
+        salpha|sbeta|sgamma) inst="$a" ;;
+    esac
+    prev="$a"
+done
+joined=" $* "
+case "$joined" in
+    *"-f /tmp/lfa-ssh/sshd_config"*)
+        [ -n "$hostdir" ] && [ -f "$hostdir/sshd_config" ] || { echo "no config" >&2; exit 1; }
+        port="$(sed -n 's/^Port //p' "$hostdir/sshd_config" | tail -1)"
+        bind="$(sed -n 's/^ListenAddress //p' "$hostdir/sshd_config" | tail -1)"
+        code='
+import os, signal, socket, sys
+# fake lfa sshd server
+hostdir, port, bind, inst = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+pidfile = os.path.join(hostdir, "sshd.pid")
+open(pidfile, "w").write(str(os.getpid()) + "\n")
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind((bind, port))
+s.listen(5)
+def stop(signum, frame):
+    try: os.unlink(pidfile)
+    except OSError: pass
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+signal.signal(signal.SIGINT, stop)
+while True:
+    try:
+        c, _ = s.accept()
+        c.close()
+    except InterruptedError:
+        pass
+'
+        exec python3 -c "$code" "$hostdir" "$port" "$bind" "$inst" fake_sshd_marker
+        ;;
+    *"command -v sshd"*) exit 0 ;;
+    *"ssh-keygen"*)
+        mkdir -p "$hostdir"
+        printf 'FAKE-PRIVATE\n' > "$hostdir/ssh_host_ed25519_key"
+        printf 'ssh-ed25519 FAKE\n' > "$hostdir/ssh_host_ed25519_key.pub"
+        exit 0 ;;
+esac
+exit 0
+FAKEPD29
+chmod +x "$T/fakebin/proot-distro" "$T/fakebin/pulseaudio"
+
+mk29root() {
+    local _r="$PREFIX/var/lib/proot-distro/containers/$1/rootfs"
+    mkdir -p "$_r/etc"
+    printf 'DISTRO="ubuntu"\nUSER_NAME="dev"\nDE="xfce4"\nSERVER="vnc"\n' > "$_r/etc/termux-linux-manager.conf"
+    printf 'root:x:0:0:root:/root:/bin/bash\ndev:x:1000:1000:dev:/home/dev:/bin/bash\n' > "$_r/etc/passwd"
+}
+mk29root salpha
+S29() { timeout 45 bash "$REPO/install_linux.sh" --cli slots "$@"; }
+SSH29() { timeout 60 bash "$REPO/install_linux.sh" --cli ssh "$@"; }
+tcp29() { (exec 3<>/dev/tcp/127.0.0.1/"$1") 2>/dev/null; }
+
+# Help and CLI discovery.
+S29 help > "$Y29/help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 slots help exit $rc"; }
+check "Y29 slots help usage" 'Usage: lfa slots' "$Y29/help.log"
+check "Y29 slots help vnc base" '5900+N' "$Y29/help.log"
+check "Y29 slots help pulse base" '4712+N' "$Y29/help.log"
+check "Y29 slots help ssh base" '2200+N' "$Y29/help.log"
+SSH29 help > "$Y29/ssh-help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh help exit $rc"; }
+check "Y29 ssh help usage" 'Usage: lfa ssh' "$Y29/ssh-help.log"
+check "Y29 ssh help loopback" '127.0.0.1' "$Y29/ssh-help.log"
+check "Y29 ssh help lan" '--lan' "$Y29/ssh-help.log"
+check "Y29 ssh help termux separate" '8022' "$Y29/ssh-help.log"
+bash "$REPO/install_linux.sh" --cli help > "$Y29/clihelp.log" 2>&1
+check "Y29 CLI help slots" 'slots                    per-instance display, VNC, Pulse and SSH slots' "$Y29/clihelp.log"
+check "Y29 CLI help ssh" 'ssh                      opt-in guest sshd on this instance' "$Y29/clihelp.log"
+
+# A single installed instance keeps the historical defaults.
+S29 list --json > "$Y29/list1.json" 2> "$Y29/list1.err"; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 slots list json exit $rc"; cat "$Y29/list1.err" >&2; }
+if python3 - "$Y29/list1.json" "$PREFIX" <<'PY29L'
+import json, sys
+items = json.load(open(sys.argv[1], encoding="utf-8"))
+assert len(items) == 1, items
+d = items[0]
+assert d["instance"] == "salpha", d
+assert d["slot"] == 1 and d["display"] == ":1" and d["display_num"] == 1, d
+assert d["vnc_port"] == 5901 and d["pulse_port"] == 4713 and d["ssh_port"] == 2201, d
+assert d["pulse_server"] == "127.0.0.1", d
+assert d["xdg_runtime_dir"] == "/tmp/xdg-dev-salpha", d
+assert d["pulse_runtime_path"] == sys.argv[2] + "/tmp/lfa-pulse-salpha", d
+assert d["state_file"] == sys.argv[2] + "/var/lib/lfa/instances/salpha.env", d
+PY29L
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y29 single-instance slot JSON"; fi
+S29 list > "$Y29/list1.txt" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 slots list exit $rc"; }
+check "Y29 list text defaults" ':1      5901   4713   2201   1       /tmp/xdg-dev-salpha' "$Y29/list1.txt"
+S29 show salpha > "$Y29/show1.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 slots show exit $rc"; }
+check "Y29 show slot" 'slot:              1' "$Y29/show1.log"
+check "Y29 show display" 'display:           :1' "$Y29/show1.log"
+check "Y29 show vnc port" 'vnc port:          5901' "$Y29/show1.log"
+check "Y29 show pulse port" 'pulse port:        4713' "$Y29/show1.log"
+check "Y29 show ssh port" 'ssh port:          2201' "$Y29/show1.log"
+check "Y29 show pulse server" 'pulse server:      127.0.0.1' "$Y29/show1.log"
+check "Y29 show xdg" 'xdg runtime dir:   /tmp/xdg-dev-salpha' "$Y29/show1.log"
+[ "$(stat -c %a "$PREFIX/var/lib/lfa/instances/salpha.env")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 slot state mode"; }
+check "Y29 state header" 'LFA instance slot' "$PREFIX/var/lib/lfa/instances/salpha.env"
+
+# A second instance gets a distinct slot; the first stays stable.
+mk29root sbeta
+S29 list --json > "$Y29/list2.json" 2> "$Y29/list2.err"; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 two-instance list exit $rc"; cat "$Y29/list2.err" >&2; }
+if python3 - "$Y29/list2.json" "$PREFIX" <<'PY29M'
+import json, sys
+d = {x["instance"]: x for x in json.load(open(sys.argv[1], encoding="utf-8"))}
+a, b = d["salpha"], d["sbeta"]
+assert a["slot"] == 1 and a["display"] == ":1", a
+assert b["slot"] == 2 and b["display"] == ":2", b
+assert b["vnc_port"] == 5902 and b["pulse_port"] == 4714 and b["ssh_port"] == 2202, b
+assert b["pulse_server"] == "127.0.0.1:4714", b
+assert b["xdg_runtime_dir"] == "/tmp/xdg-dev-sbeta", b
+assert b["pulse_runtime_path"] == sys.argv[2] + "/tmp/lfa-pulse-sbeta", b
+PY29M
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y29 multi-instance slot JSON"; fi
+bash "$REPO/install_linux.sh" --cli status -i sbeta --json > "$Y29/status-sbeta.json" 2> "$Y29/status-sbeta.err"
+if python3 - "$Y29/status-sbeta.json" <<'PY29S'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["instance"] == "sbeta", d
+assert d["slot"] == 2 and d["display"] == ":2", d
+assert d["vnc_port"] == 5902 and d["pulse_port"] == 4714 and d["ssh_port"] == 2202, d
+assert d["xdg_runtime_dir"] == "/tmp/xdg-dev-sbeta", d
+PY29S
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y29 status JSON slot fields"; fi
+bash "$REPO/install_linux.sh" --cli status -i sbeta > "$Y29/status-sbeta.txt" 2>&1
+check "Y29 status display" 'display:   :2 (VNC port 5902, Pulse port 4714)' "$Y29/status-sbeta.txt"
+check "Y29 status ssh port" 'ssh port:  2202 (guest sshd is opt-in; see lfa ssh)' "$Y29/status-sbeta.txt"
+S29 show missing > "$Y29/missing.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 missing slots show exit $rc"; }
+check "Y29 missing instance message" "No installed distribution named 'missing'." "$Y29/missing.log"
+SSH29 status -i salpha --json > "$Y29/ssh0.json" 2>/dev/null
+if python3 - "$Y29/ssh0.json" <<'PY29SSH0'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["instance"] == "salpha" and d["enabled"] is False and d["running"] is False, d
+assert d["port"] == 2201 and d["bind"] == "127.0.0.1" and d["user"] == "dev", d
+PY29SSH0
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y29 ssh disabled status JSON"; fi
+SSH29 status > "$Y29/ssh-multi.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh without -i exit $rc"; }
+check "Y29 ssh multi instance hint" 'Multiple distributions installed. Choose one with -i NAME' "$Y29/ssh-multi.log"
+
+# Concurrent allocation is serialized by the mkdir lock and yields unique slots.
+for _n in cc1 cc2 cc3 cc4; do mk29root "$_n"; done
+for _n in cc1 cc2 cc3 cc4; do
+    ( . "$REPO/lib/lfa-slots.sh"; lfa_slots_load_default "$_n"; printf '%s\n' "$LFA_SLOT_SLOT" > "$Y29/slot-$_n" ) &
+done
+wait
+if python3 - "$Y29" "$PREFIX/var/lib/lfa/instances" <<'PY29C'
+import os, sys
+vals = []
+for n in ("cc1", "cc2", "cc3", "cc4"):
+    vals.append(int(open(os.path.join(sys.argv[1], "slot-" + n)).read().strip()))
+assert sorted(vals) == [3, 4, 5, 6], vals
+PY29C
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y29 concurrent allocation slots"; fi
+
+# Orphaned slot/ssh state and stale locks are cleaned explicitly.
+for _n in cc1 cc2 cc3 cc4; do rm -rf "$PREFIX/var/lib/proot-distro/containers/$_n"; done
+mkdir -p "$PREFIX/var/lib/lfa/instances/ghost.ssh"
+printf 'orphan\n' > "$PREFIX/var/lib/lfa/instances/ghost.ssh/sshd_config"
+S29 clean > "$Y29/clean1.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 slots clean exit $rc"; }
+check "Y29 clean orphan slot" 'Removed orphaned slot for cc1.' "$Y29/clean1.log"
+[ ! -e "$PREFIX/var/lib/lfa/instances/cc1.env" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 orphan slot file left"; }
+[ -e "$PREFIX/var/lib/lfa/instances/salpha.env" ] && [ -e "$PREFIX/var/lib/lfa/instances/sbeta.env" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 clean removed installed slot"; }
+[ -e "$PREFIX/var/lib/lfa/instances/ghost.ssh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 clean removed ssh dir without --force"; }
+mkdir -p "$PREFIX/var/lib/lfa/instances/.lock"
+printf '999999\n' > "$PREFIX/var/lib/lfa/instances/.lock/pid"
+S29 clean --force > "$Y29/clean2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 slots clean force exit $rc"; }
+check "Y29 clean force orphan ssh" 'Removed orphaned SSH state for ghost.' "$Y29/clean2.log"
+check "Y29 clean force stale lock" 'Removed stale slot lock.' "$Y29/clean2.log"
+[ ! -e "$PREFIX/var/lib/lfa/instances/ghost.ssh" ] && [ ! -e "$PREFIX/var/lib/lfa/instances/.lock" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 clean force left state"; }
+mkdir -p "$PREFIX/var/lib/lfa/instances/.lock"
+printf '999999\n' > "$PREFIX/var/lib/lfa/instances/.lock/pid"
+mk29root sgamma
+S29 show sgamma > "$Y29/show-sgamma.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y29 stale lock recovered" 'slot:              3' "$Y29/show-sgamma.log" || { fail=$((fail+1)); echo "FAIL: Y29 stale lock blocked allocation rc=$rc"; }
+[ ! -e "$PREFIX/var/lib/lfa/instances/.lock" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 stale lock not removed by allocation"; }
+
+# PulseAudio is per slot: distinct runtime path and TCP port.
+: > "$LFA_TEST_PULSE_LOG"
+( . "$REPO/lib/lfa-slots.sh"; lfa_slots_pulse_start salpha; lfa_slots_pulse_start sbeta ) > "$Y29/pulse-start.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 pulse start exit $rc"; cat "$Y29/pulse-start.log" >&2; }
+check "Y29 pulse start slot1 port" "PULSE_RUNTIME_PATH=$PREFIX/tmp/lfa-pulse-salpha ARGS=--start --load=module-native-protocol-tcp port=4713 auth-ip-acl=127.0.0.1 auth-anonymous=1 --exit-idle-time=-1" "$LFA_TEST_PULSE_LOG"
+check "Y29 pulse start slot2 port" "PULSE_RUNTIME_PATH=$PREFIX/tmp/lfa-pulse-sbeta ARGS=--start --load=module-native-protocol-tcp port=4714 auth-ip-acl=127.0.0.1 auth-anonymous=1 --exit-idle-time=-1" "$LFA_TEST_PULSE_LOG"
+: > "$LFA_TEST_PULSE_LOG"
+( . "$REPO/lib/lfa-slots.sh"; lfa_slots_pulse_stop sbeta ) > "$Y29/pulse-stop2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 pulse stop slot2 exit $rc"; }
+check "Y29 pulse stop slot2 runtime kill" "PULSE_RUNTIME_PATH=$PREFIX/tmp/lfa-pulse-sbeta ARGS=-k" "$LFA_TEST_PULSE_LOG"
+[ ! -e "$PREFIX/tmp/lfa-pulse-sbeta" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 pulse slot2 runtime dir left"; }
+[ "$(grep -cF 'PULSE_RUNTIME_PATH= ARGS=-k' "$LFA_TEST_PULSE_LOG")" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 pulse stop slot2 killed the default server"; }
+: > "$LFA_TEST_PULSE_LOG"
+( . "$REPO/lib/lfa-slots.sh"; lfa_slots_pulse_stop salpha ) > "$Y29/pulse-stop1.log" 2>&1
+check "Y29 pulse stop slot1 runtime kill" "PULSE_RUNTIME_PATH=$PREFIX/tmp/lfa-pulse-salpha ARGS=-k" "$LFA_TEST_PULSE_LOG"
+check "Y29 pulse stop slot1 legacy kill" 'PULSE_RUNTIME_PATH= ARGS=-k' "$LFA_TEST_PULSE_LOG"
+
+# Guest sshd is loopback-only by default and owns the allocated port.
+: > "$LFA_TEST_PD_LOG"
+SSH29 enable -i salpha > "$Y29/ssh-enable1.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh enable salpha exit $rc"; cat "$Y29/ssh-enable1.log" >&2; cat "$PREFIX/var/lib/lfa/instances/salpha.ssh/sshd.log" 2>/dev/null >&2 || true; }
+check "Y29 ssh enable output" 'Guest sshd started for salpha on port 2201 (bind 127.0.0.1)' "$Y29/ssh-enable1.log"
+check "Y29 ssh config port" 'Port 2201' "$PREFIX/var/lib/lfa/instances/salpha.ssh/sshd_config"
+check "Y29 ssh config loopback" 'ListenAddress 127.0.0.1' "$PREFIX/var/lib/lfa/instances/salpha.ssh/sshd_config"
+check "Y29 ssh config host key" 'HostKey /tmp/lfa-ssh/ssh_host_ed25519_key' "$PREFIX/var/lib/lfa/instances/salpha.ssh/sshd_config"
+check "Y29 ssh config pidfile" 'PidFile /tmp/lfa-ssh/sshd.pid' "$PREFIX/var/lib/lfa/instances/salpha.ssh/sshd_config"
+check "Y29 ssh config root key only" 'PermitRootLogin prohibit-password' "$PREFIX/var/lib/lfa/instances/salpha.ssh/sshd_config"
+check_absent "Y29 ssh config not Termux 8022" '8022' "$PREFIX/var/lib/lfa/instances/salpha.ssh/sshd_config"
+[ -s "$PREFIX/var/lib/lfa/instances/salpha.ssh/ssh_host_ed25519_key" ] && [ "$(stat -c %a "$PREFIX/var/lib/lfa/instances/salpha.ssh/ssh_host_ed25519_key")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh host key missing/mode"; }
+[ "$(stat -c %a "$PREFIX/var/lib/lfa/instances/salpha.ssh/sshd_config")" = "600" ] && [ "$(stat -c %a "$PREFIX/var/lib/lfa/instances/salpha.ssh")" = "700" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh state perms"; }
+check "Y29 ssh bind arg" "--bind $PREFIX/var/lib/lfa/instances/salpha.ssh:/tmp/lfa-ssh salpha" "$LFA_TEST_PD_LOG"
+check "Y29 ssh guest start cmd" '-f /tmp/lfa-ssh/sshd_config' "$LFA_TEST_PD_LOG"
+SSH29 status -i salpha --json > "$Y29/ssh1.json" 2>/dev/null
+if python3 - "$Y29/ssh1.json" <<'PY29SSH1'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["enabled"] is True and d["running"] is True, d
+assert d["pid"] > 0 and d["port"] == 2201 and d["bind"] == "127.0.0.1", d
+PY29SSH1
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y29 ssh running status JSON"; fi
+SSH29 status -i salpha > "$Y29/ssh1.txt" 2>&1
+check "Y29 ssh status enabled" 'guest sshd: enabled' "$Y29/ssh1.txt"
+check "Y29 ssh status running" 'running:    yes' "$Y29/ssh1.txt"
+check "Y29 ssh status port" 'port:       2201' "$Y29/ssh1.txt"
+check "Y29 ssh status loopback" 'bind:       127.0.0.1' "$Y29/ssh1.txt"
+check "Y29 ssh status connect" 'connect:    ssh -p 2201 dev@127.0.0.1' "$Y29/ssh1.txt"
+tcp29 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh salpha not listening"; }
+[ -s "$PREFIX/var/lib/lfa/instances/salpha.ssh/wrapper.pid" ] && kill -0 "$(cat "$PREFIX/var/lib/lfa/instances/salpha.ssh/wrapper.pid")" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh wrapper pid not live"; }
+[ -s "$PREFIX/var/lib/lfa/instances/salpha.ssh/sshd.pid" ] && kill -0 "$(cat "$PREFIX/var/lib/lfa/instances/salpha.ssh/sshd.pid")" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh sshd pid not live"; }
+
+# Explicit --lan binds 0.0.0.0 on its own slot and port.
+SSH29 enable -i sbeta --lan > "$Y29/ssh-enable2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh enable sbeta --lan exit $rc"; cat "$Y29/ssh-enable2.log" >&2; }
+check "Y29 ssh lan config port" 'Port 2202' "$PREFIX/var/lib/lfa/instances/sbeta.ssh/sshd_config"
+check "Y29 ssh lan config bind" 'ListenAddress 0.0.0.0' "$PREFIX/var/lib/lfa/instances/sbeta.ssh/sshd_config"
+check "Y29 ssh lan config preserved" 'ListenAddress 127.0.0.1' "$PREFIX/var/lib/lfa/instances/salpha.ssh/sshd_config"
+check "Y29 ssh lan output bind" 'on port 2202 (bind 0.0.0.0)' "$Y29/ssh-enable2.log"
+tcp29 2202 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh sbeta not listening"; }
+SSH29 status -i sbeta > "$Y29/ssh2.txt" 2>&1
+check "Y29 ssh lan status text" 'bind:       0.0.0.0' "$Y29/ssh2.txt"
+check "Y29 ssh lan status hint" 'lan bind:   enabled' "$Y29/ssh2.txt"
+check "Y29 ssh lan warning" 'LAN bind is on: 0.0.0.0' "$Y29/ssh-enable2.log"
+[ "$(cat "$PREFIX/var/lib/lfa/instances/salpha.ssh/wrapper.pid")" != "$(cat "$PREFIX/var/lib/lfa/instances/sbeta.ssh/wrapper.pid")" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh instances share pid"; }
+
+# Stopping one instance touches only its own sshd.
+SSH29 stop -i salpha > "$Y29/ssh-stop1.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh stop exit $rc"; }
+check "Y29 ssh stop output" 'Guest sshd stopped for salpha.' "$Y29/ssh-stop1.log"
+! tcp29 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh salpha still listening after stop"; }
+tcp29 2202 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh stop salpha killed sbeta listener"; }
+[ -s "$PREFIX/var/lib/lfa/instances/salpha.ssh/sshd_config" ] && [ -s "$PREFIX/var/lib/lfa/instances/salpha.ssh/ssh_host_ed25519_key" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh stop removed config/key"; }
+SSH29 status -i salpha --json > "$Y29/ssh-stop1.json" 2>/dev/null
+if python3 - "$Y29/ssh-stop1.json" <<'PY29SSHST'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["enabled"] is True and d["running"] is False and d["pid"] == 0, d
+PY29SSHST
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y29 ssh stopped status JSON"; fi
+[ ! -e "$PREFIX/var/lib/lfa/instances/salpha.ssh/wrapper.pid" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh stop left wrapper.pid"; }
+SSH29 start -i salpha > "$Y29/ssh-start1.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && tcp29 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh start prior config rc=$rc"; }
+check "Y29 ssh start loopback kept" 'bind 127.0.0.1' "$Y29/ssh-start1.log"
+SSH29 stop -i salpha >/dev/null 2>&1 || true
+
+# An occupied slot port is refused instead of connecting to a foreign server.
+python3 - <<'PY29OCC' &
+import socket, time
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", 2201))
+s.listen(5)
+time.sleep(6)
+PY29OCC
+OCC29=$!
+_i=0
+while ! tcp29 2201 && [ "$_i" -lt 50 ]; do sleep 0.1; _i=$((_i + 1)); done
+SSH29 start -i salpha > "$Y29/ssh-occ.log" 2>&1; rc=$?
+kill "$OCC29" 2>/dev/null || true
+wait "$OCC29" 2>/dev/null || true
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 occupied port start exit $rc"; }
+check "Y29 occupied port message" 'Port 2201 for salpha is already in use by another process.' "$Y29/ssh-occ.log"
+[ ! -e "$PREFIX/var/lib/lfa/instances/salpha.ssh/wrapper.pid" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 occupied port wrote wrapper.pid"; }
+
+# Opt-in autostart starts only enabled instances.
+( . "$REPO/lib/lfa-slots.sh"; lfa_slots_ssh_autostart salpha ) > "$Y29/ssh-auto.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && tcp29 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh autostart enabled instance rc=$rc"; }
+SSH29 disable -i sbeta > "$Y29/ssh-disable2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh disable sbeta exit $rc"; }
+check "Y29 ssh disable output" 'Guest sshd disabled for sbeta' "$Y29/ssh-disable2.log"
+[ ! -e "$PREFIX/var/lib/lfa/instances/sbeta.ssh" ] && ! tcp29 2202 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh disable left sbeta state/listener"; }
+tcp29 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh disable sbeta stopped salpha"; }
+( . "$REPO/lib/lfa-slots.sh"; lfa_slots_ssh_autostart sgamma ) > "$Y29/ssh-auto-disabled.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && [ ! -e "$PREFIX/var/lib/lfa/instances/sgamma.ssh" ] && ! tcp29 2203 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh autostart disabled instance"; }
+SSH29 stop -i sgamma > "$Y29/ssh-stop-none.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh stop nonrunning exit $rc"; }
+check "Y29 ssh stop nonrunning text" 'Guest sshd is not running for sgamma.' "$Y29/ssh-stop-none.log"
+SSH29 disable -i salpha >/dev/null 2>&1 || true
+SSH29 bogus > "$Y29/ssh-bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh bogus exit $rc"; }
+SSH29 status -i nope > "$Y29/ssh-missing.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 ssh missing exit $rc"; }
+pkill -f 'fake_sshd_marker' 2>/dev/null || true
+
+# Runtime feature helpers resolve the instance slot display.
+_m29="$( ( . "$REPO/lib/lfa-display.sh"; lfa_display_screen_for sbeta ) 2>/dev/null )"
+[ "$_m29" = ":2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 display helper slot display ($_m29)"; }
+_m29="$( ( . "$REPO/lib/lfa-display.sh"; lfa_display_vnc_port_for sbeta ":2" ) 2>/dev/null )"
+[ "$_m29" = "5902" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 display helper vnc port ($_m29)"; }
+_m29="$( ( . "$REPO/lib/lfa-web.sh"; lfa_web_slot_display sbeta ) 2>/dev/null )"
+[ "$_m29" = ":2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 web helper slot display ($_m29)"; }
+_m29="$( ( . "$REPO/lib/lfa-codec.sh"; lfa_codec_slot_display sbeta ) 2>/dev/null )"
+[ "$_m29" = ":2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 codec helper slot display ($_m29)"; }
+_m29="$( ( . "$REPO/lib/lfa-gpu.sh"; lfa_gpu_slot_display sbeta ) 2>/dev/null )"
+[ "$_m29" = ":2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 gpu helper slot display ($_m29)"; }
+
+# Launcher templates load slots and use them for display, VNC, Pulse, SSH.
+check "Y29 start slot load" 'lfa_slots_load_default "$DISTRO"' "$REPO/install_linux.sh"
+check "Y29 start x11 slot" 'nohup termux-x11 "$_slot_display"' "$REPO/install_linux.sh"
+check "Y29 start x11 socket slot" '[ -S "$PREFIX/tmp/.X11-unix/X$_slot_dnum" ]' "$REPO/install_linux.sh"
+check "Y29 start display free slot" 'lfa_free_display_for x11 "$_slot_dnum"' "$REPO/install_linux.sh"
+check "Y29 start vnc port" '/dev/tcp/127.0.0.1/"$_slot_vncport"' "$REPO/install_linux.sh"
+check "Y29 start vnc display" 'vncserver $_slot_display' "$REPO/install_linux.sh"
+check "Y29 start vnc free slot" 'lfa_free_display_for vnc "$_slot_dnum"' "$REPO/install_linux.sh"
+check "Y29 start pulse slot" 'lfa_slots_pulse_start "$DISTRO"' "$REPO/install_linux.sh"
+check "Y29 start ssh opt-in autostart" 'lfa_slots_ssh_autostart "$DISTRO"' "$REPO/install_linux.sh"
+check "Y29 session xdg slot" 'export XDG_RUNTIME_DIR=$_slot_xdg' "$REPO/install_linux.sh"
+check "Y29 session pulse slot" 'export PULSE_SERVER=$_slot_pulse_server' "$REPO/install_linux.sh"
+check "Y29 session display slot" 'export DISPLAY=$_slot_display' "$REPO/install_linux.sh"
+check "Y29 stop slot load" 'lfa_slots_load_default "$DISTRO"' "$REPO/install_linux.sh"
+check "Y29 stop pulse slot" 'lfa_slots_pulse_stop "$DISTRO"' "$REPO/install_linux.sh"
+check "Y29 stop ssh slot" 'lfa_slots_ssh_stop "$DISTRO"' "$REPO/install_linux.sh"
+check "Y29 stop vnc kill slot" 'pkill -f "^/usr/bin/Xvnc $_slot_display( |\$)"' "$REPO/install_linux.sh"
+check "Y29 stop cleanup slot" 'lfa_clear_stale_display "$_slot_dnum"' "$REPO/install_linux.sh"
+check "Y29 clear display helper" 'lfa_clear_stale_display()' "$REPO/install_linux.sh"
+check "Y29 slots runtime copy" 'cp -f "$LFA_DIR/lib/lfa-slots.sh" "$PREFIX/bin/lfa-slots.sh"' "$REPO/install_linux.sh"
+check "Y29 slots runtime source" 'if [ -f "$PREFIX/bin/lfa-slots.sh" ]; then' "$REPO/install_linux.sh"
+check "Y29 uninstall removes slot" 'lfa_slots_remove "$INSTANCE_NAME"' "$REPO/install_linux.sh"
+check "Y29 setup xdg slot" 'export XDG_RUNTIME_DIR="/tmp/xdg-__LUSER__-$INSTANCE_NAME"' "$REPO/install_linux.sh"
+check "Y29 setup pulse slot" 'export PULSE_SERVER=$_install_pulse_server' "$REPO/install_linux.sh"
+check "Y29 start xstartup xdg slot" 'export XDG_RUNTIME_DIR="$VNC_XDG"' "$REPO/install_linux.sh"
+check "Y29 runtime lib slot display" 'lfa_web_slot_display' "$REPO/lib/lfa-web.sh"
+check "Y29 codec slot display" 'lfa_codec_slot_display' "$REPO/lib/lfa-codec.sh"
+check "Y29 gpu slot display" 'lfa_gpu_slot_display' "$REPO/lib/lfa-gpu.sh"
+check "Y29 display slot live" 'lfa_display_display_live "$_inst"' "$REPO/lib/lfa-display.sh"
+
+bash -n "$REPO/lib/lfa-slots.sh" && bash -n "$REPO/lib/lfa-web.sh" && bash -n "$REPO/lib/lfa-codec.sh" \
+    && bash -n "$REPO/lib/lfa-gpu.sh" && bash -n "$REPO/lib/lfa-display.sh" && bash -n "$REPO/install_linux.sh" \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 script syntax"; }
+
+echo "===== Y29b: slots and guest SSH documentation ====="
+[ -s "$REPO/docs/SLOTS.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29b slots guide missing"; }
+check "Y29b guide slots command" 'lfa slots' "$REPO/docs/SLOTS.md"
+check "Y29b guide defaults" '5901' "$REPO/docs/SLOTS.md"
+check "Y29b guide vnc formula" '5900+N' "$REPO/docs/SLOTS.md"
+check "Y29b guide pulse formula" '4712+N' "$REPO/docs/SLOTS.md"
+check "Y29b guide ssh defaults" '2201' "$REPO/docs/SLOTS.md"
+check "Y29b guide ssh formula" '2200+N' "$REPO/docs/SLOTS.md"
+check "Y29b guide guest ssh" 'lfa ssh' "$REPO/docs/SLOTS.md"
+check "Y29b guide loopback" '127.0.0.1' "$REPO/docs/SLOTS.md"
+check "Y29b guide lan opt-in" '--lan' "$REPO/docs/SLOTS.md"
+check "Y29b guide termux sshd untouched" '8022' "$REPO/docs/SLOTS.md"
+check "Y29b guide state path" 'var/lib/lfa/instances' "$REPO/docs/SLOTS.md"
+check "Y29b guide lock" 'lock' "$REPO/docs/SLOTS.md"
+check "Y29b guide limits" 'Honest' "$REPO/docs/SLOTS.md"
+check "Y29b README link" 'docs/SLOTS.md' "$REPO/README.md"
+check "Y29b README slots command" 'lfa slots' "$REPO/README.md"
+check "Y29b README guest ssh" 'lfa ssh' "$REPO/README.md"
+check "Y29b docs index" 'SLOTS.md' "$REPO/docs/README.md"
+check "Y29b architecture module" 'lfa-slots.sh' "$REPO/docs/ARCHITECTURE.md"
+check "Y29b architecture slots" 'instance slot' "$REPO/docs/ARCHITECTURE.md"
+check "Y29b troubleshooting slot" 'lfa slots' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y29b troubleshooting guest ssh" 'lfa ssh' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y29b decisions slots" 'instance slot' "$REPO/docs/DECISIONS.md"
+check "Y29b test report" 'Instance slots' "$REPO/docs/TEST-REPORT.md"
 
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }

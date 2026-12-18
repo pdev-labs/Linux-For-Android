@@ -52,7 +52,8 @@ Why: the launchers stay simple and predictable, and a phone rarely runs two
 desktops at once.
 
 Cost: the shared socket and lock are a recurring failure mode, and two distros
-cannot run together (issue #12).
+cannot run together (issue #12). Superseded by D27: slot 1 still keeps these
+exact defaults, while additional instances get their own display and ports.
 
 ## D6: GNOME ships as beta, with a warning
 
@@ -548,3 +549,31 @@ CDC interface, which is why raw 8N1 at 115200 remains the default rather than
 a baud guessed from the descriptor. The host tests use descriptor fixtures
 and fake Termux:API; the real permission dialog, tty path, and desktop serial
 session remain device checks.
+
+## D27: stable per-instance slots instead of one global `:1`
+
+Decision: allocate a stable numeric instance slot per installed instance in
+`$PREFIX/var/lib/lfa/instances/<instance>.env`, serialized by an atomic
+`mkdir` lock. Slot `N` owns display `:N`, VNC port `5900+N`, PulseAudio TCP
+port `4712+N`, guest SSH port `2200+N`, its Pulse runtime directory and the
+guest `XDG_RUNTIME_DIR`. Slot 1 is deliberately the old `:1` / `5901` / `4713`
+/ `2201` tuple, so a single-instance setup keeps the documented defaults.
+
+Why: D5 made every distro share `:1` and `5901`. That was simple, but two
+desktops cannot run together and the shared X socket/lock is the source of
+the stale-display failures. A stable slot also keeps VNC port checks,
+PulseAudio servers, the display watcher and screenshots from crossing between
+instances. Existing slot files are never renumbered just because an instance
+was added or removed, and allocation waits on a live lock while clearing a
+dead one.
+
+Guest SSH is a separate opt-in decision: Termux's own sshd stays on `8022`,
+while `lfa ssh enable` starts a per-instance guest sshd on the slot's SSH
+port, loopback-bound unless `--lan` is explicit. Its host keys, config, PIDs
+and log live under `$PREFIX/var/lib/lfa/instances/<instance>.ssh/` and are
+bound at `/tmp/lfa-ssh` only while the server runs.
+
+Cost: removing the slot directory resets the mapping on the next run, and an
+old listener on a reallocated port is reported rather than killed. A guest
+sshd lasts only as long as its proot wrapper (so it does not survive a reboot
+or a Termux kill), and `--lan` exposes the guest directly to the network.

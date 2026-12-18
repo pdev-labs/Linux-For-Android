@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1775` checks with 0 failures. The same suite runs on the
+> The test suite runs `1943` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -445,6 +445,16 @@ as experimental only.
   real adb command working in Termux. `lfa adb guest on` installs a distro
   adb and points it at the Termux server, so the desktop terminal can install
   APKs and read logcat without a PC.
+- `lfa slots` gives each installed instance a stable numeric slot: display
+  `:N`, VNC port `5900+N`, PulseAudio port `4712+N` and guest SSH port
+  `2200+N`. Slot 1 keeps the historical `:1`, `5901`, `4713` and `2201`, so
+  one instance behaves as before while two instances can run without colliding.
+  Slot state lives under `$PREFIX/var/lib/lfa/instances/` with an atomic lock;
+  `lfa slots list/show/clean` inspect and reclaim it.
+- `lfa ssh enable -i NAME` starts an opt-in guest sshd on that instance's slot
+  port with host keys and config under `$PREFIX/var/lib/lfa/instances/<name>.ssh/`.
+  It binds `127.0.0.1` by default and only uses `0.0.0.0` with `--lan`;
+  Termux's own sshd stays on `8022`. See [docs/SLOTS.md](docs/SLOTS.md).
 
 ### Portability and convenience
 
@@ -566,6 +576,8 @@ is accepted.
 | `lfa camera` | Android camera as `/dev/video0` V4L2: live stream, guest shim, stills, and torch |
 | `lfa display` | phone/desktop display profiles: DPI, panel scale, fonts, cursor, and geometry watcher |
 | `lfa scratch` | temporary home or rootfs clone sessions: `start`, `list`, `clean` |
+| `lfa slots` | per-instance display `:N`, VNC `5900+N`, Pulse `4712+N`, SSH `2200+N`; `list`, `show`, `clean` |
+| `lfa ssh` | opt-in guest sshd on the instance slot port; `status`, `enable`, `start`, `stop`, `disable`, `--lan` |
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
@@ -613,6 +625,10 @@ lfa scratch start --mode system --keep -i ubuntu
 lfa scratch start --mode fast -i ubuntu
 lfa scratch list
 lfa scratch clean
+lfa slots list
+lfa slots show ubuntu
+lfa ssh status -i ubuntu
+lfa ssh enable -i ubuntu
 lfa appimage add ~/Foo.AppImage
 lfa appimage run Foo
 lfa storage status
@@ -782,6 +798,47 @@ hardlink creation first and refuses with a pointer to `--scratch=system` when
 the destination filesystem or Android SELinux denies hardlinks (common for
 Termux app data) instead of falling back to a full copy. Full details and
 limits are in [docs/SCRATCH.md](docs/SCRATCH.md).
+
+### Instance slots and guest SSH
+
+Each installed instance gets a stable slot so its display and TCP ports do not
+collide with another instance. Slot 1 keeps the old defaults (`:1`, VNC
+`5901`, Pulse `4713`, SSH `2201`); slot `N` uses display `:N`, VNC `5900+N`,
+Pulse `4712+N` and SSH `2200+N`. State is stored under
+`$PREFIX/var/lib/lfa/instances/<name>.env` and allocated with an atomic lock.
+`lfa start`/`start-linux` uses the slot's display, VNC port, Pulse runtime
+directory and guest `XDG_RUNTIME_DIR`, and `stop-linux` cleans only that
+instance's stale display and processes.
+
+```bash
+lfa slots list
+lfa slots list --json
+lfa slots show ubuntu
+lfa slots clean
+lfa slots clean --force
+```
+
+Guest SSH is opt-in and separate from Termux's own sshd on `8022`:
+
+```bash
+lfa ssh status -i ubuntu       # --json for scripts
+lfa ssh enable -i ubuntu       # port 2201, bind 127.0.0.1
+lfa ssh start -i ubuntu
+lfa ssh stop -i ubuntu
+lfa ssh disable -i ubuntu
+lfa ssh enable -i ubuntu --lan # explicit 0.0.0.0 bind; trusted LAN only
+```
+
+Guest host keys, `sshd_config`, PID files and the log live under
+`$PREFIX/var/lib/lfa/instances/<name>.ssh/` and are bound into the guest at
+`/tmp/lfa-ssh` while sshd runs. `PermitRootLogin` is key-only; the normal
+guest user can log in with a password or `~/.ssh/authorized_keys`. From
+Termux use `ssh -p 2201 <user>@127.0.0.1`; from a PC keep the loopback bind and
+forward through Termux's SSH server, or opt into `--lan` on a trusted network.
+When the instance slot port is occupied by another process, LFA refuses and
+names the port instead of adopting it. An enabled guest sshd starts with
+`start-linux` and stops with `stop-linux`. Full details and limits are in
+[docs/SLOTS.md](docs/SLOTS.md).
 
 ### USB devices
 
@@ -2193,7 +2250,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1775 FAIL=0
+./tests/test-all.sh   # expect: PASS=1943 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

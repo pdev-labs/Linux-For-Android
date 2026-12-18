@@ -15,6 +15,20 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- Per-instance slots (`lfa slots`, `lib/lfa-slots.sh`): each installed distro
+  gets a stable numeric slot under `$PREFIX/var/lib/lfa/instances/` allocated
+  with an atomic lock. Slot `N` owns display `:N`, VNC port `5900+N`,
+  PulseAudio TCP port `4712+N`, guest SSH port `2200+N`, a per-instance Pulse
+  runtime directory and guest `XDG_RUNTIME_DIR`; slot 1 keeps the historical
+  `:1`, `5901`, `4713` and `2201` defaults. `lfa slots list [--json]`,
+  `show NAME`, and `clean [--force]` inspect and reclaim state; `lfa status`
+  reports the slot fields; the generated launchers, VNC/X11 handling, Pulse
+  start/stop, display/web/codec/GPU helpers and uninstall all use the slot.
+  `lfa ssh` adds an opt-in per-instance guest sshd with host keys/config under
+  `$PREFIX/var/lib/lfa/instances/<name>.ssh/`, bound into the guest at
+  `/tmp/lfa-ssh`: the default bind is `127.0.0.1` and `--lan` is required for
+  `0.0.0.0`; Termux's own sshd on `8022` is untouched. See
+  [docs/SLOTS.md](docs/SLOTS.md).
 - `lfa scratch` and `start-linux --scratch` add temporary sessions. Home mode
   copies only the guest home into a temporary tree (fast; system changes
   persist); `--scratch=system` clones the full rootfs into a temporary

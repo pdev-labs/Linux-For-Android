@@ -83,17 +83,32 @@ resume after an interrupted step, but it needs four levels of quoting
 
 ## Display model
 
-Both back ends use display `:1` and port `5901`. One device rarely runs two
-desktops, and a fixed display keeps the launchers simple. The cost is that a
-dead server can poison the next start, so `lfa_clear_stale_x1` releases the
-socket and lock only when no process whose argv[0] is a real X server holds
-`:1`. `pgrep -f` alone is not enough: the launcher's own command line contains
-the string `Xvnc`.
+`lib/lfa-slots.sh` gives every installed instance a stable numeric instance
+slot in `$PREFIX/var/lib/lfa/instances/<instance>.env`, allocated under an
+atomic `mkdir` lock. Slot `N` owns display `:N`, VNC port `5900+N`,
+PulseAudio TCP port `4712+N`, guest SSH port `2200+N`, a per-instance Pulse
+runtime directory and the guest `XDG_RUNTIME_DIR`. Slot 1 keeps the historical
+`:1`, `5901`, `4713` and `2201`, so a single instance behaves as before; two
+instances can start without colliding over a display or port.
+
+A dead server can still poison the next start, so `lfa_clear_stale_display N`
+releases `/tmp/.X11-unix/XN` and `/tmp/.XN-lock` only when no process whose
+argv[0] is a real X server holds display `:N`. `lfa_free_display_for` stops
+only the other backend on that same slot display. `pgrep -f` alone is not
+enough: the launcher's own command line contains the string `Xvnc`.
 
 ```
-X11:  termux-x11 :1 ──socket──> proot-distro login --user <u> -- dbus-run-session -- <session>
-VNC:  Xvnc :1 (inside proot, exec sleep keepalive) ──> <session>
+X11:  termux-x11 :N ──socket──> proot-distro login --user <u> -- dbus-run-session -- <session>
+VNC:  Xvnc :N (inside proot, exec sleep keepalive) ──> <session>
 ```
+
+The opt-in guest sshd is part of the same module. `lfa ssh enable` installs
+`openssh-server` in the instance if needed, keeps host keys and `sshd_config`
+under `$PREFIX/var/lib/lfa/instances/<instance>.ssh/` (mode 0700/0600), binds
+that directory at `/tmp/lfa-ssh` only while sshd runs, and listens on the
+instance slot SSH port, `127.0.0.1` by default or `0.0.0.0` only with `--lan`.
+Termux's own sshd on `8022` is untouched. `start-linux` starts it only when
+enabled and `stop-linux` stops only that instance's wrapper and sshd.
 
 The VNC server runs inside the proot session, which is why the launcher keeps an
 `exec sleep 2147483647` alive: `proot --kill-on-exit` would otherwise reap
@@ -134,7 +149,7 @@ and Termux:Boot are silent.
 `lfa display` stores per-instance choices in
 `~/.config/linux-for-android/display/<instance>.conf` and sends a small
 `lib/lfa-display-guest.sh` helper into the guest through shared `/tmp`. The
-helper reads `xdpyinfo`/`xrandr` geometry on display `:1`, resolves `auto` to
+helper reads `xdpyinfo`/`xrandr` geometry on the instance slot display, resolves `auto` to
 `phone` or `desktop`, and writes user configuration only: a marked block in
 `~/.Xresources` (`Xft.dpi`, `Xcursor.size`), XFCE keys through
 `xfconf-query` (xsettings DPI/cursor/fonts/theme, xfwm4 title font/theme,
@@ -143,7 +158,7 @@ all `xfce4-panel` size/icon-size properties), or LXQt panel/font files and
 Xresources block to a live session.
 
 Auto mode starts a detached guest watcher (`display-guest.sh watch`) when
-display `:1` is live; it polls geometry every two seconds and re-applies when
+the instance slot display is live; it polls geometry every two seconds and re-applies when
 the X screen changes. Manual profiles stop the watcher, and `start-linux`
 re-applies the stored profile after the display starts. This is userspace
 desktop configuration, not a display-server integration: it cannot make DeX

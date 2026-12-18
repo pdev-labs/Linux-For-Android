@@ -1,10 +1,21 @@
 #!/bin/bash
-# lfa web: share the running X display (:1) with browsers on the LAN.
+# lfa web: share the running X display with browsers on the LAN.
 #
 # This file is sourced by install_linux.sh (CLI) and by stop-linux. It must
 # not run anything at load time. The passcode is generated here, printed
 # once, and passed to the Python server on stdin so it never appears in
 # argv, the environment, the log, or the state file.
+
+LFA_WEB_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo "")"
+if ! declare -F lfa_slots_load_default >/dev/null 2>&1; then
+    if [ -f "$PREFIX/bin/lfa-slots.sh" ]; then
+        # shellcheck source=/dev/null
+        . "$PREFIX/bin/lfa-slots.sh"
+    elif [ -n "$LFA_WEB_SELF_DIR" ] && [ -f "$LFA_WEB_SELF_DIR/lfa-slots.sh" ]; then
+        # shellcheck source=/dev/null
+        . "$LFA_WEB_SELF_DIR/lfa-slots.sh"
+    fi
+fi
 
 LFA_WEB_GO2RTC_VERSION="v1.9.15"
 LFA_WEB_PORT="${LFA_WEB_PORT:-8765}"
@@ -16,7 +27,7 @@ Linux for Android - web desktop
 
 Usage: lfa web <command> [options]
 
-  start (up, share)     share display :1 with browsers on the LAN
+  start (up, share)     share this instance's display with browsers on the LAN
   status (st)           show the share state for an instance
   stop (down)           stop the share
   doctor (check)        check ffmpeg, go2rtc, Python modules, and the LAN IP
@@ -33,7 +44,7 @@ Start options:
       --view-only       video only; ignore mouse and keyboard
       --http            plain HTTP instead of the self-signed HTTPS certificate
       --detach          leave the share running in the background
-      --display DISPLAY X display to capture (default: :1)
+      --display DISPLAY X display to capture (default: the instance slot)
   -h, --help            show this help
 
 The passcode is 8 letters and digits, printed once when the share starts.
@@ -126,6 +137,18 @@ lfa_web_pick_instance() {
         return 0
     fi
     return 1
+}
+
+# Resolve an instance's display from the slot file without leaking slot
+# globals into the web process. Falls back to :1 when slots are unavailable.
+lfa_web_slot_display() {
+    local _inst="${1:-}" _d=":1"
+    [ -n "$_inst" ] || { printf '%s\n' "$_d"; return 0; }
+    if declare -F lfa_slots_load_default >/dev/null 2>&1; then
+        _d="$( ( lfa_slots_load_default "$_inst" >/dev/null 2>&1 || true; printf '%s\n' "${LFA_SLOT_DISPLAY:-:1}" ) )"
+        [ -n "$_d" ] || _d=":1"
+    fi
+    printf '%s\n' "$_d"
 }
 
 # Wi-Fi IPv4 address. Cellular interfaces are skipped on purpose: sharing a
@@ -508,7 +531,7 @@ lfa_web_make_cert() {  # ip -> prints the certificate path
 }
 
 lfa_web_doctor() {
-    local _rc=0 _bind _py _ff _go _arch _x _inst="" _grab
+    local _rc=0 _bind _py _ff _go _arch _x _inst="" _grab _display
     while [ $# -gt 0 ]; do
         case "$1" in
             -i|--instance) _inst="${2:-}"; shift 2 ;;
@@ -580,10 +603,21 @@ lfa_web_doctor() {
     fi
     echo "[ok] transport: WebCodecs over WebSocket (default)"
 
-    if lfa_web_display_ok "${LFA_WEB_DISPLAY:-:1}"; then
-        echo "[ok] display ${LFA_WEB_DISPLAY:-:1}: running"
+    _x="$(lfa_web_pick_instance "${_inst:-${LFA_WEB_INSTANCE:-}}" 2>/dev/null || true)"
+    if [ -n "$_x" ]; then
+        echo "[ok] instance: $_x"
     else
-        echo "[!] display ${LFA_WEB_DISPLAY:-:1} is not running. Start the desktop first."
+        echo "[!] No single instance found. Pass -i NAME."
+        _rc=1
+    fi
+    _display="${LFA_WEB_DISPLAY:-}"
+    if [ -z "$_display" ]; then
+        _display="$(lfa_web_slot_display "$_x")"
+    fi
+    if lfa_web_display_ok "$_display"; then
+        echo "[ok] display $_display: running"
+    else
+        echo "[!] display $_display is not running. Start the desktop first."
         _rc=1
     fi
 
@@ -601,14 +635,6 @@ lfa_web_doctor() {
         echo "[!] openssl is missing; --http will be used."
     fi
 
-    _x="$(lfa_web_pick_instance "${_inst:-${LFA_WEB_INSTANCE:-}}" 2>/dev/null || true)"
-    if [ -n "$_x" ]; then
-        echo "[ok] instance: $_x"
-    else
-        echo "[!] No single instance found. Pass -i NAME."
-        _rc=1
-    fi
-
     if [ "$_rc" = "0" ]; then
         echo "-----------------------------------------"
         echo "Ready. Run: lfa web start -i ${_x:-NAME}"
@@ -620,7 +646,7 @@ lfa_web_start() {
     local _inst="" _bind="" _port="$LFA_WEB_PORT" _wsport="$LFA_WEB_WS_PORT"
     local _size="auto" _fps="30" _encoder="auto" _view_only=0 _http=0
     local _transport="auto"
-    local _detach=0 _display=":1" _code _cert _key _scheme _pid _i _ready=0 _rc=0
+    local _detach=0 _display="" _code _cert _key _scheme _pid _i _ready=0 _rc=0
     local _statefile _pidfile _log _server _webroot _cfg _py _grab _ffmpeg _desc
     local -a _args=()
 
@@ -665,6 +691,9 @@ lfa_web_start() {
     if ! _inst="$(lfa_web_pick_instance "$_inst")"; then
         echo "[!] Pick an instance with -i NAME (lfa list)." >&2
         return 1
+    fi
+    if [ -z "$_display" ]; then
+        _display="$(lfa_web_slot_display "$_inst")"
     fi
 
     if _pid="$(lfa_web_running_pid "$_inst" 2>/dev/null || true)" && [ -n "$_pid" ]; then

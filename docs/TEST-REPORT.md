@@ -1,6 +1,22 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=1775 FAIL=0`.
+> Current development suite: `PASS=1943 FAIL=0`.
+
+## Instance slots, 2026-12-17
+
+Host verification of `lfa slots`, slot-aware launcher templates, runtime
+helpers, PulseAudio startup, and opt-in guest SSH, followed by phone
+verification in `temp-test-wireless`.
+
+| Check | Result |
+|---|---|
+| Host suite (`./tests/test-all.sh`) | **host-verified**: `PASS=1943 FAIL=0`; Y29/Y29b cover slot help/CLI, single-instance historical defaults (`:1`, `5901`, `4713`, `2201`), multi-instance slots, status/list/show JSON, atomic lock concurrency, stale-lock recovery, orphan clean and `--force`, per-slot PulseAudio runtime/ports/stop isolation, guest sshd config/keys/permissions, loopback default, `--lan` opt-in, status/start/stop/disable, occupied-port refusal, opt-in autostart, display/VNC/web/codec/GPU slot helpers, launcher template wiring, and slot documentation |
+| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and changed `lib/*.sh` copied to `$PREFIX/lib/linux-for-android`, `lfa fix -i temp-test-wireless` regenerated `start-linux`/`stop-linux` with slot loading, per-slot Pulse/VNC/display handling and SSH autostart, and copied `lfa-slots.sh` to `$PREFIX/bin` |
+| Slot allocation on the phone | **phone-verified in `temp-test-wireless`**: the CLI-only container kept slot 1 (`:1`, VNC `5901`, Pulse `4713`, SSH `2201`, `/tmp/xdg-tester-temp-test-wireless`, state file mode 0600) while the other installed `ubuntu` instance received slot 2 (`:2`, `5902`, `4714`, `2202`); `lfa slots show`, `slots list --json`, `lfa status --json` and `slots clean` reported the mapping without touching `ubuntu` processes |
+| Guest sshd opt-in on the phone | **phone-verified in `temp-test-wireless`**: `lfa ssh status` was disabled first; `lfa ssh enable -i temp-test-wireless` detected no guest `/usr/sbin/sshd`, installed Debian `openssh-server` 10.0p1-7+deb13u4 noninteractively, wrote `sshd_config` (`Port 2201`, `ListenAddress 127.0.0.1`, `/tmp/lfa-ssh` host key/PID path, `PermitRootLogin prohibit-password`), host key and config with mode 0600 under the 0700 state dir, and started the guest `/usr/sbin/sshd` on loopback. The first attempt exposed an implementation bug: Termux's own `sshd` is reachable inside proot at `$PREFIX/bin/sshd`, so `command -v sshd` had selected Termux's server instead of the guest's; the fix checks only `/usr/sbin/sshd`, `/usr/bin/sshd` and `/usr/local/sbin/sshd` and generates keys with the Termux host `ssh-keygen` (explicit guest path as fallback). The fix was redeployed and re-verified on the phone |
+| Real guest login | **phone-verified**: a temporary ed25519 key added to the guest `/root/.ssh/authorized_keys` (then removed) logged in through `ssh -p 2201 root@127.0.0.1` with `StrictHostKeyChecking=no`; the session printed `guest-login-ok`, `uid=0(root)`, hostname `localhost`, and `/usr/sbin/sshd`; `sshd.log` recorded the accepted ED25519 key and disconnect |
+| Stop, cleanup, autostart, Termux SSH | **phone-verified**: `lfa ssh stop` closed port 2201, removed wrapper/sshd PIDs and kept config/keys; sourcing `lfa-slots.sh` and calling `lfa_slots_ssh_autostart` restarted the enabled instance on 2201; `lfa ssh disable` removed the `.ssh` state directory and closed the port; autostart for a disabled instance was a no-op with no state; `lfa slots clean` reported no orphans. The test session stayed connected to Termux sshd on port 8022 throughout, and the guest listener bound only `127.0.0.1:2201` |
+| Honest limit | Per-slot PulseAudio start/stop and `--lan` config/bind behavior were host-verified with stubbed `pulseaudio` and the fake proot/listener; the phone run did not restart the user's PulseAudio server and did not start two real desktops simultaneously (slot separation was verified through state allocation and templates). Guest password login for `tester` was not attempted because that password was not available; public-key guest login as root was verified, and Termux's sshd on `8022` was untouched |
 
 ## Scratch sessions, 2026-12-17
 

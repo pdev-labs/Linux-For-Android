@@ -90,6 +90,13 @@ if [ -f "$LFA_DIR/lib/lfa-scratch.sh" ]; then
     . "$LFA_DIR/lib/lfa-scratch.sh"
 fi
 
+# Per-instance runtime slots (`lfa slots`, `lfa ssh`). Definitions only;
+# slots are allocated lazily when an instance first needs one.
+if [ -f "$LFA_DIR/lib/lfa-slots.sh" ]; then
+    # shellcheck source=lib/lfa-slots.sh
+    . "$LFA_DIR/lib/lfa-slots.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1636,6 +1643,8 @@ Usage: lfa <command> [options]
   camera                   Android camera: /dev/video0 V4L2 bridge, stills, torch
   display                  phone/desktop DPI, panel scale, fonts and geometry
   scratch                  temporary home or rootfs clone sessions
+  slots                    per-instance display, VNC, Pulse and SSH slots
+  ssh                      opt-in guest sshd on this instance's slot port
   storage                  Android shared storage: status, repair, run helpers
   web                      share the desktop with a browser on the LAN
   codec                    hardware video decode with Android MediaCodec
@@ -1720,6 +1729,9 @@ Examples:
   lfa scratch start --mode home -i ubuntu
   lfa scratch start --mode system --keep -i ubuntu
   lfa scratch list
+  lfa slots list
+  lfa ssh enable -i ubuntu
+  lfa ssh status -i ubuntu
   lfa notice off
 HELP
 }
@@ -6041,6 +6053,7 @@ lfa_instance_session_running() {  # $1 = instance
 
 lfa_cli_status_one() {  # $1 = instance, $2 = json
     local _inst="$1" _json="${2:-0}" _conf _d _de _srv _auto _pid _run="none" _cname=""
+    local _display _dnum _vnc _pulse _ssh _xdg
     _conf="$(pd_conf "$_inst" 2>/dev/null)"
     _d=""; _de=""; _srv="none"; _auto="none"
     if [ -f "$_conf" ]; then
@@ -6050,18 +6063,22 @@ lfa_cli_status_one() {  # $1 = instance, $2 = json
             printf '%s\n%s\n%s\n%s\n%s\n' "${DISTRO:-}" "${DE:-none}" "${SERVER:-none}" "${AUTOSTART_SERVER:-none}" "${CUSTOM_NAME:-}"
         )
     fi
+    lfa_slots_load_default "$_inst"
+    _display="$LFA_SLOT_DISPLAY"; _dnum="$LFA_SLOT_DISPLAY_NUM"; _vnc="$LFA_SLOT_VNC_PORT"
+    _pulse="$LFA_SLOT_PULSE_PORT"; _ssh="$LFA_SLOT_SSH_PORT"; _xdg="$LFA_SLOT_XDG_RUNTIME_DIR"
     if [ -f "$PREFIX/tmp/lfa-vnc-$_inst.pid" ]; then
         _pid="$(cat "$PREFIX/tmp/lfa-vnc-$_inst.pid" 2>/dev/null || true)"
         if lfa_pid_matches "$_pid" "proot" "Xvnc"; then _run="vnc"; fi
     fi
     if [ "$_run" = "none" ] && \
-       pgrep -f '^termux-x11 .* :1( |$)' >/dev/null 2>&1 && \
+       pgrep -f "^termux-x11 .* :${_dnum}( |\$)" >/dev/null 2>&1 && \
        lfa_instance_session_running "$_inst"; then
         _run="x11"
     fi
     if [ "$_json" = "1" ]; then
-        printf '{"instance":"%s","distro":"%s","desktop":"%s","backend":"%s","autostart":"%s","running":"%s"}\n' \
-            "$_inst" "$_d" "$_de" "$_srv" "$_auto" "$_run"
+        printf '{"instance":"%s","distro":"%s","desktop":"%s","backend":"%s","autostart":"%s","running":"%s","slot":%s,"display":"%s","vnc_port":%s,"pulse_port":%s,"ssh_port":%s,"xdg_runtime_dir":"%s"}\n' \
+            "$_inst" "$_d" "$_de" "$_srv" "$_auto" "$_run" \
+            "$LFA_SLOT_SLOT" "$_display" "$_vnc" "$_pulse" "$_ssh" "$_xdg"
     else
         echo "instance:  $_inst"
         echo "distro:    ${_d:-unknown}"
@@ -6070,7 +6087,361 @@ lfa_cli_status_one() {  # $1 = instance, $2 = json
         echo "backend:   ${_srv:-none}"
         echo "autostart: ${_auto:-none}"
         echo "running:   $_run"
+        echo "display:   $_display (VNC port $_vnc, Pulse port $_pulse)"
+        echo "ssh port:  $_ssh (guest sshd is opt-in; see lfa ssh)"
     fi
+}
+
+lfa_slots_usage() {
+    cat <<'SHELP'
+Linux for Android - instance slots
+
+Usage: lfa slots <command> [options]
+
+  list [--json]            show the allocated slot for each installed distro
+  show NAME                show one instance's slot fields
+  clean [--force]          remove slot state whose distro is no longer installed
+
+Each instance gets a stable slot with its own X display (:N), VNC port
+(5900+N), PulseAudio TCP port (4712+N), SSH port (2200+N), PulseAudio
+runtime directory and guest XDG_RUNTIME_DIR. The first installed distro
+keeps :1, port 5901, port 4713 and SSH port 2201, preserving older
+single-instance behavior. Slots are allocated under
+$PREFIX/var/lib/lfa/instances/<name>.env with an atomic lock.
+
+Examples:
+  lfa slots list
+  lfa slots list --json
+  lfa slots show ubuntu
+  lfa slots clean
+SHELP
+}
+
+lfa_ssh_usage() {
+    cat <<'SSHHELP'
+Linux for Android - guest SSH server
+
+Usage: lfa ssh <command> [options]
+
+  status (st)              show guest sshd state
+  enable                   install openssh-server in the guest, write keys
+                           and config, and start the guest sshd
+  start (up)               start the guest sshd (enables it if needed)
+  stop (down)              stop the guest sshd, keeping its config and keys
+  disable (off)            stop and remove the guest sshd config and keys
+  help                     show this help
+
+Options:
+  -i, --instance NAME      distribution to use (required with several)
+      --lan                bind 0.0.0.0 for LAN access (default: 127.0.0.1)
+      --json               JSON output for status
+
+Each guest sshd listens on its instance's allocated port (2201, 2202, ...),
+with host keys, config, PID files and log under
+$PREFIX/var/lib/lfa/instances/<name>.ssh. Termux's own sshd on port 8022 is
+separate and is not changed. The default loopback bind connects from Termux
+with: ssh -p PORT USER@127.0.0.1. Login uses the guest user's password or
+~/.ssh/authorized_keys; root login is key-only by default.
+SSHHELP
+}
+
+lfa_slots_cli_pick_instance() {  # $1 = requested instance or empty
+    local _want="${1:-}" _i _n
+    local -a _list=()
+    mapfile -t _list < <(pd_instances 2>/dev/null || true)
+    if [ "${#_list[@]}" -eq 0 ]; then
+        echo "[!] No distributions installed." >&2
+        return 1
+    fi
+    if [ -n "$_want" ]; then
+        for _i in "${_list[@]}"; do
+            if [ "$_i" = "$_want" ]; then
+                printf '%s\n' "$_want"
+                return 0
+            fi
+        done
+        echo "[!] No installed distribution named '$_want'." >&2
+        return 1
+    fi
+    _n="${#_list[@]}"
+    if [ "$_n" -eq 1 ]; then
+        printf '%s\n' "${_list[0]}"
+        return 0
+    fi
+    echo "[!] Multiple distributions installed. Choose one with -i NAME:" >&2
+    printf '    %s\n' "${_list[@]}" >&2
+    return 1
+}
+
+lfa_slots_print_one() {  # $1 = instance, $2 = json flag
+    local _inst="$1" _json="${2:-0}"
+    lfa_slots_load_default "$_inst"
+    if [ "$_json" = "1" ]; then
+        printf '{"instance":"%s","slot":%s,"display":"%s","display_num":%s,"vnc_port":%s,"pulse_port":%s,"ssh_port":%s,"pulse_server":"%s","xdg_runtime_dir":"%s","pulse_runtime_path":"%s","state_file":"%s"}\n' \
+            "$_inst" "$LFA_SLOT_SLOT" "$LFA_SLOT_DISPLAY" "$LFA_SLOT_DISPLAY_NUM" \
+            "$LFA_SLOT_VNC_PORT" "$LFA_SLOT_PULSE_PORT" "$LFA_SLOT_SSH_PORT" \
+            "$LFA_SLOT_PULSE_SERVER" "$LFA_SLOT_XDG_RUNTIME_DIR" \
+            "$LFA_SLOT_PULSE_RUNTIME_PATH" "$LFA_SLOT_FILE"
+    else
+        printf '%-12s %-7s %-6s %-6s %-6s %-7s %s\n' \
+            "$_inst" "$LFA_SLOT_DISPLAY" "$LFA_SLOT_VNC_PORT" "$LFA_SLOT_PULSE_PORT" \
+            "$LFA_SLOT_SSH_PORT" "$LFA_SLOT_SLOT" "$LFA_SLOT_XDG_RUNTIME_DIR"
+    fi
+}
+
+lfa_cli_slots() {
+    local _sub="${1:-list}" _json=0 _force=0 _name="" _i _root _file _first=1
+    [ $# -gt 0 ] && shift || true
+    case "$_sub" in
+        l) _sub=list ;; st|status) _sub=list ;; ls) _sub=list ;;
+    esac
+    case "$_sub" in
+        list)
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --json|-j) _json=1; shift ;;
+                    -h|--help) lfa_slots_usage; return 0 ;;
+                    *) echo "Unknown slots option: $1" >&2; return 2 ;;
+                esac
+            done
+            mapfile -t _insts < <(pd_instances 2>/dev/null || true)
+            if [ "${#_insts[@]}" -eq 0 ]; then
+                if [ "$_json" = "1" ]; then echo '[]'; else echo "No distributions installed."; fi
+                return 0
+            fi
+            if [ "$_json" = "1" ]; then
+                printf '['
+                for _i in "${_insts[@]}"; do
+                    [ -n "$_i" ] || continue
+                    if [ "$_first" = "1" ]; then _first=0; else printf ','; fi
+                    lfa_slots_print_one "$_i" 1
+                done
+                printf ']\n'
+            else
+                printf '%-12s %-7s %-6s %-6s %-6s %-7s %s\n' \
+                    "Instance" "Display" "VNC" "Pulse" "SSH" "Slot" "XDG runtime"
+                for _i in "${_insts[@]}"; do
+                    [ -n "$_i" ] || continue
+                    lfa_slots_print_one "$_i" 0
+                done
+            fi
+            ;;
+        show)
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --json|-j) _json=1; shift ;;
+                    -h|--help) lfa_slots_usage; return 0 ;;
+                    -*) echo "Unknown slots option: $1" >&2; return 2 ;;
+                    *) _name="$1"; shift ;;
+                esac
+            done
+            [ -n "$_name" ] || { echo "Usage: lfa slots show NAME" >&2; return 2; }
+            _name="$(lfa_slots_cli_pick_instance "$_name")" || return 1
+            if [ "$_json" = "1" ]; then
+                lfa_slots_print_one "$_name" 1
+            else
+                lfa_slots_load_default "$_name"
+                echo "instance:          $_name"
+                echo "slot:              $LFA_SLOT_SLOT"
+                echo "display:           $LFA_SLOT_DISPLAY"
+                echo "vnc port:          $LFA_SLOT_VNC_PORT"
+                echo "pulse port:        $LFA_SLOT_PULSE_PORT"
+                echo "pulse server:      $LFA_SLOT_PULSE_SERVER"
+                echo "ssh port:          $LFA_SLOT_SSH_PORT"
+                echo "xdg runtime dir:   $LFA_SLOT_XDG_RUNTIME_DIR"
+                echo "pulse runtime dir: $LFA_SLOT_PULSE_RUNTIME_PATH"
+                echo "state file:        $LFA_SLOT_FILE"
+            fi
+            ;;
+        clean)
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --force|-f) _force=1; shift ;;
+                    -h|--help) lfa_slots_usage; return 0 ;;
+                    *) echo "Unknown slots option: $1" >&2; return 2 ;;
+                esac
+            done
+            mapfile -t _insts < <(pd_instances 2>/dev/null || true)
+            _root="$(lfa_slots_root)"
+            _removed=0
+            if [ -d "$_root" ]; then
+                for _file in "$_root"/*.env; do
+                    [ -f "$_file" ] || continue
+                    _name="${_file##*/}"; _name="${_name%.env}"
+                    _found=0
+                    for _i in "${_insts[@]}"; do
+                        [ "$_i" = "$_name" ] && { _found=1; break; }
+                    done
+                    if [ "$_found" = "0" ]; then
+                        lfa_slots_remove "$_name" >/dev/null 2>&1 || rm -f "$_file" 2>/dev/null || true
+                        echo "Removed orphaned slot for $_name."
+                        _removed=$((_removed + 1))
+                    fi
+                done
+                if [ "$_force" = "1" ]; then
+                    for _file in "$_root"/*.ssh; do
+                        [ -d "$_file" ] || continue
+                        _name="${_file##*/}"; _name="${_name%.ssh}"
+                        _found=0
+                        for _i in "${_insts[@]}"; do
+                            [ "$_i" = "$_name" ] && { _found=1; break; }
+                        done
+                        if [ "$_found" = "0" ]; then
+                            rm -rf "$_file" 2>/dev/null || true
+                            echo "Removed orphaned SSH state for $_name."
+                            _removed=$((_removed + 1))
+                        fi
+                    done
+                    if [ -d "$_root/.lock" ]; then
+                        _lpid="$(cat "$_root/.lock/pid" 2>/dev/null || true)"
+                        if [ -z "$_lpid" ] || ! kill -0 "$_lpid" 2>/dev/null; then
+                            rm -rf "$_root/.lock" 2>/dev/null || true
+                            echo "Removed stale slot lock."
+                            _removed=$((_removed + 1))
+                        fi
+                    fi
+                fi
+            fi
+            if [ "$_removed" = "0" ]; then
+                echo "No orphaned instance slots to clean."
+            fi
+            ;;
+        help|-h|--help) lfa_slots_usage ;;
+        *) echo "Unknown slots command: $_sub" >&2; lfa_slots_usage >&2; return 2 ;;
+    esac
+}
+
+lfa_cli_ssh() {
+    local _sub="" _inst="" _lan="" _json=0
+    local _port _user _enabled _bind _pid _dir _was_running _lanflag
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            --lan) _lan=1; shift ;;
+            --json|-j) _json=1; shift ;;
+            -h|--help) lfa_ssh_usage; return 0 ;;
+            -*) echo "Unknown ssh option: $1" >&2; return 2 ;;
+            *)
+                if [ -z "$_sub" ]; then
+                    _sub="$1"; shift
+                else
+                    echo "Unexpected ssh argument: $1" >&2; return 2
+                fi ;;
+        esac
+    done
+    [ -n "$_sub" ] || _sub="status"
+    case "$_sub" in
+        st) _sub=status ;; on|install) _sub=enable ;; off|remove|uninstall) _sub=disable ;;
+        up) _sub=start ;; down) _sub=stop ;;
+        help) lfa_ssh_usage; return 0 ;;
+    esac
+    case "$_sub" in
+        status|enable|start|stop|disable) ;;
+        *) echo "Unknown ssh command: $_sub" >&2; lfa_ssh_usage >&2; return 2 ;;
+    esac
+    _inst="$(lfa_slots_cli_pick_instance "$_inst")" || return 1
+    lfa_slots_load_default "$_inst"
+    _port="$LFA_SLOT_SSH_PORT"
+    _user="$(lfa_slots_instance_user "$_inst")"
+    _enabled=0; lfa_slots_ssh_enabled "$_inst" && _enabled=1
+    _bind="$(lfa_slots_ssh_bind "$_inst")"
+    _dir="$(lfa_slots_ssh_dir "$_inst")"
+    _pid="$(lfa_slots_ssh_running_pid "$_inst" 2>/dev/null || true)"
+
+    case "$_sub" in
+        status)
+            if [ "$_json" = "1" ]; then
+                printf '{"instance":"%s","enabled":%s,"running":%s,"pid":%s,"port":%s,"bind":"%s","user":"%s","state_dir":"%s"}\n' \
+                    "$_inst" \
+                    "$([ "$_enabled" = "1" ] && echo true || echo false)" \
+                    "$([ -n "$_pid" ] && echo true || echo false)" \
+                    "${_pid:-0}" "$_port" "$_bind" "$_user" "$_dir"
+            else
+                echo "instance:   $_inst"
+                echo "guest sshd: $([ "$_enabled" = "1" ] && echo enabled || echo disabled)"
+                echo "running:    $([ -n "$_pid" ] && echo "yes (pid $_pid)" || echo no)"
+                echo "port:       $_port"
+                echo "bind:       $_bind"
+                echo "user:       $_user"
+                echo "state dir:  $_dir"
+                if [ "$_enabled" = "1" ]; then
+                    echo "connect:    ssh -p $_port $_user@127.0.0.1"
+                    if [ "$_bind" = "0.0.0.0" ]; then
+                        echo "lan bind:   enabled (reachable on this phone's LAN address)"
+                    fi
+                else
+                    echo "enable:     lfa ssh enable -i $_inst"
+                fi
+            fi
+            ;;
+        enable)
+            _was_running="$_pid"
+            if [ "$_lan" = "1" ]; then
+                _lanflag=1
+            elif [ "$_enabled" = "1" ]; then
+                _lanflag=""
+            else
+                _lanflag=0
+            fi
+            if [ -n "$_was_running" ]; then
+                if [ "$_lanflag" = "1" ] && [ "$_bind" != "0.0.0.0" ]; then
+                    lfa_slots_ssh_stop "$_inst" >/dev/null 2>&1 || true
+                    _was_running=""
+                elif [ "$_lanflag" = "0" ] && [ "$_bind" = "0.0.0.0" ]; then
+                    lfa_slots_ssh_stop "$_inst" >/dev/null 2>&1 || true
+                    _was_running=""
+                fi
+            fi
+            echo "[*] Configuring guest sshd for $_inst (port $_port)..."
+            lfa_slots_ssh_ensure "$_inst" "$_lanflag" || return 1
+            _bind="$(lfa_slots_ssh_bind "$_inst")"
+            if [ -z "$_was_running" ]; then
+                lfa_slots_ssh_start "$_inst" || return 1
+                echo "[ok] Guest sshd started for $_inst on port $_port (bind $_bind)."
+            else
+                echo "[ok] Guest sshd is already running for $_inst on port $_port (bind $_bind)."
+            fi
+            echo "     Connect from Termux: ssh -p $_port $_user@127.0.0.1"
+            if [ "$_bind" = "0.0.0.0" ]; then
+                echo "     LAN bind is on: 0.0.0.0 (explicit --lan)."
+            fi
+            ;;
+        start)
+            _was_running="$(lfa_slots_ssh_running_pid "$_inst" 2>/dev/null || true)"
+            if [ -n "$_was_running" ]; then
+                echo "[i] Guest sshd is already running for $_inst (pid $_was_running, port $_port)."
+                return 0
+            fi
+            if [ "$_lan" = "1" ]; then _lanflag=1; else _lanflag=""; fi
+            if [ -z "$_lanflag" ] && ! lfa_slots_ssh_enabled "$_inst"; then _lanflag=0; fi
+            if [ -n "$_lanflag" ] && [ "$_enabled" = "1" ]; then
+                if { [ "$_lanflag" = "1" ] && [ "$_bind" != "0.0.0.0" ]; } || \
+                   { [ "$_lanflag" = "0" ] && [ "$_bind" = "0.0.0.0" ]; }; then
+                    lfa_slots_ssh_ensure "$_inst" "$_lanflag" || return 1
+                fi
+            elif [ "$_enabled" != "1" ]; then
+                lfa_slots_ssh_ensure "$_inst" "${_lanflag:-0}" || return 1
+            fi
+            lfa_slots_ssh_start "$_inst" || return 1
+            _bind="$(lfa_slots_ssh_bind "$_inst")"
+            _pid="$(lfa_slots_ssh_running_pid "$_inst" 2>/dev/null || true)"
+            echo "[ok] Guest sshd started for $_inst on port $_port (bind $_bind, pid ${_pid:-unknown})."
+            echo "     Connect from Termux: ssh -p $_port $_user@127.0.0.1"
+            ;;
+        stop)
+            if [ -n "$_pid" ]; then
+                lfa_slots_ssh_stop "$_inst" || return 1
+                echo "[ok] Guest sshd stopped for $_inst."
+            else
+                lfa_slots_ssh_stop "$_inst" >/dev/null 2>&1 || true
+                echo "[i] Guest sshd is not running for $_inst."
+            fi
+            ;;
+        disable)
+            lfa_slots_ssh_disable "$_inst" || return 1
+            echo "[ok] Guest sshd disabled for $_inst (config, host keys and PID files removed)."
+            ;;
+    esac
 }
 
 # ------------------------------------------------------------
@@ -6134,12 +6505,16 @@ lfa_appimage_default_name() {  # $1 = file
 }
 
 lfa_appimage_display_ready() {  # $1 = instance
-    local _p
+    local _p _display=":1"
+    if declare -F lfa_slots_load_default >/dev/null 2>&1; then
+        lfa_slots_load_default "$1" >/dev/null 2>&1 || true
+        _display="${LFA_SLOT_DISPLAY:-:1}"
+    fi
     if [ -f "$PREFIX/tmp/lfa-vnc-$1.pid" ]; then
         _p="$(cat "$PREFIX/tmp/lfa-vnc-$1.pid" 2>/dev/null || true)"
         lfa_pid_matches "$_p" "proot" "Xvnc" && return 0
     fi
-    if pgrep -f '^termux-x11 .* :1( |$)' >/dev/null 2>&1 && \
+    if pgrep -f "^termux-x11 .* ${_display}( |\$)" >/dev/null 2>&1 && \
        lfa_instance_session_running "$1"; then
         return 0
     fi
@@ -6425,10 +6800,14 @@ lfa_appimage_run() {
     require_proot_distro || return 1
     [ -n "$_inst" ] && CLI_INSTANCE="$_inst"
     select_installed_instance || return 1
-    local _id="$INSTANCE_NAME" _rf _user _home _file _stage
+    local _id="$INSTANCE_NAME" _rf _user _home _file _stage _display=":1"
     _rf="$(pd_rootfs "$_id")"
     _user="$(lfa_appimage_user "$_id")"
     _home="/home/$_user"
+    if declare -F lfa_slots_load_default >/dev/null 2>&1; then
+        lfa_slots_load_default "$_id" >/dev/null 2>&1 || true
+        _display="${LFA_SLOT_DISPLAY:-:1}"
+    fi
 
     if [ -f "$_target" ] || [ -f "$_rf$_target" ]; then
         _file="$_target"
@@ -6451,7 +6830,7 @@ lfa_appimage_run() {
         local _rc=0
         # shellcheck disable=SC2046  # flag list, not one argument
         proot-distro login $(pd_login_flags) "$_id" --user "$_user" --shared-tmp -- \
-            bash -lc 'export APPIMAGE_EXTRACT_AND_RUN=1; export DISPLAY="${DISPLAY:-:1}"; exec "$1"' \
+            env DISPLAY="$_display" bash -lc 'export APPIMAGE_EXTRACT_AND_RUN=1; exec "$1"' \
             _ "/tmp/$(basename "$_stage")" || _rc=$?
         rm -f "$_stage" 2>/dev/null || true
         return $_rc
@@ -6470,7 +6849,7 @@ lfa_appimage_run() {
     fi
     # shellcheck disable=SC2046  # flag list, not one argument
     proot-distro login $(pd_login_flags) "$_id" --user "$_user" --shared-tmp -- \
-        bash -lc 'export DISPLAY="${DISPLAY:-:1}"; exec "$1"' _ "$_dest/AppRun" || return $?
+        env DISPLAY="$_display" bash -lc 'exec "$1"' _ "$_dest/AppRun" || return $?
 }
 
 lfa_storage_usage() {
@@ -7145,6 +7524,8 @@ lfa_cli() {
             codec) lfa_cli_codec --help ;;
             gpu) lfa_cli_gpu --help ;;
             camera) lfa_camera_usage ;;
+            slots) lfa_slots_usage ;;
+            ssh) lfa_ssh_usage ;;
             *) lfa_cli_usage ;;
         esac
         return 0
@@ -7293,6 +7674,8 @@ lfa_cli() {
         camera) lfa_camera_cmd "$@" ;;
         display) lfa_display_cmd "$@" ;;
         scratch) lfa_scratch_cmd "$@" ;;
+        slots) lfa_cli_slots "$@" ;;
+        ssh) lfa_cli_ssh "$@" ;;
         appimage|app) lfa_cli_appimage "$@" ;;
         storage) lfa_cli_storage "$@" ;;
         web) lfa_cli_web "$@" ;;
@@ -8350,6 +8733,12 @@ vnc_guest_ready() {  # $1 = rootfs
 
 write_vnc_xstartup() {  # $1 = rootfs, $2 = user, $3 = desktop
     local _rootfs="$1" _user="$2" _de="$3" _ses=""
+    local _xdg="/tmp/xdg-$_user-${INSTANCE_NAME:-instance}" _pulse="127.0.0.1"
+    if [ -n "${INSTANCE_NAME:-}" ] && declare -F lfa_slots_load_default >/dev/null 2>&1; then
+        lfa_slots_load_default "$INSTANCE_NAME" >/dev/null 2>&1 || true
+        _xdg="${LFA_SLOT_XDG_RUNTIME_DIR:-$_xdg}"
+        _pulse="${LFA_SLOT_PULSE_SERVER:-$_pulse}"
+    fi
     case "$_de" in
         xfce4|xfce) _ses="startxfce4" ;;
         lxde)       _ses="startlxde" ;;
@@ -8362,10 +8751,10 @@ write_vnc_xstartup() {  # $1 = rootfs, $2 = user, $3 = desktop
         cat > "$_dir/xstartup" <<EOF
 #!/bin/sh
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export PULSE_SERVER=127.0.0.1
+export PULSE_SERVER=$_pulse
 export XCURSOR_THEME=Adwaita
 export XCURSOR_SIZE=24
-export XDG_RUNTIME_DIR="/tmp/xdg-\$(id -un)"
+export XDG_RUNTIME_DIR="$_xdg"
 mkdir -p "\$XDG_RUNTIME_DIR"
 chmod 700 "\$XDG_RUNTIME_DIR"
 if command -v dbus-run-session >/dev/null 2>&1; then
@@ -8986,7 +9375,12 @@ upgrade_existing() {
     local XVNC="$ROOTFS/home/$LINUX_USER/.vnc"
     local XCFG="$ROOTFS/home/$LINUX_USER/.config/tigervnc"
     if [ -f "$XVNC/xstartup" ] || server_has_vnc; then
-        local SES=""
+        local SES="" VNC_XDG="/tmp/xdg-$LINUX_USER-$INSTANCE_NAME" VNC_PULSE="127.0.0.1"
+        if declare -F lfa_slots_load_default >/dev/null 2>&1; then
+            lfa_slots_load_default "$INSTANCE_NAME" >/dev/null 2>&1 || true
+            VNC_XDG="${LFA_SLOT_XDG_RUNTIME_DIR:-$VNC_XDG}"
+            VNC_PULSE="${LFA_SLOT_PULSE_SERVER:-$VNC_PULSE}"
+        fi
         case "$DE" in
             xfce4|xfce) SES="startxfce4" ;;
             lxde)       SES="startlxde" ;;
@@ -9003,10 +9397,10 @@ upgrade_existing() {
                 cat > "$XSTART" <<EOF
 #!/bin/sh
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export PULSE_SERVER=127.0.0.1
+export PULSE_SERVER=$VNC_PULSE
 export XCURSOR_THEME=Adwaita
 export XCURSOR_SIZE=24
-export XDG_RUNTIME_DIR="/tmp/xdg-\$(id -un)"
+export XDG_RUNTIME_DIR="$VNC_XDG"
 mkdir -p "\$XDG_RUNTIME_DIR"
 chmod 700 "\$XDG_RUNTIME_DIR"
 if command -v dbus-run-session >/dev/null 2>&1; then
@@ -9323,13 +9717,14 @@ lfa_conf() {
         echo "$PD_BASE/installed-rootfs/$1/etc/termux-linux-manager.conf"
     fi
 }
-# Display :1 is shared by every distro and by both back ends. A dead X server
-# leaves /tmp/.X11-unix/X1 and /tmp/.X1-lock behind, and the next start then
-# fails with "display :1 is taken" (VNC) or talks to a dead socket (X11).
-# Only a real X server counts: this script line itself mentions Xvnc, so a
-# `pgrep -f` match is not proof that anything is running.
-lfa_x1_server_pid() {
-    local pid lock="$PREFIX/tmp/.X1-lock" c a0
+# Each instance owns a display :N from its slot (display :1 for the first
+# instance). A dead X server leaves /tmp/.X11-unix/XN and /tmp/.XN-lock
+# behind, and the next start then fails with "display :N is taken" (VNC) or
+# talks to a dead socket (X11). Only a real X server counts: this script line
+# itself mentions Xvnc, so a `pgrep -f` match is not proof that anything is
+# running.
+lfa_display_server_pid() {  # $1 = display number (default 1)
+    local _dnum="${1:-1}" _disp=":${_dnum}" pid lock="$PREFIX/tmp/.X${_dnum}-lock" c a0 _cmd
     # Is this argv[0] one of the X servers this script cares about?
     # Compare the basename:
     # inside proot the binary is exec'd with an absolute path, and the launcher
@@ -9348,7 +9743,7 @@ lfa_x1_server_pid() {
         if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
             c=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
             if lfa_is_x_server "$c"; then
-                case " $c " in *" :1 "*) echo "$pid"; return 0 ;; esac
+                case " $c " in *" $_disp "*) echo "$pid"; return 0 ;; esac
             fi
         fi
     fi
@@ -9356,81 +9751,96 @@ lfa_x1_server_pid() {
     # pgrep -f is avoided on purpose - its pattern language differs between
     # procps and busybox builds, and the match must be on argv[0].
     # LFA_X1_PROC_ROOT exists so the test suite can hide a real desktop
-    # session while it exercises this function; production always uses /proc.
+    # session while it exercises these functions; production uses /proc.
     for c in "${LFA_X1_PROC_ROOT:-/proc}"/[0-9]*/cmdline; do
         [ -r "$c" ] || continue
         pid="${c%/*}"; pid="${pid##*/}"
         [ "$pid" = "$$" ] && continue
-        local _cmd
         _cmd=$(tr '\0' ' ' < "$c" 2>/dev/null) || continue
         [ -n "$_cmd" ] || continue
         lfa_is_x_server "$_cmd" || continue
-        case " $_cmd " in *" :1 "*) echo "$pid"; return 0 ;; esac
+        case " $_cmd " in *" $_disp "*) echo "$pid"; return 0 ;; esac
     done
     return 1
 }
-lfa_clear_stale_x1() {
-    lfa_x1_server_pid >/dev/null 2>&1 && return 0
-    rm -f "$PREFIX/tmp/.X11-unix/X1" "$PREFIX/tmp/.X1-lock" 2>/dev/null || true
+lfa_x1_server_pid() {
+    lfa_display_server_pid "${1:-1}"
 }
-# Display :1 is a singleton. Starting one backend while the other still owns
-# :1 makes the guest attach its desktop to the wrong X server: Xvnc then
-# serves a display whose window manager dies with a GLX BadValue, or
+lfa_clear_stale_display() {  # $1 = display number (default 1)
+    local _dnum="${1:-1}"
+    lfa_display_server_pid "$_dnum" >/dev/null 2>&1 && return 0
+    rm -f "$PREFIX/tmp/.X11-unix/X$_dnum" "$PREFIX/tmp/.X${_dnum}-lock" 2>/dev/null || true
+}
+lfa_clear_stale_x1() {
+    lfa_clear_stale_display "${1:-1}"
+}
+# A display is a singleton per instance. Starting one backend while the other
+# still owns :N makes the guest attach its desktop to the wrong X server: Xvnc
+# then serves a display whose window manager dies with a GLX BadValue, or
 # Termux:X11 shows only the root cursor. Free the display from the other
-# backend first. Only the process holding :1 is touched.
-lfa_stop_termux_x11() {
-    local _p
-    for _p in $(pgrep -f '^termux-x11 .* :1( |$)' 2>/dev/null); do
+# backend first. Only the process holding :N is touched.
+lfa_stop_termux_x11_display() {  # $1 = display number (default 1)
+    local _dnum="${1:-1}" _disp=":${_dnum}" _p
+    for _p in $(pgrep -f "^termux-x11 .* ${_disp}( |\$)" 2>/dev/null); do
         kill "$_p" 2>/dev/null || true
     done
     sleep 1
-    for _p in $(pgrep -f '^termux-x11 .* :1( |$)' 2>/dev/null); do
+    for _p in $(pgrep -f "^termux-x11 .* ${_disp}( |\$)" 2>/dev/null); do
         kill -9 "$_p" 2>/dev/null || true
     done
 }
-lfa_stop_vnc_display() {
-    local _inst _u
+lfa_stop_termux_x11() {
+    lfa_stop_termux_x11_display "${1:-1}"
+}
+lfa_stop_vnc_display() {  # $1 = display number (default 1)
+    local _dnum="${1:-1}" _disp=":${_dnum}" _inst _u _sd
     for _inst in $(lfa_instances); do
         _u="$(sed -n 's/^USER_NAME="\(.*\)"$/\1/p' "$(lfa_conf "$_inst")" 2>/dev/null | head -n 1)"
         [ -n "$_u" ] || _u=user
+        _sd=":1"
+        if declare -F lfa_slots_load >/dev/null 2>&1; then
+            _sd="$( ( lfa_slots_load "$_inst" >/dev/null 2>&1 && printf '%s\n' "${LFA_SLOT_DISPLAY:-:1}" ) || printf ':1\n' )"
+        fi
+        [ "$_sd" = "$_disp" ] || continue
         # A wedged guest must not block the next backend from starting.
         # shellcheck disable=SC2086  # NO_SYSVIPC is empty or one flag
         if command -v timeout >/dev/null 2>&1; then
             timeout 15 proot-distro login ${NO_SYSVIPC:-} "$_inst" --user "$_u" --shared-tmp -- \
-                bash -c "vncserver -kill :1" >/dev/null 2>&1 || true
+                bash -c "vncserver -kill $_disp" >/dev/null 2>&1 || true
         else
+            # shellcheck disable=SC2086
             proot-distro login ${NO_SYSVIPC:-} "$_inst" --user "$_u" --shared-tmp -- \
-                bash -c "vncserver -kill :1" >/dev/null 2>&1 || true
+                bash -c "vncserver -kill $_disp" >/dev/null 2>&1 || true
         fi
+        rm -f "$PREFIX/tmp/lfa-vnc-$_inst.pid" 2>/dev/null || true
     done
-    pkill -f '^/usr/bin/Xvnc :1( |$)' 2>/dev/null || true
-    pkill -f '^/usr/bin/Xtigervnc :1( |$)' 2>/dev/null || true
-    pkill -f '^/usr/bin/vncserver :1( |$)' 2>/dev/null || true
-    pkill -f '^/usr/bin/perl /usr/bin/vncserver :1( |$)' 2>/dev/null || true
-    rm -f "$PREFIX/tmp/lfa-vnc-"*.pid 2>/dev/null || true
+    pkill -f "^/usr/bin/Xvnc ${_disp}( |\$)" 2>/dev/null || true
+    pkill -f "^/usr/bin/Xtigervnc ${_disp}( |\$)" 2>/dev/null || true
+    pkill -f "^/usr/bin/vncserver ${_disp}( |\$)" 2>/dev/null || true
+    pkill -f "^/usr/bin/perl /usr/bin/vncserver ${_disp}( |\$)" 2>/dev/null || true
     sleep 1
 }
-lfa_free_display_for() {  # $1 = backend about to start (x11|vnc)
-    local _owner _cmd
-    _owner="$(lfa_x1_server_pid 2>/dev/null || true)"
+lfa_free_display_for() {  # $1 = backend about to start (x11|vnc), $2 = display number
+    local _backend="${1:-}" _dnum="${2:-1}" _disp=":${_dnum}" _owner _cmd
+    _owner="$(lfa_display_server_pid "$_dnum" 2>/dev/null || true)"
     if [ -n "$_owner" ]; then
         _cmd="$(tr '\0' ' ' < "/proc/$_owner/cmdline" 2>/dev/null)"
-        case "$1" in
+        case "$_backend" in
             x11)
                 case "$_cmd" in
                     *Xvnc*|*Xtigervnc*)
-                        echo "Stopping VNC on display :1 so Termux:X11 can use it..."
-                        lfa_stop_vnc_display ;;
+                        echo "Stopping VNC on display $_disp so Termux:X11 can use it..."
+                        lfa_stop_vnc_display "$_dnum" ;;
                 esac ;;
             vnc)
                 case "$_cmd" in
                     *termux-x11*)
-                        echo "Stopping Termux:X11 on display :1 so VNC can use it..."
-                        lfa_stop_termux_x11 ;;
+                        echo "Stopping Termux:X11 on display $_disp so VNC can use it..."
+                        lfa_stop_termux_x11_display "$_dnum" ;;
                 esac ;;
         esac
     fi
-    lfa_clear_stale_x1
+    lfa_clear_stale_display "$_dnum"
 }
 # VirGL can be present but unusable. Some Android GPU drivers expose
 # virgl_test_server_android while GLX context creation still fails; the
@@ -9439,9 +9849,15 @@ lfa_free_display_for() {  # $1 = backend about to start (x11|vnc)
 # software rendering, recording the choice in the instance config so later
 # starts skip the broken path.
 lfa_virgl_watch() {  # $1=instance $2=backend $3...=logs
-    local _inst="$1" _backend="$2" _conf _f _i _found=0 _lock _old
+    local _inst="$1" _backend="$2" _conf _f _i _found=0 _lock _old _dnum=1 _vport=5901 _disp
     shift 2
     [ "${NEED_VIRGL:-1}" = "1" ] || return 0
+    if declare -F lfa_slots_load_default >/dev/null 2>&1; then
+        lfa_slots_load_default "$_inst" >/dev/null 2>&1 || true
+        _dnum="${LFA_SLOT_DISPLAY_NUM:-1}"
+        _vport="${LFA_SLOT_VNC_PORT:-5901}"
+    fi
+    _disp=":${_dnum}"
     # A start can be repeated quickly (menu, scripts, tests). Only one
     # watcher per instance/backend may act, or two fallbacks can stop each
     # other's fresh session.
@@ -9468,9 +9884,9 @@ lfa_virgl_watch() {  # $1=instance $2=backend $3...=logs
         # Do not undo a deliberate stop: only retry while the desktop is
         # still supposed to be up.
         if [ "$_backend" = "vnc" ]; then
-            (exec 3<>/dev/tcp/127.0.0.1/5901) 2>/dev/null || return 0
+            (exec 3<>/dev/tcp/127.0.0.1/"$_vport") 2>/dev/null || return 0
         else
-            pgrep -f '^termux-x11 .* :1( |$)' >/dev/null 2>&1 || return 0
+            pgrep -f "^termux-x11 .* ${_disp}( |\$)" >/dev/null 2>&1 || return 0
         fi
         echo "[!] VirGL cannot create a GLX context; retrying $_inst with software rendering (llvmpipe)." >&2
         _conf="$(lfa_conf "$_inst")"
@@ -9631,6 +10047,10 @@ EOF
         cp -f "$LFA_DIR/lib/lfa-scratch.sh" "$PREFIX/bin/lfa-scratch.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-scratch.sh" 2>/dev/null || true
     fi
+    if [ -f "$LFA_DIR/lib/lfa-slots.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-slots.sh" "$PREFIX/bin/lfa-slots.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-slots.sh" 2>/dev/null || true
+    fi
     for _lfa_arch in aarch64 x86_64 arm; do
         for _lfa_kind in "copyup-$_lfa_arch-glibc.so" "clone-$_lfa_arch-bionic"; do
             if [ -f "$LFA_DIR/lib/prebuilt/lfa-scratch-$_lfa_kind" ]; then
@@ -9649,13 +10069,18 @@ else
     lfa_instances() { ls -1 "$PREFIX/var/lib/proot-distro/installed-rootfs" 2>/dev/null; }
     lfa_rootfs() { echo "$PREFIX/var/lib/proot-distro/installed-rootfs/$1"; }
     lfa_conf() { echo "$(lfa_rootfs "$1")/etc/termux-linux-manager.conf"; }
-    lfa_clear_stale_x1() { local _p=999999; [ -f "$PREFIX/tmp/.X1-lock" ] && _p=$(tr -dc '0-9' < "$PREFIX/tmp/.X1-lock" 2>/dev/null); [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && return 0; rm -f "$PREFIX/tmp/.X11-unix/X1" "$PREFIX/tmp/.X1-lock" 2>/dev/null; }
+    lfa_clear_stale_display() { local _d="${1:-1}"; local _p=999999; [ -f "$PREFIX/tmp/.X${_d}-lock" ] && _p=$(tr -dc '0-9' < "$PREFIX/tmp/.X${_d}-lock" 2>/dev/null); [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && return 0; rm -f "$PREFIX/tmp/.X11-unix/X${_d}" "$PREFIX/tmp/.X${_d}-lock" 2>/dev/null; }; lfa_clear_stale_x1() { lfa_clear_stale_display "${1:-1}"; }
     lfa_pid_matches() { local _p="$1" _c; shift; [ -n "$_p" ] || return 1; kill -0 "$_p" 2>/dev/null || return 1; _c="$(tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null)" || return 1; for _pat in "$@"; do case "$_c" in *"$_pat"*) return 0 ;; esac; done; return 1; }
 fi
 
 # Scratch session helper (temporary home/rootfs).
 if [ -f "$PREFIX/bin/lfa-scratch.sh" ]; then
     . "$PREFIX/bin/lfa-scratch.sh"
+fi
+
+# Per-instance runtime slots (display, VNC, Pulse, XDG, SSH).
+if [ -f "$PREFIX/bin/lfa-slots.sh" ]; then
+    . "$PREFIX/bin/lfa-slots.sh"
 fi
 
 # Start the MediaCodec daemon before the desktop when the bridge is installed.
@@ -9816,6 +10241,26 @@ fi
 # (directory) name or every login targets a non-installed alias.
 DISTRO="$INSTANCE_NAME"
 X11_USER="${USER_NAME:-${LINUX_USER:-user}}"
+
+# Per-instance runtime slot. The first instance keeps :1, 5901, 4713 and
+# 2201; other instances get their own display, ports and runtime dirs.
+if declare -F lfa_slots_load_default >/dev/null 2>&1; then
+    lfa_slots_load_default "$DISTRO" 2>/dev/null || true
+else
+    LFA_SLOT_DISPLAY=":1"
+    LFA_SLOT_DISPLAY_NUM=1
+    LFA_SLOT_VNC_PORT=5901
+    LFA_SLOT_PULSE_PORT=4713
+    LFA_SLOT_SSH_PORT=2201
+    LFA_SLOT_PULSE_SERVER="127.0.0.1"
+    LFA_SLOT_XDG_RUNTIME_DIR="/tmp/xdg-$X11_USER-$DISTRO"
+    LFA_SLOT_PULSE_RUNTIME_PATH="$PREFIX/tmp/lfa-pulse-$DISTRO"
+fi
+_slot_display="$LFA_SLOT_DISPLAY"
+_slot_dnum="$LFA_SLOT_DISPLAY_NUM"
+_slot_vncport="$LFA_SLOT_VNC_PORT"
+_slot_pulse_server="$LFA_SLOT_PULSE_SERVER"
+_slot_xdg="$LFA_SLOT_XDG_RUNTIME_DIR"
 
 # Old proot (frozen Android 5 repos) has no --sysvipc, but proot-distro
 # login passes it by default -> opt out when the combination requires it.
@@ -10095,7 +10540,7 @@ if lfa_instance_session_running "$DISTRO"; then
         echo "Restarting the desktop for $DISTRO..."
         "$PREFIX/bin/stop-linux" -i "$DISTRO" >/dev/null 2>&1 || true
     else
-        echo "A desktop for $DISTRO is already running on display :1."
+        echo "A desktop for $DISTRO is already running on display $_slot_display."
         echo "  stop it:    stop-linux -i $DISTRO"
         echo "  restart it: linux -i $DISTRO --restart"
         exit 0
@@ -10104,9 +10549,14 @@ fi
 
 echo "Starting PulseAudio..."
 if command -v pulseaudio >/dev/null 2>&1; then
-    pulseaudio --start --load="module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1" --exit-idle-time=-1 2>/dev/null || echo "[!] PulseAudio not available on this device, continuing without audio."
+    if ! declare -F lfa_slots_pulse_start >/dev/null 2>&1 || ! lfa_slots_pulse_start "$DISTRO"; then
+        echo "[!] PulseAudio not available on this device, continuing without audio."
+    fi
 else
     echo "[!] pulseaudio not installed, skipping audio (legacy device OK)."
+fi
+if [ -z "$SCRATCH_MODE" ] && declare -F lfa_slots_ssh_autostart >/dev/null 2>&1; then
+    lfa_slots_ssh_autostart "$DISTRO" >/dev/null 2>&1 || true
 fi
 
 echo "Starting VirGL Server..."
@@ -10152,7 +10602,7 @@ if [ "$SERVER" == "x11" ]; then
     # Every distro shares $PREFIX/tmp. A dead D-Bus or X socket left by a
     # previous session makes the new desktop reuse a dead bus ("Unable to
     # contact settings server"). Clear this user's per-session state first.
-    rm -rf "$PREFIX/tmp/xdg-$X11_USER-$DISTRO" "$PREFIX/tmp/xdg-$X11_USER" 2>/dev/null || true
+    rm -rf "$PREFIX/tmp/xdg-$X11_USER-$DISTRO" "$PREFIX$_slot_xdg" "$PREFIX/tmp/xdg-$X11_USER" 2>/dev/null || true
     rm -f "$PREFIX"/tmp/dbus-* 2>/dev/null || true
     rm -rf "$(lfa_rootfs "$DISTRO")/home/$X11_USER/.dbus/session-bus" 2>/dev/null || true
     # /tmp is shared with the guest. Pre-create the ICE socket directory as
@@ -10163,12 +10613,12 @@ if [ "$SERVER" == "x11" ]; then
     # distros share /tmp). Termux:X11 then refuses to start and clients talk to
     # a dead socket. Drop them only when no real X server holds display :1.
     # A live VNC server on :1 is stopped: only one backend can own the display.
-    lfa_free_display_for x11
-    nohup termux-x11 :1 >/dev/null 2>&1 &
+    lfa_free_display_for x11 "$_slot_dnum"
+    nohup termux-x11 "$_slot_display" >/dev/null 2>&1 &
     # Wait for the socket instead of guessing: slow devices need longer,
     # fast ones should not be delayed.
     for _i in $(seq 1 15); do
-        [ -S "$PREFIX/tmp/.X11-unix/X1" ] && break
+        [ -S "$PREFIX/tmp/.X11-unix/X$_slot_dnum" ] && break
         sleep 1
     done
     # XDG_RUNTIME_DIR is required by xfce4-session/dbus; without it the
@@ -10177,15 +10627,15 @@ if [ "$SERVER" == "x11" ]; then
     # visible instead of hidden.
     echo "Starting $DISTRO desktop as '$X11_USER' (session log: ~/start-linux-session.log)..."
     if [ "$DE" == "xfce4" ]; then
-        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- startxfce4 > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session startxfce4 > \$HOME/start-linux-session.log 2>&1; else startxfce4 > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
+        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=$_slot_xdg; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=$_slot_pulse_server; export DISPLAY=$_slot_display; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- startxfce4 > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session startxfce4 > \$HOME/start-linux-session.log 2>&1; else startxfce4 > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
     elif [ "$DE" == "lxde" ]; then
-        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- startlxde > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session startlxde > \$HOME/start-linux-session.log 2>&1; else startlxde > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
+        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=$_slot_xdg; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=$_slot_pulse_server; export DISPLAY=$_slot_display; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- startlxde > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session startlxde > \$HOME/start-linux-session.log 2>&1; else startlxde > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
     elif [ "$DE" == "mate" ]; then
-        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- mate-session > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session mate-session > \$HOME/start-linux-session.log 2>&1; else mate-session > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
+        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=$_slot_xdg; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=$_slot_pulse_server; export DISPLAY=$_slot_display; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- mate-session > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session mate-session > \$HOME/start-linux-session.log 2>&1; else mate-session > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
     elif [ "$DE" == "gnome" ]; then
         # Experimental: gnome-session is skipped (no systemd/logind in proot);
         # start-gnome-session runs lfa-set-wallpaper then `gnome-shell --x11`.
-        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=/tmp/xdg-\$USER-$DISTRO; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export PULSE_SERVER=127.0.0.1; export DISPLAY=:1; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- /usr/local/bin/start-gnome-session > \$HOME/start-linux-session.log 2>&1; else /usr/local/bin/start-gnome-session > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
+        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=$_slot_xdg; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export PULSE_SERVER=$_slot_pulse_server; export DISPLAY=$_slot_display; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- /usr/local/bin/start-gnome-session > \$HOME/start-linux-session.log 2>&1; else /usr/local/bin/start-gnome-session > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
     fi
     SESSION_PID=$!
     if [ -n "$SCRATCH_MODE" ] && [ -n "${SESSION_PID:-}" ]; then
@@ -10203,18 +10653,18 @@ elif [ "$SERVER" == "vnc" ]; then
     VNC_PIDFILE="$PREFIX/tmp/lfa-vnc-$DISTRO.pid"
     VNC_LOG="$PREFIX/tmp/lfa-vnc-$DISTRO.log"
     if [ -f "$VNC_PIDFILE" ] && lfa_pid_matches "$(cat "$VNC_PIDFILE" 2>/dev/null)" "proot-distro" "proot"; then
-        echo "VNC server is already running on port 5901."
+        echo "VNC server is already running on port $_slot_vncport."
     else
-        # Port 5901 belongs to display :1 globally. If something else already
-        # serves it, starting here would "succeed" by connecting to that server
-        # and then claim a desktop this instance does not own.
-        if (exec 3<>/dev/tcp/127.0.0.1/5901) 2>/dev/null; then
-            echo "ERROR: port 5901 is already used by another VNC server." >&2
-            echo "Stop the instance that owns it (lfa list, then lfa stop -i NAME)." >&2
+        # This instance's VNC port belongs to its display. If something else
+        # already serves it, starting here would "succeed" by connecting to
+        # that server and then claim a desktop this instance does not own.
+        if (exec 3<>/dev/tcp/127.0.0.1/"$_slot_vncport") 2>/dev/null; then
+            echo "ERROR: port $_slot_vncport is already used by another VNC server." >&2
+            echo "Stop the instance that owns it (lfa slots list, then lfa stop -i NAME)." >&2
             exit 1
         fi
-        # Free display :1 from a live Termux:X11 session; VNC cannot share it.
-        lfa_free_display_for vnc
+        # Free this slot's display from a live Termux:X11 session; VNC cannot share it.
+        lfa_free_display_for vnc "$_slot_dnum"
         # proot-distro uses --kill-on-exit: a daemonised Xvnc dies as soon as
         # the login command returns. Keep the login session alive in the
         # background so the VNC server (and its desktop) persists.
@@ -10222,20 +10672,20 @@ elif [ "$SERVER" == "vnc" ]; then
         [ "$DE" = "lxde" ] && VNC_SES="startlxde"
         [ "$DE" = "mate" ] && VNC_SES="mate-session"
         [ "$DE" = "gnome" ] && VNC_SES="/usr/local/bin/start-gnome-session"
-        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}export PULSE_SERVER=127.0.0.1; mkdir -p \$HOME/.vnc \$HOME/.config/tigervnc; printf 'geometry=%s\n' '$RESOLUTION' > \$HOME/.vnc/config; printf 'geometry=%s\n' '$RESOLUTION' > \$HOME/.config/tigervnc/config; if command -v vncserver >/dev/null 2>&1; then $VIRGL_ENV vncserver :1; rc=\$?; [ \$rc -eq 0 ] || exit \$rc; else $VIRGL_ENV Xvnc :1 -geometry $RESOLUTION -depth 24 -rfbauth \$HOME/.config/tigervnc/passwd -SecurityTypes VncAuth > \$HOME/.vnc-xvnc.log 2>&1 & sleep 2; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; DISPLAY=:1 dbus-run-session -- $VNC_SES > \$HOME/start-linux-session.log 2>&1; fi; exec sleep 2147483647" > "$VNC_LOG" 2>&1 ) >/dev/null 2>&1 &
+        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}export PULSE_SERVER=$_slot_pulse_server; mkdir -p \$HOME/.vnc \$HOME/.config/tigervnc; printf 'geometry=%s\n' '$RESOLUTION' > \$HOME/.vnc/config; printf 'geometry=%s\n' '$RESOLUTION' > \$HOME/.config/tigervnc/config; if command -v vncserver >/dev/null 2>&1; then $VIRGL_ENV vncserver $_slot_display; rc=\$?; [ \$rc -eq 0 ] || exit \$rc; else $VIRGL_ENV Xvnc $_slot_display -geometry $RESOLUTION -depth 24 -rfbauth \$HOME/.config/tigervnc/passwd -SecurityTypes VncAuth > \$HOME/.vnc-xvnc.log 2>&1 & sleep 2; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; DISPLAY=$_slot_display dbus-run-session -- $VNC_SES > \$HOME/start-linux-session.log 2>&1; fi; exec sleep 2147483647" > "$VNC_LOG" 2>&1 ) >/dev/null 2>&1 &
         SESSION_PID=$!
         echo $! > "$VNC_PIDFILE"
-        printf 'Waiting for VNC on port 5901'
+        printf 'Waiting for VNC on port %s' "$_slot_vncport"
         for _i in $(seq 1 20); do
-            if (exec 3<>/dev/tcp/127.0.0.1/5901) 2>/dev/null; then
+            if (exec 3<>/dev/tcp/127.0.0.1/"$_slot_vncport") 2>/dev/null; then
                 echo " - ready."
                 break
             fi
             printf '.'
             sleep 1
         done
-        if (exec 3<>/dev/tcp/127.0.0.1/5901) 2>/dev/null; then
-            echo "VNC server started on port 5901 (log: $VNC_LOG)."
+        if (exec 3<>/dev/tcp/127.0.0.1/"$_slot_vncport") 2>/dev/null; then
+            echo "VNC server started on port $_slot_vncport (log: $VNC_LOG)."
             if [ -n "$SCRATCH_MODE" ] && [ -n "${SESSION_PID:-}" ]; then
                 lfa_scratch_detach_monitor "$SESSION_PID"
             fi
@@ -10270,10 +10720,13 @@ else
     lfa_instances() { ls -1 "$PREFIX/var/lib/proot-distro/installed-rootfs" 2>/dev/null; }
     lfa_rootfs() { echo "$PREFIX/var/lib/proot-distro/installed-rootfs/$1"; }
     lfa_conf() { echo "$(lfa_rootfs "$1")/etc/termux-linux-manager.conf"; }
-    lfa_clear_stale_x1() { local _p=999999; [ -f "$PREFIX/tmp/.X1-lock" ] && _p=$(tr -dc '0-9' < "$PREFIX/tmp/.X1-lock" 2>/dev/null); [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && return 0; rm -f "$PREFIX/tmp/.X11-unix/X1" "$PREFIX/tmp/.X1-lock" 2>/dev/null; }
+    lfa_clear_stale_display() { local _d="${1:-1}"; local _p=999999; [ -f "$PREFIX/tmp/.X${_d}-lock" ] && _p=$(tr -dc '0-9' < "$PREFIX/tmp/.X${_d}-lock" 2>/dev/null); [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && return 0; rm -f "$PREFIX/tmp/.X11-unix/X${_d}" "$PREFIX/tmp/.X${_d}-lock" 2>/dev/null; }; lfa_clear_stale_x1() { lfa_clear_stale_display "${1:-1}"; }
 fi
 if [ -f "$PREFIX/bin/lfa-scratch.sh" ]; then
     . "$PREFIX/bin/lfa-scratch.sh"
+fi
+if [ -f "$PREFIX/bin/lfa-slots.sh" ]; then
+    . "$PREFIX/bin/lfa-slots.sh"
 fi
 if [ -f "$PREFIX/bin/lfa-bridge.sh" ]; then
     . "$PREFIX/bin/lfa-bridge.sh"
@@ -10342,6 +10795,23 @@ fi
 DISTRO="$INSTANCE_NAME"
 VNC_USER="${USER_NAME:-${LINUX_USER:-user}}"
 
+# Per-instance runtime slot (same allocation as start-linux).
+if declare -F lfa_slots_load_default >/dev/null 2>&1; then
+    lfa_slots_load_default "$DISTRO" 2>/dev/null || true
+else
+    LFA_SLOT_DISPLAY=":1"
+    LFA_SLOT_DISPLAY_NUM=1
+    LFA_SLOT_VNC_PORT=5901
+    LFA_SLOT_PULSE_PORT=4713
+    LFA_SLOT_SSH_PORT=2201
+    LFA_SLOT_PULSE_SERVER="127.0.0.1"
+    LFA_SLOT_XDG_RUNTIME_DIR="/tmp/xdg-$VNC_USER-$DISTRO"
+    LFA_SLOT_PULSE_RUNTIME_PATH="$PREFIX/tmp/lfa-pulse-$DISTRO"
+fi
+_slot_display="$LFA_SLOT_DISPLAY"
+_slot_dnum="$LFA_SLOT_DISPLAY_NUM"
+_slot_vncport="$LFA_SLOT_VNC_PORT"
+
 NO_SYSVIPC=""
 if ! proot --help 2>&1 | grep -q "sysvipc"; then
     if [ -f "$PREFIX/bin/proot-distro" ] && grep -q "no-sysvipc" "$PREFIX/bin/proot-distro" 2>/dev/null; then
@@ -10351,7 +10821,14 @@ fi
 
 echo "Stopping PulseAudio..."
 if command -v pulseaudio >/dev/null 2>&1; then
-    pulseaudio -k 2>/dev/null || true
+    if declare -F lfa_slots_pulse_stop >/dev/null 2>&1; then
+        lfa_slots_pulse_stop "$DISTRO" >/dev/null 2>&1 || true
+    else
+        pulseaudio -k 2>/dev/null || true
+    fi
+fi
+if declare -F lfa_slots_ssh_stop >/dev/null 2>&1; then
+    lfa_slots_ssh_stop "$DISTRO" >/dev/null 2>&1 || true
 fi
 
 echo "Stopping VirGL Server..."
@@ -10363,7 +10840,7 @@ if [ "$SERVER" = "x11" ] || [ "$SERVER" = "both" ]; then
     echo "Stopping Termux:X11..."
     # Match the display owned by this session, not every Termux:X11 the
     # user may have started (this script manages display :1 only).
-    for _p in $(pgrep -f '^termux-x11 .* :1( |$)' 2>/dev/null); do
+    for _p in $(pgrep -f "^termux-x11 .* $_slot_display( |\$)" 2>/dev/null); do
         kill "$_p" 2>/dev/null || true
     done
     # The guest desktop is its own proot process. Killing the X server alone
@@ -10403,7 +10880,7 @@ if [ "$SERVER" = "vnc" ] || [ "$SERVER" = "both" ]; then
     # Ask the guest to stop its own server first. Killing the proot wrapper
     # before this leaves vncserver's perl parent alive with a defunct Xvnc
     # child, and it can no longer find its PID file.
-    proot-distro login $NO_SYSVIPC $DISTRO --user "$VNC_USER" --shared-tmp -- bash -c "vncserver -kill :1" 2>/dev/null || true
+    proot-distro login $NO_SYSVIPC $DISTRO --user "$VNC_USER" --shared-tmp -- bash -c "vncserver -kill $_slot_display" 2>/dev/null || true
     VNC_PIDFILE="$PREFIX/tmp/lfa-vnc-$DISTRO.pid"
     if [ -f "$VNC_PIDFILE" ]; then
         VNC_PID="$(cat "$VNC_PIDFILE" 2>/dev/null || true)"
@@ -10432,10 +10909,10 @@ if [ "$SERVER" = "vnc" ] || [ "$SERVER" = "both" ]; then
     # managed display directly as a fallback.
     # Anchor on argv[0]: an unanchored -f pattern also matches the shell
     # command that invoked stop-linux and kills the caller.
-    pkill -f '^/usr/bin/Xvnc :1( |$)' 2>/dev/null || true
-    pkill -f '^/usr/bin/Xtigervnc :1( |$)' 2>/dev/null || true
-    pkill -f '^/usr/bin/vncserver :1( |$)' 2>/dev/null || true
-    pkill -f '^/usr/bin/perl /usr/bin/vncserver :1( |$)' 2>/dev/null || true
+    pkill -f "^/usr/bin/Xvnc $_slot_display( |\$)" 2>/dev/null || true
+    pkill -f "^/usr/bin/Xtigervnc $_slot_display( |\$)" 2>/dev/null || true
+    pkill -f "^/usr/bin/vncserver $_slot_display( |\$)" 2>/dev/null || true
+    pkill -f "^/usr/bin/perl /usr/bin/vncserver $_slot_display( |\$)" 2>/dev/null || true
 fi
 
 # Hand display :1 back. A killed X server does not always remove its socket or
@@ -10456,7 +10933,11 @@ if declare -F lfa_scratch_stop_instance >/dev/null 2>&1; then
     lfa_scratch_stop_instance "$DISTRO" 2>/dev/null || true
 fi
 sleep 2
-lfa_clear_stale_x1
+if declare -F lfa_clear_stale_display >/dev/null 2>&1; then
+    lfa_clear_stale_display "$_slot_dnum"
+else
+    lfa_clear_stale_x1
+fi
 EOF
     chmod +x $PREFIX/bin/stop-linux
     sed -i "s/__LUSER__/$LINUX_USER/g" "$PREFIX/bin/stop-linux"
@@ -10471,7 +10952,7 @@ else
     lfa_instances() { ls -1 "$PREFIX/var/lib/proot-distro/installed-rootfs" 2>/dev/null; }
     lfa_rootfs() { echo "$PREFIX/var/lib/proot-distro/installed-rootfs/$1"; }
     lfa_conf() { echo "$(lfa_rootfs "$1")/etc/termux-linux-manager.conf"; }
-    lfa_clear_stale_x1() { local _p=999999; [ -f "$PREFIX/tmp/.X1-lock" ] && _p=$(tr -dc '0-9' < "$PREFIX/tmp/.X1-lock" 2>/dev/null); [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && return 0; rm -f "$PREFIX/tmp/.X11-unix/X1" "$PREFIX/tmp/.X1-lock" 2>/dev/null; }
+    lfa_clear_stale_display() { local _d="${1:-1}"; local _p=999999; [ -f "$PREFIX/tmp/.X${_d}-lock" ] && _p=$(tr -dc '0-9' < "$PREFIX/tmp/.X${_d}-lock" 2>/dev/null); [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && return 0; rm -f "$PREFIX/tmp/.X11-unix/X${_d}" "$PREFIX/tmp/.X${_d}-lock" 2>/dev/null; }; lfa_clear_stale_x1() { lfa_clear_stale_display "${1:-1}"; }
 fi
 
 # USB auto mode: `lfa usb enable` is enough. When it is on, lfa-usb-auto
@@ -10746,6 +11227,9 @@ uninstall_linux() {
     done
     # shellcheck disable=SC2115  # glob is prefixed, cannot escape $PREFIX/tmp
     rm -rf "$PREFIX/tmp/xdg-"*"-$INSTANCE_NAME" 2>/dev/null || true
+    if declare -F lfa_slots_remove >/dev/null 2>&1; then
+        lfa_slots_remove "$INSTANCE_NAME" >/dev/null 2>&1 || true
+    fi
     if [ -z "$(pd_instances)" ]; then
         rm -f "$HOME/.shortcuts/Start-Linux" 2>/dev/null || true
         rm -f "$HOME/.termux/boot/start-linux-services.sh" 2>/dev/null || true
@@ -11332,7 +11816,16 @@ install_linux() {
     fi
     
     # (Removed broken universal wallpaper download)
-    
+
+    # Allocate this instance's stable slot now that its config exists, so the
+    # guest setup writes the same display, Pulse and runtime paths the
+    # launcher will use later.
+    if declare -F lfa_slots_load_default >/dev/null 2>&1; then
+        lfa_slots_load_default "$INSTANCE_NAME" >/dev/null 2>&1 || true
+    fi
+    _install_pulse_server="${LFA_SLOT_PULSE_SERVER:-127.0.0.1}"
+    _install_display="${LFA_SLOT_DISPLAY:-:1}"
+
     if [ "${LFA_CUSTOM_UNKNOWN:-0}" = "1" ]; then
         echo "[*] Skipping guest setup: no known package manager."
         echo "    Open a root shell with: lfa shell -i $INSTANCE_NAME --root"
@@ -11893,10 +12386,10 @@ for _lfa_vdir in /home/__LUSER__/.vnc /home/__LUSER__/.config/tigervnc; do
 cat > "\$_lfa_vdir/xstartup" <<'STARTUP'
 #!/bin/sh
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export PULSE_SERVER=127.0.0.1
+export PULSE_SERVER=$_install_pulse_server
 export XCURSOR_THEME=Adwaita
 export XCURSOR_SIZE=24
-export XDG_RUNTIME_DIR="/tmp/xdg-\$(id -un)"
+export XDG_RUNTIME_DIR="/tmp/xdg-__LUSER__-$INSTANCE_NAME"
 mkdir -p "\$XDG_RUNTIME_DIR"
 chmod 700 "\$XDG_RUNTIME_DIR"
 if command -v dbus-run-session >/dev/null 2>&1; then

@@ -70,6 +70,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | Guest has no internet or DNS fails | [§9.1](#91-guest-has-no-internet) |
 | `apt` TLS or clock errors | [§9.2](#92-apt-tls-or-clock-errors) |
 | SSH from the PC fails | [§9.3](#93-ssh-from-the-pc-fails) |
+| Two instances collide on display/VNC/Pulse/SSH | [§3.10a](#310a-two-instances-collide-on-display-vnc-pulse-or-ssh-ports) |
 | SSH dies after a few minutes | [§9.4](#94-ssh-dies-randomly) |
 | Install or desktop is very slow | [§10.1](#101-everything-is-slow) |
 | Android kills Termux (signal 9) | [§10.2](#102-android-kills-termux-signal-9) |
@@ -682,6 +683,42 @@ lfa list
 
 `lfa list` shows the exact names. Names are also the directory names under
 `$PREFIX/var/lib/proot-distro/`.
+
+### 3.10a Two instances collide on display, VNC, Pulse or SSH ports
+
+Symptom: `start-linux -i <instance>` reports the display or VNC port is
+already in use, audio comes from the wrong instance, or a guest SSH listener
+does not answer.
+
+Why: older versions shared display `:1`, VNC `5901`, Pulse `4713` and SSH
+`2201` across every distro. Each instance now gets a stable slot.
+
+Check the mapping first:
+
+```bash
+lfa slots list
+lfa slots show <instance>
+lfa status -i <instance>
+```
+
+Slot `N` uses display `:N`, VNC `5900+N`, Pulse `4712+N` and guest SSH
+`2200+N`; slot 1 keeps the old `:1`, `5901`, `4713`, `2201`. Slot state lives
+under `$PREFIX/var/lib/lfa/instances/<instance>.env` and is written under an
+atomic lock. If an instance was removed, reclaim orphan state with:
+
+```bash
+lfa slots clean
+lfa slots clean --force    # also removes orphan SSH dirs and stale locks
+```
+
+If a slot port is held by a foreign process, LFA reports it
+(`Port 220N for <instance> is already in use by another process`) and does
+not adopt or kill the listener. Stop that process, or stop the old desktop
+with `lfa stop -i <instance>` before changing slot state. For the optional
+guest SSH server, `lfa ssh status -i <instance>` shows whether it is enabled
+and running; `lfa ssh enable -i <instance>` keeps it on `127.0.0.1` unless
+`--lan` is passed, while Termux's own sshd stays on `8022`. See
+[SLOTS.md](SLOTS.md).
 
 ### 3.11 The `start-linux` change notice
 

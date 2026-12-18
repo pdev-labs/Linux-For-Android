@@ -19,6 +19,28 @@ LFA_CODEC_DRIVER_NAME="lfa_codec"
 LFA_CODEC_GUEST_DRIVER_DIR="/usr/local/lib/lfa-codec/dri"
 LFA_CODEC_GUEST_ENV="/usr/local/lib/lfa-codec/env.sh"
 
+LFA_CODEC_SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo "")"
+if ! declare -F lfa_slots_load_default >/dev/null 2>&1; then
+    if [ -f "$PREFIX/bin/lfa-slots.sh" ]; then
+        # shellcheck source=/dev/null
+        . "$PREFIX/bin/lfa-slots.sh"
+    elif [ -n "$LFA_CODEC_SELF_DIR" ] && [ -f "$LFA_CODEC_SELF_DIR/lfa-slots.sh" ]; then
+        # shellcheck source=/dev/null
+        . "$LFA_CODEC_SELF_DIR/lfa-slots.sh"
+    fi
+fi
+
+# Resolve the instance's display through the slot allocator in a subshell so
+# callers do not inherit LFA_SLOT_* globals. Falls back to :1 without slots.
+lfa_codec_slot_display() {
+    local _inst="${1:-${LFA_CODEC_INSTANCE:-}}" _d=":1"
+    if [ -n "$_inst" ] && declare -F lfa_slots_load_default >/dev/null 2>&1; then
+        _d="$( ( lfa_slots_load_default "$_inst" >/dev/null 2>&1 || true; printf '%s\n' "${LFA_SLOT_DISPLAY:-:1}" ) )"
+        [ -n "$_d" ] || _d=":1"
+    fi
+    printf '%s\n' "$_d"
+}
+
 lfa_codec_source_dir() {
     if [ -d "${LFA_DIR:-}/codec" ]; then
         printf '%s' "$LFA_DIR/codec"
@@ -274,14 +296,15 @@ lfa_codec_guest_install_pkgs() {
 }
 
 lfa_codec_write_guest_env() {
-    local _tmp="$PREFIX/tmp/lfa-codec-env.sh"
+    local _tmp="$PREFIX/tmp/lfa-codec-env.sh" _display
+    _display="$(lfa_codec_slot_display "${LFA_CODEC_INSTANCE:-}")"
     cat > "$_tmp" <<EOF
 # Written by lfa codec. Source this before a VA-API consumer.
 export LIBVA_DRIVER_NAME=$LFA_CODEC_DRIVER_NAME
 export LIBVA_DRIVERS_PATH=$LFA_CODEC_GUEST_DRIVER_DIR
 export DMD_ENDPOINT=unix:/tmp/termux-va/termux-va.sock
 export DMD_WANT_SHM=1
-export DISPLAY="\${DISPLAY:-:1}"
+export DISPLAY="\${DISPLAY:-$_display}"
 EOF
     lfa_codec_guest_run "" mkdir -p "$(dirname "$LFA_CODEC_GUEST_ENV")"
     lfa_codec_guest_run "" cp /tmp/lfa-codec-env.sh "$LFA_CODEC_GUEST_ENV"
@@ -622,7 +645,7 @@ lfa_codec_doctor() {
 }
 
 lfa_codec_test() {
-    local _file="" _hw _sw _user
+    local _file="" _hw _sw _user _display
     while [ $# -gt 0 ]; do
         case "$1" in
             -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;;
@@ -636,12 +659,13 @@ lfa_codec_test() {
     }
     lfa_codec_pick_instance || return 1
     lfa_codec_start >/dev/null || return 1
+    _display="$(lfa_codec_slot_display "${LFA_CODEC_INSTANCE:-}")"
     _user="${LFA_CODEC_USER:-$(lfa_codec_guest_user)}"
     [ -n "$_user" ] || _user="user"
     if [ -z "$_file" ]; then
         echo "[*] Creating a small H.264 sample in the container..."
         _file="/tmp/lfa-codec-test.mp4"
-        lfa_codec_guest_run "$_user" bash -lc '
+        lfa_codec_guest_run "$_user" env DISPLAY="$_display" bash -lc '
             command -v ffmpeg >/dev/null 2>&1 || { echo "ffmpeg is missing" >&2; exit 1; }
             ffmpeg -hide_banner -loglevel error -y -f lavfi \
                 -i testsrc2=size=320x240:rate=30 -t 1 \
@@ -655,13 +679,13 @@ lfa_codec_test() {
         _file="$(lfa_codec_guest_file "$_file")" || return 1
     fi
     echo "[*] Decoding with the MediaCodec bridge..."
-    _hw="$(lfa_codec_guest_run "$_user" bash -lc '
+    _hw="$(lfa_codec_guest_run "$_user" env DISPLAY="$_display" bash -lc '
         . /usr/local/lib/lfa-codec/env.sh
-        ffmpeg -hide_banner -loglevel error -hwaccel vaapi -vaapi_device :1 \
+        ffmpeg -hide_banner -loglevel error -hwaccel vaapi -vaapi_device "$DISPLAY" \
             -hwaccel_output_format vaapi -i "$1" \
             -vf hwdownload,format=nv12 -f md5 - 2>/dev/null
     ' _ "$_file" 2>/dev/null | sed -n 's/^MD5=//p' | tail -1)"
-    _sw="$(lfa_codec_guest_run "$_user" bash -lc '
+    _sw="$(lfa_codec_guest_run "$_user" env DISPLAY="$_display" bash -lc '
         ffmpeg -hide_banner -loglevel error -i "$1" -pix_fmt nv12 -f md5 - 2>/dev/null
     ' _ "$_file" 2>/dev/null | sed -n 's/^MD5=//p' | tail -1)"
     if [ -z "$_hw" ] || [ -z "$_sw" ]; then
@@ -680,7 +704,7 @@ lfa_codec_test() {
 }
 
 lfa_codec_play() {
-    local _file="" _user
+    local _file="" _user _display
     while [ $# -gt 0 ]; do
         case "$1" in
             -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;;
@@ -713,13 +737,15 @@ lfa_codec_play() {
         echo "    sudo apt install mpv"
         return 1
     fi
-    lfa_codec_guest_run "$_user" bash -lc '
+    _display="$(lfa_codec_slot_display "${LFA_CODEC_INSTANCE:-}")"
+    lfa_codec_guest_run "$_user" env DISPLAY="$_display" bash -lc '
         . /usr/local/lib/lfa-codec/env.sh
         exec mpv --hwdec=vaapi-copy --vo=x11 "$@"
     ' _ "$_file" "$@"
 }
 
 lfa_codec_env() {
+    local _display
     while [ $# -gt 0 ]; do
         case "$1" in
             -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;;
@@ -732,6 +758,7 @@ lfa_codec_env() {
         return 1
     }
     lfa_codec_pick_instance || return 1
+    _display="$(lfa_codec_slot_display "${LFA_CODEC_INSTANCE:-}")"
     cat <<EOF
 Run these inside the container (they are also in $LFA_CODEC_GUEST_ENV):
 
@@ -739,7 +766,7 @@ Run these inside the container (they are also in $LFA_CODEC_GUEST_ENV):
   export LIBVA_DRIVERS_PATH=$LFA_CODEC_GUEST_DRIVER_DIR
   export DMD_ENDPOINT=unix:/tmp/termux-va/termux-va.sock
   export DMD_WANT_SHM=1
-  export DISPLAY="\${DISPLAY:-:1}"
+  export DISPLAY="\${DISPLAY:-$_display}"
 EOF
 }
 
@@ -946,7 +973,7 @@ Examples:
   lfa codec enable --all
   lfa codec doctor
   lfa codec play ~/Videos/sample.mp4
-  lfa codec run -- ffmpeg -hwaccel vaapi -vaapi_device :1 -i in.mp4 -f null -
+  lfa codec run -- ffmpeg -hwaccel vaapi -vaapi_device "$DISPLAY" -i in.mp4 -f null -
 
 Notes:
   FILE may be a path in the container, a URL, or a file in Termux. A
@@ -985,10 +1012,11 @@ lfa_cli_codec() {
             }
             lfa_codec_pick_instance || return 1
             lfa_codec_start >/dev/null || return 1
-            local _user="${LFA_CODEC_USER:-}"
+            local _user="${LFA_CODEC_USER:-}" _display
             [ -n "$_user" ] || _user="$(lfa_codec_guest_user)"
             [ -n "$_user" ] || _user="user"
-            lfa_codec_guest_run "$_user" bash -lc '
+            _display="$(lfa_codec_slot_display "${LFA_CODEC_INSTANCE:-}")"
+            lfa_codec_guest_run "$_user" env DISPLAY="$_display" bash -lc '
                 . /usr/local/lib/lfa-codec/env.sh
                 exec "$@"
             ' _ "$@" ;;
