@@ -71,6 +71,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | `apt` TLS or clock errors | [§9.2](#92-apt-tls-or-clock-errors) |
 | SSH from the PC fails | [§9.3](#93-ssh-from-the-pc-fails) |
 | Two instances collide on display/VNC/Pulse/SSH | [§3.10a](#310a-two-instances-collide-on-display-vnc-pulse-or-ssh-ports) |
+| Headless server will not stay up or is not reachable | [§3.10b](#310b-headless-server-will-not-stay-up-or-is-not-reachable) |
 | SSH dies after a few minutes | [§9.4](#94-ssh-dies-randomly) |
 | Install or desktop is very slow | [§10.1](#101-everything-is-slow) |
 | Android kills Termux (signal 9) | [§10.2](#102-android-kills-termux-signal-9) |
@@ -719,6 +720,34 @@ guest SSH server, `lfa ssh status -i <instance>` shows whether it is enabled
 and running; `lfa ssh enable -i <instance>` keeps it on `127.0.0.1` unless
 `--lan` is passed, while Termux's own sshd stays on `8022`. See
 [SLOTS.md](SLOTS.md).
+
+### 3.10b Headless server will not stay up or is not reachable
+
+Symptom: `lfa headless start -i NAME` says the server exited immediately, or
+`lfa headless status` is not running after a reboot, or SSH to the slot port
+is refused.
+
+Check the state and log first:
+
+```bash
+lfa headless status -i NAME --json
+lfa headless logs -i NAME
+lfa ssh status -i NAME
+```
+
+`start` waits briefly and prints the log tail when the guest command exits
+immediately. A custom `--command` defines the server lifetime: an
+`http.server` stopped by Ctrl-C inside the guest exits the headless login,
+which is expected. The default `exec sleep 2147483647` keeps the wrapper
+alive. If the wrapper was killed with Termux (signal 9) or the phone rebooted,
+nothing restarts it unless `lfa headless enable -i NAME` created the
+`~/.termux/boot/lfa-headless-NAME.sh` hook and Termux:Boot is installed; see
+§10.2 for Android process limits. `lfa headless stop` also stops that
+instance's guest sshd, so run `lfa ssh start -i NAME` if you only wanted to
+stop the headless command and keep SSH. `--ssh` is needed to enable the guest
+sshd; `--lan` requires it explicitly and binds `0.0.0.0` only for a trusted
+network. Termux's own sshd on `8022` is separate and is never changed. See
+[HEADLESS.md](HEADLESS.md).
 
 ### 3.11 The `start-linux` change notice
 

@@ -97,6 +97,13 @@ if [ -f "$LFA_DIR/lib/lfa-slots.sh" ]; then
     . "$LFA_DIR/lib/lfa-slots.sh"
 fi
 
+# Headless background servers (`lfa headless`). Definitions only; nothing
+# starts until a subcommand asks for it.
+if [ -f "$LFA_DIR/lib/lfa-headless.sh" ]; then
+    # shellcheck source=lib/lfa-headless.sh
+    . "$LFA_DIR/lib/lfa-headless.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1645,6 +1652,7 @@ Usage: lfa <command> [options]
   scratch                  temporary home or rootfs clone sessions
   slots                    per-instance display, VNC, Pulse and SSH slots
   ssh                      opt-in guest sshd on this instance's slot port
+  headless                 background server without desktop/X11/VNC/Pulse
   storage                  Android shared storage: status, repair, run helpers
   web                      share the desktop with a browser on the LAN
   codec                    hardware video decode with Android MediaCodec
@@ -1732,6 +1740,8 @@ Examples:
   lfa slots list
   lfa ssh enable -i ubuntu
   lfa ssh status -i ubuntu
+  lfa headless start -i ubuntu --ssh
+  lfa headless status -i ubuntu
   lfa notice off
 HELP
 }
@@ -7526,6 +7536,7 @@ lfa_cli() {
             camera) lfa_camera_usage ;;
             slots) lfa_slots_usage ;;
             ssh) lfa_ssh_usage ;;
+            headless) lfa_headless_usage ;;
             *) lfa_cli_usage ;;
         esac
         return 0
@@ -7676,6 +7687,7 @@ lfa_cli() {
         scratch) lfa_scratch_cmd "$@" ;;
         slots) lfa_cli_slots "$@" ;;
         ssh) lfa_cli_ssh "$@" ;;
+        headless) lfa_headless_cmd "$@" ;;
         appimage|app) lfa_cli_appimage "$@" ;;
         storage) lfa_cli_storage "$@" ;;
         web) lfa_cli_web "$@" ;;
@@ -10051,6 +10063,10 @@ EOF
         cp -f "$LFA_DIR/lib/lfa-slots.sh" "$PREFIX/bin/lfa-slots.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-slots.sh" 2>/dev/null || true
     fi
+    if [ -f "$LFA_DIR/lib/lfa-headless.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-headless.sh" "$PREFIX/bin/lfa-headless.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-headless.sh" 2>/dev/null || true
+    fi
     for _lfa_arch in aarch64 x86_64 arm; do
         for _lfa_kind in "copyup-$_lfa_arch-glibc.so" "clone-$_lfa_arch-bionic"; do
             if [ -f "$LFA_DIR/lib/prebuilt/lfa-scratch-$_lfa_kind" ]; then
@@ -11173,6 +11189,9 @@ uninstall_linux() {
     # half-way, leaving a ghost container. Stop sessions first.
     echo "[*] Stopping any running sessions for $INSTANCE_NAME..."
     proot-distro kill "$INSTANCE_NAME" >/dev/null 2>&1 || true
+    if declare -F lfa_headless_remove >/dev/null 2>&1; then
+        lfa_headless_remove "$INSTANCE_NAME" >/dev/null 2>&1 || true
+    fi
     if [ -f "$PREFIX/bin/lfa-web.sh" ]; then
         # shellcheck source=lib/lfa-web.sh
         . "$PREFIX/bin/lfa-web.sh"

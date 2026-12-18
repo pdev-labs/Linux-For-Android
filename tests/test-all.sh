@@ -5500,6 +5500,352 @@ check "Y29b troubleshooting guest ssh" 'lfa ssh' "$REPO/docs/TROUBLESHOOTING.md"
 check "Y29b decisions slots" 'instance slot' "$REPO/docs/DECISIONS.md"
 check "Y29b test report" 'Instance slots' "$REPO/docs/TEST-REPORT.md"
 
+echo "===== Y30: headless background servers ====="
+fresh_env
+Y30="$T/y30"
+mkdir -p "$Y30"
+export LFA_TEST_HEADLESS_LOG="$Y30/pd.log"
+: > "$LFA_TEST_HEADLESS_LOG"
+cat > "$T/fakebin/proot-distro" <<'FAKEPD30'
+#!/bin/bash
+printf '%s\n' "$*" >> "${LFA_TEST_HEADLESS_LOG:-/dev/null}"
+echo "FAKE-HEADLESS-LOG: $*"
+hostdir=""; prev=""
+for a in "$@"; do
+    if [ "$prev" = "--bind" ]; then
+        case "$a" in *:/tmp/lfa-ssh) hostdir="${a%:/tmp/lfa-ssh}" ;; esac
+    fi
+    prev="$a"
+done
+joined=" $* "
+case "$joined" in
+    *"-f /tmp/lfa-ssh/sshd_config"*)
+        [ -n "$hostdir" ] && [ -f "$hostdir/sshd_config" ] || { echo "no config" >&2; exit 1; }
+        port="$(sed -n 's/^Port //p' "$hostdir/sshd_config" | tail -1)"
+        bind="$(sed -n 's/^ListenAddress //p' "$hostdir/sshd_config" | tail -1)"
+        code='
+import os, signal, socket, sys
+hostdir, port, bind = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+pidfile = os.path.join(hostdir, "sshd.pid")
+open(pidfile, "w").write(str(os.getpid()) + "\n")
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind((bind, port))
+s.listen(5)
+def stop(signum, frame):
+    try: os.unlink(pidfile)
+    except OSError: pass
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+signal.signal(signal.SIGINT, stop)
+while True:
+    try:
+        c, _ = s.accept()
+        c.close()
+    except InterruptedError:
+        pass
+'
+        exec python3 -c "$code" "$hostdir" "$port" "$bind" fake_sshd_marker
+        ;;
+    *"command -v sshd"*) exit 0 ;;
+    *"ssh-keygen"*)
+        mkdir -p "$hostdir"
+        printf 'FAKE-PRIVATE\n' > "$hostdir/ssh_host_ed25519_key"
+        printf 'ssh-ed25519 FAKE\n' > "$hostdir/ssh_host_ed25519_key.pub"
+        exit 0 ;;
+    *"bash -lc"*) exec sleep 300 ;;
+esac
+exit 0
+FAKEPD30
+chmod +x "$T/fakebin/proot-distro"
+H30ROOT="$PREFIX/var/lib/proot-distro/containers/halpha/rootfs"
+mkdir -p "$H30ROOT/etc"
+printf 'DISTRO="ubuntu"\nUSER_NAME="dev"\nDE="none"\nSERVER="none"\n' > "$H30ROOT/etc/termux-linux-manager.conf"
+printf 'root:x:0:0:root:/root:/bin/bash\ndev:x:1000:1000:dev:/home/dev:/bin/bash\n' > "$H30ROOT/etc/passwd"
+H30() { timeout 45 bash "$REPO/install_linux.sh" --cli headless "$@"; }
+tcp30() { (exec 3<>/dev/tcp/127.0.0.1/"$1") 2>/dev/null; }
+
+H30 help > "$Y30/help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 headless help exit $rc"; }
+check "Y30 help usage" 'Usage: lfa headless' "$Y30/help.log"
+check "Y30 help ssh" '--ssh' "$Y30/help.log"
+check "Y30 help lan" '--lan' "$Y30/help.log"
+check "Y30 help no desktop" 'desktop, X11, VNC or PulseAudio' "$Y30/help.log"
+check "Y30 help boot hook" 'lfa-headless-<name>.sh' "$Y30/help.log"
+bash "$REPO/install_linux.sh" --cli help > "$Y30/clihelp.log" 2>&1
+check "Y30 CLI help headless" 'headless                 background server without desktop/X11/VNC/Pulse' "$Y30/clihelp.log"
+H30 help -i halpha > "$Y30/help-i.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 help with -i exit $rc"; }
+
+# Status before anything is started: defaults are safe and no SSH is started.
+H30 status -i halpha --json > "$Y30/status0.json" 2> "$Y30/status0.err"; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 initial status exit $rc"; cat "$Y30/status0.err" >&2; }
+if python3 - "$Y30/status0.json" <<'PY30S0'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["instance"] == "halpha", d
+assert d["running"] is False, d
+assert d["ssh_enabled"] is False, d
+assert d["ssh_running"] is False, d
+assert d["ssh_port"] == 2201, d
+assert d["autostart"] is False, d
+assert d["user"] == "dev", d
+assert "sleep 2147483647" in d["command"], d
+PY30S0
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y30 initial status JSON"; fi
+
+# Default start: keepalive only, no desktop/Pulse/VNC, no SSH unless asked.
+H30 start -i halpha > "$Y30/start1.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 start exit $rc"; cat "$Y30/start1.log" >&2; }
+check "Y30 start output" 'Headless server started for halpha' "$Y30/start1.log"
+check "Y30 start user output" 'user dev' "$Y30/start1.log"
+check "Y30 start log output" "Log: $PREFIX/var/lib/lfa/headless/halpha/server.log" "$Y30/start1.log"
+H30PID="$(awk '{print $1}' "$PREFIX/var/lib/lfa/headless/halpha/server.pid" 2>/dev/null)"
+kill -0 "$H30PID" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 headless pid not alive"; }
+[ "$(stat -c %a "$PREFIX/var/lib/lfa/headless/halpha")" = "700" ] && [ "$(stat -c %a "$PREFIX/var/lib/lfa/headless/halpha/config")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 headless state perms"; }
+check "Y30 login args user" 'halpha --user dev --shared-tmp -- bash -lc exec sleep 2147483647' "$LFA_TEST_HEADLESS_LOG"
+check "Y30 default command logged" 'FAKE-HEADLESS-LOG: login -b' "$PREFIX/var/lib/lfa/headless/halpha/server.log" "$PREFIX/var/lib/lfa/headless/halpha/server.log"
+check_absent "Y30 no X11 desktop" 'startxfce4' "$LFA_TEST_HEADLESS_LOG"
+check_absent "Y30 no VNC" 'Xvnc' "$LFA_TEST_HEADLESS_LOG"
+check_absent "Y30 no Pulse" 'pulseaudio' "$LFA_TEST_HEADLESS_LOG"
+check_absent "Y30 start without ssh no guest sshd" '-f /tmp/lfa-ssh/sshd_config' "$LFA_TEST_HEADLESS_LOG"
+[ ! -e "$PREFIX/var/lib/lfa/instances/halpha.ssh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 start without --ssh created ssh state"; }
+
+# Start again is idempotent.
+H30 start -i halpha > "$Y30/start2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 second start exit $rc"; }
+check "Y30 already running" "Headless server is already running for halpha (pid $H30PID)" "$Y30/start2.log"
+[ "$(awk '{print $1}' "$PREFIX/var/lib/lfa/headless/halpha/server.pid")" = "$H30PID" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 second start changed pid"; }
+
+# Logs command.
+H30 logs -i halpha > "$Y30/logs.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 logs exit $rc"; }
+check "Y30 logs tail" 'FAKE-HEADLESS-LOG' "$Y30/logs.log"
+
+# Status text and JSON while running.
+H30 status -i halpha > "$Y30/status1.txt" 2>&1
+check "Y30 status running" "running:       yes (pid $H30PID)" "$Y30/status1.txt"
+check "Y30 status user" 'user:          dev' "$Y30/status1.txt"
+check "Y30 status command" 'command:       exec sleep 2147483647' "$Y30/status1.txt"
+check "Y30 status ssh disabled" 'guest sshd:    enabled=no running=no' "$Y30/status1.txt"
+check "Y30 status autostart no" 'autostart:     no' "$Y30/status1.txt"
+H30 status -i halpha --json > "$Y30/status1.json" 2>/dev/null
+if python3 - "$Y30/status1.json" "$H30PID" <<'PY30S1'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["running"] is True, d
+assert d["pid"] == int(sys.argv[2]), d
+assert d["ssh_enabled"] is False, d
+assert d["command"] == "exec sleep 2147483647", d
+PY30S1
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y30 running status JSON"; fi
+
+# List all instances JSON.
+H30 list --json > "$Y30/list.json" 2>/dev/null; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 list json exit $rc"; }
+if python3 - "$Y30/list.json" <<'PY30L'
+import json, sys
+items = json.load(open(sys.argv[1], encoding="utf-8"))
+assert len(items) == 1 and items[0]["instance"] == "halpha", items
+assert items[0]["running"] is True, items
+PY30L
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y30 list JSON"; fi
+
+# --lan requires SSH opt-in.
+H30 start -i halpha --lan > "$Y30/lan-alone.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 --lan alone exit $rc"; }
+check "Y30 --lan alone refused" '--lan requires --ssh' "$Y30/lan-alone.log"
+
+# Restart with a custom command and --ssh: slot guest sshd starts on 2201
+# and the headless login runs as the normal user with the command preserved.
+H30 start -i halpha --restart --ssh --command 'python3 -m http.server 8080' > "$Y30/start3.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 start ssh/cmd exit $rc"; cat "$Y30/start3.log" >&2; }
+check "Y30 start ssh output" 'Guest sshd is on slot port 2201' "$Y30/start3.log"
+H30PID2="$(awk '{print $1}' "$PREFIX/var/lib/lfa/headless/halpha/server.pid" 2>/dev/null)"
+[ "$H30PID2" != "$H30PID" ] && [ -n "$H30PID2" ] && kill -0 "$H30PID2" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 restart did not replace pid"; }
+! kill -0 "$H30PID" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 restart left old pid"; }
+check "Y30 custom command args" 'bash -lc python3 -m http.server 8080' "$LFA_TEST_HEADLESS_LOG"
+check "Y30 ssh state enabled" 'ListenAddress 127.0.0.1' "$PREFIX/var/lib/lfa/instances/halpha.ssh/sshd_config"
+check "Y30 ssh slot port" 'Port 2201' "$PREFIX/var/lib/lfa/instances/halpha.ssh/sshd_config"
+tcp30 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 guest sshd not listening on 2201"; }
+H30 status -i halpha --json > "$Y30/status2.json" 2>/dev/null
+if python3 - "$Y30/status2.json" <<'PY30S2'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["ssh_enabled"] is True, d
+assert d["ssh_running"] is True, d
+assert d["command"] == "python3 -m http.server 8080", d
+assert d["pid"] > 0, d
+PY30S2
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y30 ssh/cmd status JSON"; fi
+
+# Stop kills both the headless login and its guest sshd, keeps config.
+H30 stop -i halpha > "$Y30/stop.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 stop exit $rc"; }
+check "Y30 stop output" 'Headless server stopped for halpha.' "$Y30/stop.log"
+! kill -0 "$H30PID2" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 stop left headless pid"; }
+! tcp30 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 stop left guest sshd listener"; }
+[ -s "$PREFIX/var/lib/lfa/headless/halpha/config" ] && [ -s "$PREFIX/var/lib/lfa/instances/halpha.ssh/sshd_config" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 stop removed config"; }
+H30 stop -i halpha > "$Y30/stop2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 second stop exit $rc"; }
+check "Y30 stop not running" 'Headless server is not running for halpha.' "$Y30/stop2.log"
+
+# A stale PID is reported as not running and cleaned.
+printf '999999 123\n' > "$PREFIX/var/lib/lfa/headless/halpha/server.pid"
+H30 status -i halpha --json > "$Y30/status-stale.json" 2>/dev/null
+if python3 - "$Y30/status-stale.json" <<'PY30ST'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["running"] is False, d
+PY30ST
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y30 stale pid reported running"; fi
+H30 start -i halpha > "$Y30/start-stale.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 start after stale pid exit $rc"; cat "$Y30/start-stale.log" >&2; }
+H30 stop -i halpha >/dev/null 2>&1 || true
+H30 disable -i halpha >/dev/null 2>&1 || true
+
+# Background exit with an error is reported immediately.
+cat > "$T/fakebin/proot-distro" <<'FAKEPD30FAIL'
+#!/bin/bash
+echo "simulated failure" >&2
+exit 7
+FAKEPD30FAIL
+chmod +x "$T/fakebin/proot-distro"
+H30 start -i halpha > "$Y30/start-fail.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 immediate exit rc=$rc"; }
+check "Y30 immediate exit message" 'exited immediately' "$Y30/start-fail.log"
+check "Y30 immediate exit log tail" 'simulated failure' "$Y30/start-fail.log"
+[ ! -e "$PREFIX/var/lib/lfa/headless/halpha/server.pid" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 failed start wrote pid"; }
+
+# Restore working fake and test boot autostart enable/disable.
+cat > "$T/fakebin/proot-distro" <<'FAKEPD30'
+#!/bin/bash
+printf '%s\n' "$*" >> "${LFA_TEST_HEADLESS_LOG:-/dev/null}"
+echo "FAKE-HEADLESS-LOG: $*"
+hostdir=""; prev=""
+for a in "$@"; do
+    if [ "$prev" = "--bind" ]; then
+        case "$a" in *:/tmp/lfa-ssh) hostdir="${a%:/tmp/lfa-ssh}" ;; esac
+    fi
+    prev="$a"
+done
+joined=" $* "
+case "$joined" in
+    *"-f /tmp/lfa-ssh/sshd_config"*)
+        [ -n "$hostdir" ] && [ -f "$hostdir/sshd_config" ] || exit 1
+        port="$(sed -n 's/^Port //p' "$hostdir/sshd_config" | tail -1)"
+        bind="$(sed -n 's/^ListenAddress //p' "$hostdir/sshd_config" | tail -1)"
+        code='
+import os, signal, socket, sys
+hostdir, port, bind = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+pidfile = os.path.join(hostdir, "sshd.pid")
+open(pidfile, "w").write(str(os.getpid()) + "\n")
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind((bind, port))
+s.listen(5)
+def stop(signum, frame):
+    try: os.unlink(pidfile)
+    except OSError: pass
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+signal.signal(signal.SIGINT, stop)
+while True:
+    try:
+        c, _ = s.accept(); c.close()
+    except InterruptedError:
+        pass
+'
+        exec python3 -c "$code" "$hostdir" "$port" "$bind" fake_sshd_marker
+        ;;
+    *"command -v sshd"*) exit 0 ;;
+    *"ssh-keygen"*)
+        mkdir -p "$hostdir"
+        printf 'FAKE-PRIVATE\n' > "$hostdir/ssh_host_ed25519_key"
+        printf 'ssh-ed25519 FAKE\n' > "$hostdir/ssh_host_ed25519_key.pub"
+        exit 0 ;;
+    *"bash -lc"*) exec sleep 300 ;;
+esac
+exit 0
+FAKEPD30
+chmod +x "$T/fakebin/proot-distro"
+H30 enable -i halpha --ssh --user root --command 'exec sleep 900' > "$Y30/enable.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 enable exit $rc"; cat "$Y30/enable.log" >&2; }
+check "Y30 enable starts" 'Headless server started for halpha' "$Y30/enable.log"
+check "Y30 enable root" 'user root' "$Y30/enable.log"
+check "Y30 enable boot hook output" 'Headless boot hook enabled for halpha' "$Y30/enable.log"
+HOOK30="$HOME/.termux/boot/lfa-headless-halpha.sh"
+[ -x "$HOOK30" ] && [ "$(stat -c %a "$HOOK30")" = "700" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 boot hook missing/mode"; }
+check "Y30 boot hook lfa path" "\"$PREFIX/bin/lfa\" headless start -i \"halpha\"" "$HOOK30"
+check "Y30 boot hook wake lock" 'termux-wake-lock' "$HOOK30"
+check "Y30 boot hook sleep" 'sleep 5' "$HOOK30"
+check "Y30 enable root args" '--user root --shared-tmp -- bash -lc exec sleep 900' "$LFA_TEST_HEADLESS_LOG"
+tcp30 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 enable did not start ssh"; }
+H30 status -i halpha > "$Y30/status-enable.txt" 2>&1
+check "Y30 status autostart yes" 'autostart:     yes' "$Y30/status-enable.txt"
+check "Y30 status root" 'user:          root' "$Y30/status-enable.txt"
+check "Y30 status ssh yes" 'guest sshd:    enabled=yes running=yes' "$Y30/status-enable.txt"
+
+# enable --no-start writes hook/config without launching.
+H30 stop -i halpha >/dev/null 2>&1 || true
+H30 enable -i halpha --no-start --command 'exec sleep 600' > "$Y30/enable-nostart.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 enable --no-start exit $rc"; }
+check "Y30 enable no-start message" 'Headless boot hook enabled for halpha (not started yet).' "$Y30/enable-nostart.log"
+H30 status -i halpha --json > "$Y30/status-nostart.json" 2>/dev/null
+if python3 - "$Y30/status-nostart.json" <<'PY30NS'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["running"] is False, d
+assert d["autostart"] is True, d
+assert d["command"] == "exec sleep 600", d
+PY30NS
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y30 enable --no-start status JSON"; fi
+
+# Calling the same start path the generated hook uses reuses saved settings.
+H30 start -i halpha > "$Y30/start-saved.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 start saved config exit $rc"; cat "$Y30/start-saved.log" >&2; }
+check "Y30 saved command reused" 'bash -lc exec sleep 600' "$LFA_TEST_HEADLESS_LOG"
+tcp30 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 saved ssh preference not reused"; }
+
+# disable stops everything and removes boot hook + state.
+H30 disable -i halpha > "$Y30/disable.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 disable exit $rc"; }
+check "Y30 disable output" 'Headless server disabled for halpha' "$Y30/disable.log"
+[ ! -e "$HOOK30" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 disable left boot hook"; }
+[ ! -e "$PREFIX/var/lib/lfa/headless/halpha" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 disable left state dir"; }
+! tcp30 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 disable left ssh listener"; }
+
+# Invalid option/instance handling and module syntax/copy wiring.
+H30 bogus > "$Y30/bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 bogus exit $rc"; }
+H30 status -i nope > "$Y30/missing.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 missing instance exit $rc"; }
+H30 start -i halpha --command '' > "$Y30/empty-cmd.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 empty command exit $rc"; }
+H30 start -i halpha --user 'Bad!' > "$Y30/bad-user.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 invalid user exit $rc"; }
+[ -s "$REPO/lib/lfa-headless.sh" ] && bash -n "$REPO/lib/lfa-headless.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 headless syntax"; }
+check "Y30 runtime copy" 'cp -f "$LFA_DIR/lib/lfa-headless.sh" "$PREFIX/bin/lfa-headless.sh"' "$REPO/install_linux.sh"
+check "Y30 CLI dispatch" 'headless) lfa_headless_cmd "$@"' "$REPO/install_linux.sh"
+check "Y30 uninstall cleanup" 'lfa_headless_remove "$INSTANCE_NAME"' "$REPO/install_linux.sh"
+
+echo "===== Y30b: headless server documentation ====="
+[ -s "$REPO/docs/HEADLESS.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30b headless guide missing"; }
+check "Y30b guide command" 'lfa headless' "$REPO/docs/HEADLESS.md"
+check "Y30b guide ssh opt-in" '--ssh' "$REPO/docs/HEADLESS.md"
+check "Y30b guide boot hook" 'lfa-headless-<name>.sh' "$REPO/docs/HEADLESS.md"
+check "Y30b guide no desktop" 'no desktop' "$REPO/docs/HEADLESS.md"
+check "Y30b guide state path" 'var/lib/lfa/headless' "$REPO/docs/HEADLESS.md"
+check "Y30b guide honest limits" 'Honest limits' "$REPO/docs/HEADLESS.md"
+check "Y30b README link" 'docs/HEADLESS.md' "$REPO/README.md"
+check "Y30b README command" 'lfa headless' "$REPO/README.md"
+check "Y30b docs index" 'HEADLESS.md' "$REPO/docs/README.md"
+check "Y30b architecture module" 'lfa-headless.sh' "$REPO/docs/ARCHITECTURE.md"
+check "Y30b architecture headless" 'headless' "$REPO/docs/ARCHITECTURE.md"
+check "Y30b troubleshooting headless" 'lfa headless' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y30b decisions headless" 'headless server' "$REPO/docs/DECISIONS.md"
+check "Y30b test report" 'Headless server' "$REPO/docs/TEST-REPORT.md"
+
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
 grep -qF 'docs/TROUBLESHOOTING.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z README does not link the troubleshooting guide"; }

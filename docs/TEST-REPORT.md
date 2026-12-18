@@ -1,6 +1,6 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=1943 FAIL=0`.
+> Current development suite: `PASS=2050 FAIL=0`.
 
 ## Instance slots, 2026-12-17
 
@@ -17,6 +17,18 @@ verification in `temp-test-wireless`.
 | Real guest login | **phone-verified**: a temporary ed25519 key added to the guest `/root/.ssh/authorized_keys` (then removed) logged in through `ssh -p 2201 root@127.0.0.1` with `StrictHostKeyChecking=no`; the session printed `guest-login-ok`, `uid=0(root)`, hostname `localhost`, and `/usr/sbin/sshd`; `sshd.log` recorded the accepted ED25519 key and disconnect |
 | Stop, cleanup, autostart, Termux SSH | **phone-verified**: `lfa ssh stop` closed port 2201, removed wrapper/sshd PIDs and kept config/keys; sourcing `lfa-slots.sh` and calling `lfa_slots_ssh_autostart` restarted the enabled instance on 2201; `lfa ssh disable` removed the `.ssh` state directory and closed the port; autostart for a disabled instance was a no-op with no state; `lfa slots clean` reported no orphans. The test session stayed connected to Termux sshd on port 8022 throughout, and the guest listener bound only `127.0.0.1:2201` |
 | Honest limit | Per-slot PulseAudio start/stop and `--lan` config/bind behavior were host-verified with stubbed `pulseaudio` and the fake proot/listener; the phone run did not restart the user's PulseAudio server and did not start two real desktops simultaneously (slot separation was verified through state allocation and templates). Guest password login for `tester` was not attempted because that password was not available; public-key guest login as root was verified, and Termux's sshd on `8022` was untouched |
+
+## Headless server, 2026-12-18
+
+Host verification of `lfa headless` and its launcher/state integration
+(`feat/headless-server`).
+
+| Check | Result |
+|---|---|
+| Host tests (Y30/Y30b, 107 checks) | **host-verified**: Y30/Y30b cover help/CLI usage, safe default status JSON, background `proot-distro login` with configured user and no X11/VNC/Pulse arguments, state directory/files permissions, PID liveness and `/proc` start-time guard, idempotent start, logs, text/JSON status and list, `--lan` opt-in refusal, custom command and `--ssh` slot guest sshd, stop killing only the wrapper and guest sshd, stale PID cleanup, immediate-exit failure/log reporting, `--no-start`, boot hook content/mode, saved preferences on restart, disable cleanup, invalid option/instance/user handling, and documentation/links. Full-suite integration is rerun on the final branch |
+| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-headless.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-headless.sh` to `$PREFIX/bin` |
+| Headless lifecycle on the phone | **phone-verified in `temp-test-wireless`**: `lfa headless start -i temp-test-wireless --command 'echo phone-headless-ok; sleep 300'` created the 0700 state dir, started the proot login as `tester`, logged `phone-headless-ok`, and reported the live PID in status JSON; `lfa headless logs` showed the output and `stop` killed the wrapper; `--ssh` started the guest sshd on loopback port 2201 (`ssh status` running, port open), and `stop` closed 2201 while keeping SSH config; `enable --no-start` wrote the executable `~/.termux/boot/lfa-headless-temp-test-wireless.sh` hook and status reported `autostart:true`, then `disable` removed the hook and state directory; `lfa ssh disable` cleaned the SSH state; the active `ubuntu` proot session stayed alive and no headless guest wrappers remained |
+| Honest limit | Host tests use a fake `proot-distro` and fake sshd listener; phone verification used short-lived custom commands and the existing CLI-only container, so a real long-running service, reboot/Termux:Boot startup, and Android signal-9 behavior were not exercised. No desktop/X11/VNC/Pulse process was started by headless mode |
 
 ## Scratch sessions, 2026-12-17
 

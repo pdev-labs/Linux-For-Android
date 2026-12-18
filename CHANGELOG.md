@@ -15,6 +15,16 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- `lfa headless` (`lib/lfa-headless.sh`) runs a distribution as a background
+  server without a desktop, X11, VNC or PulseAudio. `headless start` keeps a
+  proot login alive (default `exec sleep 2147483647`, or `--command CMD`),
+  runs as the configured user (or `--root`/`--user`), optionally enables and
+  starts the slot's guest sshd (`--ssh`, `--lan`), and stores PID/log/config
+  under `$PREFIX/var/lib/lfa/headless/<name>/` with a `/proc` start-time guard.
+  `status`/`list` support `--json`, `logs` tails the log, `stop` stops only
+  that instance's wrapper and guest sshd, `enable` starts it and writes a
+  separate `~/.termux/boot/lfa-headless-<name>.sh` hook, and `disable`/uninstall
+  remove state. See [docs/HEADLESS.md](docs/HEADLESS.md).
 - Per-instance slots (`lfa slots`, `lib/lfa-slots.sh`): each installed distro
   gets a stable numeric slot under `$PREFIX/var/lib/lfa/instances/` allocated
   with an atomic lock. Slot `N` owns display `:N`, VNC port `5900+N`,

@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `1943` checks with 0 failures. The same suite runs on the
+> The test suite runs `2050` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -455,6 +455,13 @@ as experimental only.
   port with host keys and config under `$PREFIX/var/lib/lfa/instances/<name>.ssh/`.
   It binds `127.0.0.1` by default and only uses `0.0.0.0` with `--lan`;
   Termux's own sshd stays on `8022`. See [docs/SLOTS.md](docs/SLOTS.md).
+- `lfa headless` runs an instance as a background server with no desktop,
+  X11, VNC or PulseAudio: `start -i NAME [--command CMD] [--ssh] [--lan]`
+  keeps a proot login alive, saves settings under
+  `$PREFIX/var/lib/lfa/headless/<name>/`, and can start the slot's opt-in
+  guest sshd. `status`, `list`, `logs`, `stop`, `enable` (a separate
+  Termux:Boot hook) and `disable` manage it. See
+  [docs/HEADLESS.md](docs/HEADLESS.md).
 
 ### Portability and convenience
 
@@ -578,6 +585,7 @@ is accepted.
 | `lfa scratch` | temporary home or rootfs clone sessions: `start`, `list`, `clean` |
 | `lfa slots` | per-instance display `:N`, VNC `5900+N`, Pulse `4712+N`, SSH `2200+N`; `list`, `show`, `clean` |
 | `lfa ssh` | opt-in guest sshd on the instance slot port; `status`, `enable`, `start`, `stop`, `disable`, `--lan` |
+| `lfa headless` | background server without desktop/X11/VNC/Pulse; `start`, `stop`, `status`, `list`, `enable`, `disable`, `logs` |
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
@@ -629,6 +637,8 @@ lfa slots list
 lfa slots show ubuntu
 lfa ssh status -i ubuntu
 lfa ssh enable -i ubuntu
+lfa headless start -i ubuntu --ssh
+lfa headless status -i ubuntu
 lfa appimage add ~/Foo.AppImage
 lfa appimage run Foo
 lfa storage status
@@ -839,6 +849,31 @@ When the instance slot port is occupied by another process, LFA refuses and
 names the port instead of adopting it. An enabled guest sshd starts with
 `start-linux` and stops with `stop-linux`. Full details and limits are in
 [docs/SLOTS.md](docs/SLOTS.md).
+
+### Headless servers
+
+Run a distribution as a background server without starting a desktop, X11,
+VNC or PulseAudio:
+
+```bash
+lfa headless start -i ubuntu                     # keepalive login only
+lfa headless start -i ubuntu --ssh               # + guest sshd on slot port 2201
+lfa headless start -i ubuntu --command "python3 -m http.server 8080"
+lfa headless status -i ubuntu --json
+lfa headless logs -i ubuntu                      # --follow to tail
+lfa headless stop -i ubuntu                      # stops login and guest sshd
+lfa headless enable -i ubuntu --ssh              # start now + Termux:Boot hook
+lfa headless disable -i ubuntu                   # stop and remove hook/state
+```
+
+The default command is `exec sleep 2147483647`, which keeps the proot session
+alive without a GUI; a custom `--command` determines the server lifetime. The
+configured guest user is used unless `--root` or `--user` is passed. State and
+logs live under `$PREFIX/var/lib/lfa/headless/<name>/` (mode `0700`, config and
+PID mode `0600`); `enable` writes a separate `~/.termux/boot/lfa-headless-<name>.sh`
+hook without touching the desktop boot script. `--ssh` reuses the slot guest
+sshd and `--lan` is explicit; Termux's own sshd on `8022` is never changed.
+See [docs/HEADLESS.md](docs/HEADLESS.md).
 
 ### USB devices
 
@@ -2250,7 +2285,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=1943 FAIL=0
+./tests/test-all.sh   # expect: PASS=2050 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

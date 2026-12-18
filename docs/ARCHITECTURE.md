@@ -110,6 +110,15 @@ instance slot SSH port, `127.0.0.1` by default or `0.0.0.0` only with `--lan`.
 Termux's own sshd on `8022` is untouched. `start-linux` starts it only when
 enabled and `stop-linux` stops only that instance's wrapper and sshd.
 
+`lib/lfa-headless.sh` is a separate lifecycle layer on top of the same slot
+and guest-SSH helpers. `lfa headless start` runs a detached `proot-distro
+login` with no display, VNC or PulseAudio argument, records the wrapper PID
+plus its `/proc` start time under `$PREFIX/var/lib/lfa/headless/<instance>/`,
+and optionally starts that slot's guest sshd. Its boot hook is a standalone
+`~/.termux/boot/lfa-headless-<instance>.sh`, so it does not share or rewrite
+the desktop boot script. `stop` signals only the recorded wrapper and guest
+sshd; uninstall removes the same state.
+
 The VNC server runs inside the proot session, which is why the launcher keeps an
 `exec sleep 2147483647` alive: `proot --kill-on-exit` would otherwise reap
 the server when the login command returns. `exec` matters for shutdown: a

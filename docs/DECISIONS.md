@@ -577,3 +577,32 @@ Cost: removing the slot directory resets the mapping on the next run, and an
 old listener on a reallocated port is reported rather than killed. A guest
 sshd lasts only as long as its proot wrapper (so it does not survive a reboot
 or a Termux kill), and `--lan` exposes the guest directly to the network.
+
+## D28: keep headless servers separate from desktop sessions
+
+Decision: a headless server is a detached `proot-distro login` with no display,
+VNC or PulseAudio arguments, started by `lfa headless start`. It uses the
+instance's configured user and a keepalive command by default, accepts a
+custom `--command`, and persists its settings under
+`$PREFIX/var/lib/lfa/headless/<instance>/`. The optional guest sshd reuses
+the slot allocator and remains loopback-bound unless `--ssh --lan` is
+explicit. `enable` writes its own Termux:Boot hook rather than editing the
+desktop boot script, and `disable`/uninstall remove only that instance's
+state.
+
+Why: a CLI-only service should not pay for X11, VNC or PulseAudio, and mixing
+it into `start-linux` would make `stop-linux` stop servers the user wanted to
+keep (or make desktop boot scripts fight headless hooks). Keeping the wrapper
+PID and `/proc` start time prevents a recycled PID from being killed; reusing
+the slot SSH helpers keeps Termux's sshd on `8022` untouched and avoids a
+second port allocation model.
+
+Cost: the command runs inside proot and is not an Android service. If the
+wrapper exits (for example after a crash, Termux kill or reboot), the log
+shows the failure and nothing restarts it except an enabled Termux:Boot hook.
+`lfa headless stop` also stops the instance's guest sshd, matching
+`stop-linux`; use `lfa ssh start` again if only SSH is wanted. Host tests use
+a fake proot-distro and listener, so argument order, PID tracking, state and
+cleanup are verified, while a real long-running guest service depends on the
+guest's packages and Android process limits. A future OOM/memory guard branch
+can watch headless and desktop sessions without changing this lifecycle.
