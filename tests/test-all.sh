@@ -8507,6 +8507,748 @@ check "Y37b test report snapshots" 'Snapshots and migration' "$REPO/docs/TEST-RE
 check "Y37b troubleshooting snapshots" 'lfa snapshot' "$REPO/docs/TROUBLESHOOTING.md"
 check "Y37b troubleshooting section" '9.10' "$REPO/docs/TROUBLESHOOTING.md"
 
+echo "===== Y38: phone-as-server mode (lfa serve) ====="
+fresh_env
+Y38="$T/y38"
+mkdir -p "$Y38" "$Y38/webbin" "$Y38/lowbin"
+export LFA_TEST_SERVE_LOG="$Y38/pd.log"
+export LFA_TEST_WAKE_LOG="$Y38/wake.log"
+export FAKE_SERVE_WEB_PY="$Y38/fake-server.py"
+: > "$LFA_TEST_SERVE_LOG"
+: > "$LFA_TEST_WAKE_LOG"
+cat > "$T/fakebin/proot-distro" <<'FAKEPD38'
+#!/bin/bash
+printf '%s\n' "$*" >> "${LFA_TEST_SERVE_LOG:-/dev/null}"
+echo "FAKE-SERVE-LOG: $*"
+hostdir=""; prev=""
+for a in "$@"; do
+    if [ "$prev" = "--bind" ]; then
+        case "$a" in *:/tmp/lfa-ssh) hostdir="${a%:/tmp/lfa-ssh}" ;; esac
+    fi
+    prev="$a"
+done
+joined=" $* "
+case "$joined" in
+    *"-f /tmp/lfa-ssh/sshd_config"*)
+        [ -n "$hostdir" ] && [ -f "$hostdir/sshd_config" ] || { echo "no config" >&2; exit 1; }
+        port="$(sed -n 's/^Port //p' "$hostdir/sshd_config" | tail -1)"
+        bind="$(sed -n 's/^ListenAddress //p' "$hostdir/sshd_config" | tail -1)"
+        code='
+import os, signal, socket, sys
+hostdir, port, bind = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+pidfile = os.path.join(hostdir, "sshd.pid")
+open(pidfile, "w").write(str(os.getpid()) + "\n")
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind((bind, port))
+s.listen(5)
+def stop(signum, frame):
+    try: os.unlink(pidfile)
+    except OSError: pass
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+signal.signal(signal.SIGINT, stop)
+while True:
+    try:
+        c, _ = s.accept(); c.close()
+    except InterruptedError:
+        pass
+'
+        exec python3 -c "$code" "$hostdir" "$port" "$bind" fake_sshd_marker
+        ;;
+    *"command -v sshd"*) exit 0 ;;
+    *"ssh-keygen"*)
+        mkdir -p "$hostdir"
+        printf 'FAKE-PRIVATE\n' > "$hostdir/ssh_host_ed25519_key"
+        printf 'ssh-ed25519 FAKE\n' > "$hostdir/ssh_host_ed25519_key.pub"
+        exit 0 ;;
+    *"bash -lc"*) exec sleep 300 ;;
+esac
+exit 0
+FAKEPD38
+chmod +x "$T/fakebin/proot-distro"
+cat > "$T/fakebin/termux-wake-lock" <<'FAKEWL38'
+#!/bin/sh
+printf 'lock %s\n' "$*" >> "${LFA_TEST_WAKE_LOG:-$HOME/wake.log}"
+exit 0
+FAKEWL38
+cat > "$T/fakebin/termux-wake-unlock" <<'FAKEWU38'
+#!/bin/sh
+printf 'unlock %s\n' "$*" >> "${LFA_TEST_WAKE_LOG:-$HOME/wake.log}"
+exit 0
+FAKEWU38
+cat > "$T/fakebin/qrencode" <<'FAKEQR38'
+#!/bin/sh
+echo "FAKE-QR: $*"
+exit 0
+FAKEQR38
+chmod +x "$T/fakebin/termux-wake-lock" "$T/fakebin/termux-wake-unlock" "$T/fakebin/qrencode"
+cat > "$Y38/lowbin/termux-battery-status" <<'LOWBAT38'
+#!/bin/sh
+echo '{"percentage":12,"plugged":"UNPLUGGED","status":"DISCHARGING","temperature":46.5}'
+exit 0
+LOWBAT38
+chmod +x "$Y38/lowbin/termux-battery-status"
+cat > "$Y38/fake-server.py" <<'FAKEWEB38'
+import json, os, signal, sys, time
+args = sys.argv[2:]
+opts = {}
+flags = set()
+i = 0
+while i < len(args):
+    a = args[i]
+    if a.startswith("--"):
+        if i + 1 < len(args) and not args[i + 1].startswith("--"):
+            opts[a[2:]] = args[i + 1]
+            i += 2
+        else:
+            flags.add(a[2:])
+            i += 1
+    else:
+        i += 1
+pid = os.getpid()
+bind = opts.get("bind", "127.0.0.1")
+port = opts.get("port", "8765")
+scheme = "https" if opts.get("cert") else "http"
+state = {
+    "pid": pid,
+    "instance": opts.get("instance", ""),
+    "url": f"{scheme}://{bind}:{port}",
+    "started": int(time.time()),
+    "encoder": opts.get("encoder", "x264"),
+    "transport": opts.get("transport", "webcodecs"),
+    "viewers": 0,
+    "view_only": "view-only" in flags,
+    "ws_port": int(opts.get("ws-port", "8766")),
+    "go2rtc_pid": 0,
+}
+if opts.get("pidfile"):
+    open(opts["pidfile"], "w").write(str(pid) + "\n")
+if opts.get("statefile"):
+    tmp = opts["statefile"] + ".tmp"
+    open(tmp, "w").write(json.dumps(state))
+    os.replace(tmp, opts["statefile"])
+def stop(signum, frame):
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+signal.signal(signal.SIGINT, stop)
+while True:
+    time.sleep(1)
+FAKEWEB38
+cat > "$Y38/webbin/python3" <<'FAKEPY38'
+#!/bin/bash
+if [ "$1" = "-c" ]; then
+    case "$2" in
+        *"import websockets"*) exit 0 ;;
+        *"import Xlib"*) exit 1 ;;
+        *) exit 1 ;;
+    esac
+fi
+case "$1" in
+    */server.py)
+        _orig="$1"; shift
+        exec /usr/bin/python3 "$FAKE_SERVE_WEB_PY" "$_orig" "$@"
+        ;;
+esac
+exec /usr/bin/python3 "$@"
+FAKEPY38
+cat > "$Y38/webbin/ffmpeg" <<'FAKEFF38'
+#!/bin/sh
+case "$*" in
+    *-encoders*) printf ' V....D h264_mediacodec fake\n V....D libx264 fake\n' ;;
+    *-devices*) printf ' D....D x11grab fake\n' ;;
+    *) exit 0 ;;
+esac
+FAKEFF38
+cat > "$Y38/webbin/curl" <<'FAKECURL38'
+#!/bin/sh
+exit 0
+FAKECURL38
+chmod +x "$Y38/webbin/python3" "$Y38/webbin/ffmpeg" "$Y38/webbin/curl"
+S38ROOT="$PREFIX/var/lib/proot-distro/containers/serveinst/rootfs"
+mkdir -p "$S38ROOT/etc"
+printf 'DISTRO="ubuntu"\nUSER_NAME="dev"\nDE="none"\nSERVER="none"\n' > "$S38ROOT/etc/termux-linux-manager.conf"
+printf 'root:x:0:0:root:/root:/bin/bash\ndev:x:1000:1000:dev:/home/dev:/bin/bash\n' > "$S38ROOT/etc/passwd"
+S38() { timeout 45 bash "$REPO/install_linux.sh" --cli serve "$@"; }
+S38WEB() { PATH="$Y38/webbin:$PATH" LFA_WEB_SKIP_DISPLAY=1 timeout 45 bash "$REPO/install_linux.sh" --cli serve "$@"; }
+tcp38() { (exec 3<>/dev/tcp/127.0.0.1/"$1") 2>/dev/null; }
+
+# Help, CLI wiring and option discovery.
+S38 help > "$Y38/help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 serve help exit $rc"; }
+check "Y38 help usage" 'Usage: lfa serve' "$Y38/help.log"
+check "Y38 help start" 'start (up)' "$Y38/help.log"
+check "Y38 help ssh" 'ssh [on|off|status]' "$Y38/help.log"
+check "Y38 help web" 'web [on|off|status]' "$Y38/help.log"
+check "Y38 help pair" 'pair [--qr]' "$Y38/help.log"
+check "Y38 help wake" 'wake [on|off|status]' "$Y38/help.log"
+check "Y38 help boot" 'Termux:Boot server hook' "$Y38/help.log"
+check "Y38 help lan opt-in" '0.0.0.0 (explicit opt-in' "$Y38/help.log"
+check "Y38 help wake tool" 'termux-wake-lock' "$Y38/help.log"
+check "Y38 help sshd untouched" "Termux's sshd on 8022" "$Y38/help.log"
+check "Y38 help web display" 'requires a running X display' "$Y38/help.log"
+S38 --help > "$Y38/help2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 serve --help exit $rc"; }
+check "Y38 --help usage" 'phone-as-server mode' "$Y38/help2.log"
+bash "$REPO/install_linux.sh" --cli help > "$Y38/clihelp.log" 2>&1
+check "Y38 CLI help serve" 'serve                    phone-as-server mode: SSH, web desktop, pairing, wake lock' "$Y38/clihelp.log"
+check "Y38 CLI example start" 'lfa serve start -i ubuntu --wake' "$Y38/clihelp.log"
+check "Y38 CLI example ssh" 'lfa serve ssh on -i ubuntu' "$Y38/clihelp.log"
+check "Y38 CLI example pair" 'lfa serve pair -i ubuntu --qr' "$Y38/clihelp.log"
+S38 bogus > "$Y38/bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 unknown command exit $rc"; }
+check "Y38 unknown command" 'Unknown serve command: bogus' "$Y38/bogus.log"
+
+# Initial status is safe and reports defaults.
+S38 status -i serveinst --json > "$Y38/status0.json" 2>"$Y38/status0.err"; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 initial status rc=$rc"; cat "$Y38/status0.err" >&2; }
+if python3 - "$Y38/status0.json" <<'PY38S0'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["instance"] == "serveinst", d
+assert d["headless_running"] is False, d
+assert d["headless_pid"] == 0, d
+assert d["ssh_enabled"] is False, d
+assert d["ssh_running"] is False, d
+assert d["ssh_port"] == 2201, d
+assert d["ssh_bind"] == "127.0.0.1", d
+assert d["ssh_lan"] is False, d
+assert d["web_running"] is False, d
+assert d["wake"] is False, d
+assert d["autostart"] is False, d
+assert d["user"] == "dev", d
+assert "sleep 2147483647" in d["command"], d
+assert d["battery_percentage"] == 77, d
+assert d["battery_temperature"] == 30.0, d
+assert d["charging"] is True, d
+assert d["lan_exposed"] is False, d
+PY38S0
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 initial status JSON"; fi
+S38 status --json > "$Y38/status0-all.json" 2>/dev/null
+if python3 - "$Y38/status0-all.json" <<'PY38SA0'
+import json, sys
+items = json.load(open(sys.argv[1], encoding="utf-8"))
+assert len(items) == 1 and items[0]["instance"] == "serveinst", items
+PY38SA0
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 status all JSON"; fi
+S38 status -i serveinst > "$Y38/status0.txt" 2>&1
+check "Y38 status text instance" 'instance:      serveinst' "$Y38/status0.txt"
+check "Y38 status text headless stopped" 'headless:      stopped' "$Y38/status0.txt"
+check "Y38 status text ssh disabled" 'guest sshd:    disabled, stopped' "$Y38/status0.txt"
+check "Y38 status text wake off" 'wake lock:     off' "$Y38/status0.txt"
+check "Y38 status text battery" 'battery:       77% (CHARGING, PLUGGED_AC, 30.0 C)' "$Y38/status0.txt"
+check "Y38 status text lan none" 'lan exposure:  none' "$Y38/status0.txt"
+S38 ssh status -i serveinst --json > "$Y38/ssh0.json" 2>"$Y38/ssh0.json.err"
+if python3 - "$Y38/ssh0.json" <<'PY38SSH0'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["enabled"] is False and d["running"] is False, d
+assert d["bind"] == "127.0.0.1" and d["port"] == 2201, d
+PY38SSH0
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 ssh initial JSON"; fi
+S38 wake status --json > "$Y38/wake0.json" 2>"$Y38/wake0.json.err"
+if python3 - "$Y38/wake0.json" <<'PY38W0'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["enabled"] is False and d["holders"] == [], d
+assert d["lock_available"] is True and d["unlock_available"] is True, d
+PY38W0
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 wake initial JSON"; fi
+S38 pair -i serveinst > "$Y38/pair0.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 pair disabled exit $rc"; }
+check "Y38 pair disabled hint" 'Guest sshd is not enabled for serveinst' "$Y38/pair0.log"
+check "Y38 pair disabled command" 'lfa serve ssh on -i serveinst' "$Y38/pair0.log"
+S38 ssh on -i nope > "$Y38/missing.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 missing instance exit $rc"; }
+check "Y38 missing instance message" "No installed distribution named 'nope'" "$Y38/missing.log"
+
+# SSH is loopback by default, with explicit --lan opt-in and safe return.
+S38 ssh on -i serveinst > "$Y38/ssh-on.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 ssh on exit $rc"; cat "$Y38/ssh-on.log" >&2; }
+check "Y38 ssh started" 'Guest sshd started for serveinst on port 2201 (bind 127.0.0.1).' "$Y38/ssh-on.log"
+check "Y38 ssh connect hint" 'From this phone: ssh -p 2201 dev@127.0.0.1' "$Y38/ssh-on.log"
+tcp38 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 guest sshd not listening on 2201"; }
+SSHDIR38="$PREFIX/var/lib/lfa/instances/serveinst.ssh"
+check "Y38 ssh config port" 'Port 2201' "$SSHDIR38/sshd_config"
+check "Y38 ssh config loopback" 'ListenAddress 127.0.0.1' "$SSHDIR38/sshd_config"
+[ "$(stat -c %a "$SSHDIR38")" = "700" ] && [ "$(stat -c %a "$SSHDIR38/sshd_config")" = "600" ] && [ "$(stat -c %a "$SSHDIR38/ssh_host_ed25519_key")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 ssh state permissions"; }
+S38 ssh status -i serveinst --json > "$Y38/ssh1.json" 2>"$Y38/ssh1.json.err"
+if python3 - "$Y38/ssh1.json" <<'PY38SSH1'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["enabled"] is True and d["running"] is True, d
+assert d["lan"] is False and d["bind"] == "127.0.0.1", d
+assert d["pid"] > 0, d
+PY38SSH1
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 ssh running JSON"; fi
+S38 pair -i serveinst --json > "$Y38/pair1.json" 2>"$Y38/pair1.json.err"
+if python3 - "$Y38/pair1.json" <<'PY38P1'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["instance"] == "serveinst" and d["enabled"] is True and d["running"] is True, d
+assert d["host"] == "127.0.0.1" and d["port"] == 2201 and d["user"] == "dev", d
+assert d["lan"] is False and d["bind"] == "127.0.0.1", d
+assert d["command"] == "ssh -p 2201 dev@127.0.0.1", d
+assert d["uri"] == "ssh://dev@127.0.0.1:2201", d
+assert d["fingerprint"].startswith("SHA256:"), d
+assert "not a password" in d["auth"] if "auth" in d else True
+assert "loopback" in d["note"], d
+PY38P1
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 pair loopback JSON"; fi
+S38 pair -i serveinst > "$Y38/pair1.txt" 2>&1
+check "Y38 pair fingerprint" 'fingerprint: SHA256:' "$Y38/pair1.txt"
+check "Y38 pair command text" 'command:     ssh -p 2201 dev@127.0.0.1' "$Y38/pair1.txt"
+check "Y38 pair auth note" 'not a password' "$Y38/pair1.txt"
+check "Y38 pair loopback note" 'loopback only' "$Y38/pair1.txt"
+S38 pair -i serveinst --qr > "$Y38/pair-qr.log" 2>&1
+check "Y38 pair QR uses qrencode" 'FAKE-QR: -t ANSIUTF8 ssh -p 2201 dev@127.0.0.1' "$Y38/pair-qr.log"
+S38 ssh on -i serveinst --lan > "$Y38/ssh-lan.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 ssh on --lan exit $rc"; }
+check "Y38 ssh lan bind message" 'bind 0.0.0.0' "$Y38/ssh-lan.log"
+check "Y38 ssh lan warning" 'LAN exposure: guest sshd is bound to 0.0.0.0:2201.' "$Y38/ssh-lan.log"
+check "Y38 ssh lan config" 'ListenAddress 0.0.0.0' "$SSHDIR38/sshd_config"
+tcp38 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 lan sshd not listening"; }
+S38 status -i serveinst --json > "$Y38/status-lan.json" 2>"$Y38/status-lan.json.err"
+if python3 - "$Y38/status-lan.json" <<'PY38SL'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["ssh_lan"] is True and d["ssh_bind"] == "0.0.0.0", d
+assert d["lan_exposed"] is True, d
+PY38SL
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 LAN status JSON"; fi
+S38 status -i serveinst > "$Y38/status-lan.txt" 2>&1
+check "Y38 status LAN line" 'lan exposure:  guest sshd on 0.0.0.0:2201' "$Y38/status-lan.txt"
+check "Y38 status LAN warning" 'guest SSH is bound to 0.0.0.0; use it only on a trusted Wi-Fi' "$Y38/status-lan.txt"
+S38 pair -i serveinst --json > "$Y38/pair-lan.json" 2>"$Y38/pair-lan.json.err"
+if python3 - "$Y38/pair-lan.json" <<'PY38PL'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["lan"] is True and d["bind"] == "0.0.0.0", d
+assert d["host"] != "127.0.0.1", d
+assert "LAN exposed" in d["note"], d
+PY38PL
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 pair LAN JSON"; fi
+S38 ssh on -i serveinst > "$Y38/ssh-loop.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 ssh back to loopback exit $rc"; }
+check "Y38 ssh loopback restored" 'bind 127.0.0.1' "$Y38/ssh-loop.log"
+check "Y38 ssh loopback config" 'ListenAddress 127.0.0.1' "$SSHDIR38/sshd_config"
+S38 status -i serveinst --json > "$Y38/status-loop.json" 2>"$Y38/status-loop.json.err"
+if python3 - "$Y38/status-loop.json" <<'PY38SLP'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["ssh_lan"] is False and d["lan_exposed"] is False, d
+PY38SLP
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 loopback status JSON"; fi
+S38 ssh off -i serveinst > "$Y38/ssh-off.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 ssh off exit $rc"; }
+check "Y38 ssh off output" 'Guest sshd disabled for serveinst' "$Y38/ssh-off.log"
+[ ! -e "$SSHDIR38" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 ssh off left state dir"; }
+! tcp38 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 ssh off left listener"; }
+S38 ssh status -i serveinst --json > "$Y38/ssh-off.json" 2>"$Y38/ssh-off.json.err"
+if python3 - "$Y38/ssh-off.json" <<'PY38SO'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["enabled"] is False and d["running"] is False, d
+PY38SO
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 ssh off JSON"; fi
+
+# Wake lock tracking with multiple holders.
+S38 wake on > "$Y38/wake-on.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 wake on exit $rc"; }
+check "Y38 wake on output" 'Wake lock acquired by lfa serve.' "$Y38/wake-on.log"
+[ "$(wc -l < "$LFA_TEST_WAKE_LOG")" = "1" ] && grep -q '^lock ' "$LFA_TEST_WAKE_LOG" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 wake lock command count"; }
+S38WAKE="$PREFIX/var/lib/lfa/serve/wake.holders"
+[ "$(stat -c %a "$PREFIX/var/lib/lfa/serve")" = "700" ] && [ "$(stat -c %a "$S38WAKE")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 wake state permissions"; }
+check "Y38 wake holder manual" 'manual' "$S38WAKE"
+S38 wake status --json > "$Y38/wake1.json" 2>"$Y38/wake1.json.err"
+if python3 - "$Y38/wake1.json" <<'PY38W1'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["enabled"] is True and d["holders"] == ["manual"], d
+PY38W1
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 wake on JSON"; fi
+S38 wake on > "$Y38/wake-on2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 second wake on exit $rc"; }
+[ "$(wc -l < "$LFA_TEST_WAKE_LOG")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 wake re-add re-locked"; }
+S38 wake status > "$Y38/wake1.txt" 2>&1
+check "Y38 wake text on" 'wake lock:  on' "$Y38/wake1.txt"
+check "Y38 wake text holders" 'holders:    manual' "$Y38/wake1.txt"
+S38 wake off > "$Y38/wake-off.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 wake off exit $rc"; }
+check "Y38 wake off output" 'Wake lock released.' "$Y38/wake-off.log"
+grep -q '^unlock ' "$LFA_TEST_WAKE_LOG" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 wake unlock not called"; }
+[ ! -e "$S38WAKE" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 wake off left state"; }
+S38 wake off > "$Y38/wake-off2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 second wake off exit $rc"; }
+check "Y38 wake off not held" 'Wake lock was not held by lfa serve.' "$Y38/wake-off2.log"
+env PATH=/usr/bin:/bin timeout 20 bash "$REPO/install_linux.sh" --cli serve wake on > "$Y38/wake-missing.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 wake missing tool exit $rc"; }
+check "Y38 wake missing tool" 'termux-wake-lock is not available' "$Y38/wake-missing.log"
+[ ! -e "$S38WAKE" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 failed wake left state"; }
+
+# Start without SSH, logs, and stop.
+S38 start -i serveinst --no-ssh --command 'exec sleep 240' > "$Y38/start-nossh.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 start --no-ssh exit $rc"; cat "$Y38/start-nossh.log" >&2; }
+check "Y38 start no-ssh output" 'Server mode started for serveinst.' "$Y38/start-nossh.log"
+check_absent "Y38 start no-ssh no ssh line" 'Guest sshd port' "$Y38/start-nossh.log"
+grep -qF 'serveinst --user dev --shared-tmp -- bash -lc exec sleep 240' "$LFA_TEST_SERVE_LOG" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 start no-ssh command args"; }
+[ ! -e "$PREFIX/var/lib/lfa/instances/serveinst.ssh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 --no-ssh created ssh state"; }
+! tcp38 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 --no-ssh opened port"; }
+S38PID1="$(awk '{print $1}' "$PREFIX/var/lib/lfa/headless/serveinst/server.pid" 2>/dev/null)"
+[ -n "$S38PID1" ] && kill -0 "$S38PID1" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 headless server not alive"; }
+S38 status -i serveinst --json > "$Y38/status-start1.json" 2>"$Y38/status-start1.json.err"
+if python3 - "$Y38/status-start1.json" "$S38PID1" <<'PY38ST1'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["headless_running"] is True and d["headless_pid"] == int(sys.argv[2]), d
+assert d["ssh_enabled"] is False and d["ssh_running"] is False, d
+assert d["command"] == "exec sleep 240" and d["root"] is False and d["user"] == "dev", d
+assert d["autostart"] is False and d["wake"] is False, d
+PY38ST1
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 start no-ssh JSON"; fi
+S38 status -i serveinst > "$Y38/status-start1.txt" 2>&1
+check "Y38 status running line" "headless:      running (pid $S38PID1)" "$Y38/status-start1.txt"
+check "Y38 status ss hdisabled" 'guest sshd:    disabled, stopped' "$Y38/status-start1.txt"
+S38 logs -i serveinst > "$Y38/logs.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 logs exit $rc"; }
+check "Y38 logs headless header" '=== headless (serveinst):' "$Y38/logs.log"
+check "Y38 logs content" 'FAKE-SERVE-LOG:' "$Y38/logs.log"
+check "Y38 logs ssh header" '=== guest sshd (serveinst):' "$Y38/logs.log"
+check "Y38 logs web header" '=== web desktop (serveinst):' "$Y38/logs.log"
+S38 stop -i serveinst > "$Y38/stop1.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 stop exit $rc"; }
+check "Y38 stop output" 'Server mode stopped for serveinst' "$Y38/stop1.log"
+! kill -0 "$S38PID1" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 stop left headless pid"; }
+[ -s "$PREFIX/var/lib/lfa/headless/serveinst/config" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 stop removed config"; }
+
+# Default start enables guest SSH; --lan and --root are explicit; restart replaces PID.
+S38 start -i serveinst --restart --command 'exec sleep 241' > "$Y38/start-ssh.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 default start exit $rc"; cat "$Y38/start-ssh.log" >&2; }
+check "Y38 default ssh started" 'Guest sshd is on slot port 2201' "$Y38/start-ssh.log"
+check "Y38 default ssh port output" 'Guest sshd port 2201, bind 127.0.0.1.' "$Y38/start-ssh.log"
+check "Y38 default pair hint" 'Pairing details: lfa serve pair -i serveinst' "$Y38/start-ssh.log"
+tcp38 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 default start did not open 2201"; }
+check "Y38 headless config ssh" 'SSH=1' "$PREFIX/var/lib/lfa/headless/serveinst/config"
+check "Y38 headless config lan off" 'LAN=0' "$PREFIX/var/lib/lfa/headless/serveinst/config"
+S38PID2="$(awk '{print $1}' "$PREFIX/var/lib/lfa/headless/serveinst/server.pid" 2>/dev/null)"
+[ -n "$S38PID2" ] && [ "$S38PID2" != "$S38PID1" ] && kill -0 "$S38PID2" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 default start pid"; }
+S38 start -i serveinst --restart --lan --root --command 'python3 -m http.server 8080' > "$Y38/start-lan.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 restart lan/root exit $rc"; cat "$Y38/start-lan.log" >&2; }
+check "Y38 restart lan warning" 'LAN exposure: guest sshd is bound to 0.0.0.0' "$Y38/start-lan.log"
+check "Y38 restart lan ssh config" 'ListenAddress 0.0.0.0' "$SSHDIR38/sshd_config"
+grep -qF 'serveinst --user root --shared-tmp -- bash -lc python3 -m http.server 8080' "$LFA_TEST_SERVE_LOG" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 root/command login args"; }
+S38PID3="$(awk '{print $1}' "$PREFIX/var/lib/lfa/headless/serveinst/server.pid" 2>/dev/null)"
+[ -n "$S38PID3" ] && [ "$S38PID3" != "$S38PID2" ] && ! kill -0 "$S38PID2" 2>/dev/null && kill -0 "$S38PID3" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 restart did not replace headless pid"; }
+S38 status -i serveinst --json > "$Y38/status-lanroot.json" 2>"$Y38/status-lanroot.json.err"
+if python3 - "$Y38/status-lanroot.json" "$S38PID3" <<'PY38SLR'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["headless_running"] is True and d["headless_pid"] == int(sys.argv[2]), d
+assert d["root"] is True and d["user"] == "root", d
+assert d["command"] == "python3 -m http.server 8080", d
+assert d["ssh_enabled"] is True and d["ssh_running"] is True and d["ssh_lan"] is True, d
+assert d["lan_exposed"] is True, d
+PY38SLR
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 LAN/root status JSON"; fi
+S38 status -i serveinst > "$Y38/status-lanroot.txt" 2>&1
+check "Y38 root status text" 'user:          root' "$Y38/status-lanroot.txt"
+check "Y38 command status text" 'command:       python3 -m http.server 8080' "$Y38/status-lanroot.txt"
+check "Y38 lan warning status text" 'guest SSH is bound to 0.0.0.0; use it only on a trusted Wi-Fi' "$Y38/status-lanroot.txt"
+S38 start -i serveinst --restart --command 'exec sleep 242' > "$Y38/start-nolan.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 restart loopback exit $rc"; }
+check_absent "Y38 default restart not LAN exposed" 'LAN exposure' "$Y38/start-nolan.log"
+check "Y38 default restart ssh loopback" 'ListenAddress 127.0.0.1' "$SSHDIR38/sshd_config"
+S38 status -i serveinst --json > "$Y38/status-nolan.json" 2>"$Y38/status-nolan.json.err"
+if python3 - "$Y38/status-nolan.json" <<'PY38SNL'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["ssh_lan"] is False and d["lan_exposed"] is False, d
+assert d["root"] is False and d["user"] == "dev", d
+PY38SNL
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 loopback restart JSON"; fi
+S38 stop -i serveinst > "$Y38/stop2.log" 2>&1
+check "Y38 stop stops ssh" 'Server mode stopped for serveinst' "$Y38/stop2.log"
+! tcp38 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 stop left ssh listener"; }
+S38 status -i serveinst --json > "$Y38/status-stopped.json" 2>"$Y38/status-stopped.json.err"
+if python3 - "$Y38/status-stopped.json" <<'PY38SSTOP'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["headless_running"] is False and d["ssh_running"] is False, d
+assert d["ssh_enabled"] is True, d
+PY38SSTOP
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 stopped status JSON"; fi
+
+# Low battery and thermal hints are read-only and reflected in JSON/text.
+PATH="$Y38/lowbin:$PATH" S38 status -i serveinst > "$Y38/status-low.log" 2>&1
+check "Y38 low battery text" 'battery:       12% (DISCHARGING, UNPLUGGED, 46.5 C)' "$Y38/status-low.log"
+check "Y38 low battery warning" 'battery is low (12%); plug in before a long server session.' "$Y38/status-low.log"
+check "Y38 hot battery warning" 'battery temperature is 46.5 C; Android may throttle or stop background work.' "$Y38/status-low.log"
+PATH="$Y38/lowbin:$PATH" S38 status -i serveinst --json > "$Y38/status-low.json" 2>"$Y38/status-low.json.err"
+if python3 - "$Y38/status-low.json" <<'PY38LOW'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["battery_percentage"] == 12 and d["battery_temperature"] == 46.5, d
+assert d["battery_status"] == "DISCHARGING" and d["battery_plugged"] == "UNPLUGGED", d
+assert d["charging"] is False, d
+PY38LOW
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 low battery JSON"; fi
+
+# Web desktop share wrapping, status, stop, and option pass-through.
+S38WEB web on -i serveinst --bind 127.0.0.1 --port 8790 --http --view-only > "$Y38/web-on.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 web on exit $rc"; cat "$Y38/web-on.log" >&2; }
+check "Y38 web on output" 'Linux for Android - web desktop' "$Y38/web-on.log"
+check "Y38 web on URL" 'URL:      http://127.0.0.1:8790' "$Y38/web-on.log"
+check "Y38 web on detached" 'Running in the background' "$Y38/web-on.log"
+check "Y38 web on LAN warning" 'Web desktop is reachable on the LAN with its one-time passcode.' "$Y38/web-on.log"
+if grep -Eq '^Passcode: [A-Z0-9]{8}$' "$Y38/web-on.log"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 web on passcode line"; fi
+WEBSTATE38="$PREFIX/var/lib/lfa-web/serveinst.json"
+if python3 - "$WEBSTATE38" <<'PY38WEBST'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["instance"] == "serveinst", d
+assert d["url"] == "http://127.0.0.1:8790", d
+assert d["encoder"] == "mediacodec", d
+assert d["transport"] == "webcodecs", d
+assert d["view_only"] is True, d
+assert d["pid"] > 0, d
+PY38WEBST
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 web fake server state"; fi
+S38WEB web status -i serveinst --json > "$Y38/web-status.json" 2>"$Y38/web-status.json.err"
+if python3 - "$Y38/web-status.json" <<'PY38WS'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["running"] is True and d["pid"] > 0, d
+assert d["url"] == "http://127.0.0.1:8790", d
+assert d["encoder"] == "mediacodec" and d["transport"] == "webcodecs", d
+assert d["viewers"] == 0, d
+PY38WS
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 web status JSON"; fi
+S38WEB web status -i serveinst > "$Y38/web-status.txt" 2>&1
+check "Y38 web status text" 'web:        running' "$Y38/web-status.txt"
+check "Y38 web status url" 'url:        http://127.0.0.1:8790' "$Y38/web-status.txt"
+check "Y38 web status hidden" 'passcode:   hidden' "$Y38/web-status.txt"
+check "Y38 web status warning" 'reachable on the LAN' "$Y38/web-status.txt"
+S38WEB status -i serveinst --json > "$Y38/status-web.json" 2>"$Y38/status-web.json.err"
+if python3 - "$Y38/status-web.json" <<'PY38SW'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["web_running"] is True and d["web_url"] == "http://127.0.0.1:8790", d
+assert d["lan_exposed"] is True, d
+PY38SW
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 status with web JSON"; fi
+S38WEB status -i serveinst > "$Y38/status-web.txt" 2>&1
+check "Y38 status web desktop line" 'web desktop:   running' "$Y38/status-web.txt"
+check "Y38 status web url line" 'web url:       http://127.0.0.1:8790' "$Y38/status-web.txt"
+check "Y38 status web LAN line" 'lan exposure:  web desktop at http://127.0.0.1:8790' "$Y38/status-web.txt"
+W38PID="$(python3 - "$Y38/web-status.json" <<'PY'
+import json,sys
+print(json.load(open(sys.argv[1]))["pid"])
+PY
+)"
+S38WEB web on -i serveinst --bind 127.0.0.1 --port 8790 --http > "$Y38/web-on2.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 second web on exit $rc"; }
+check "Y38 web already running" 'already has a web desktop' "$Y38/web-on2.log"
+S38WEB web on -i serveinst --bind 127.0.0.1 --port 0 --http > "$Y38/web-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 bad web port exit $rc"; }
+check "Y38 bad web port message" '--port is out of range' "$Y38/web-bad.log"
+S38WEB stop -i serveinst > "$Y38/web-serve-stop.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 serve stop with web exit $rc"; }
+check "Y38 serve stop output web" 'Server mode stopped for serveinst' "$Y38/web-serve-stop.log"
+! kill -0 "$W38PID" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 serve stop left web server"; }
+[ ! -e "$WEBSTATE38" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 serve stop left web state"; }
+S38WEB web status -i serveinst --json > "$Y38/web-after-stop.json" 2>"$Y38/web-after-stop.json.err"
+if python3 - "$Y38/web-after-stop.json" <<'PY38WAS'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["running"] is False and d["pid"] == 0, d
+PY38WAS
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 web stopped JSON"; fi
+S38WEB web on -i serveinst --bind 127.0.0.1 --port 8791 --http > "$Y38/web-on3.log" 2>&1
+W38PID2=""
+for _w38i in $(seq 1 30); do
+    W38PID2="$(python3 - "$PREFIX/var/lib/lfa-web/serveinst.json" <<'PY' 2>/dev/null || true
+import json,sys
+print(json.load(open(sys.argv[1]))["pid"])
+PY
+)"
+    [ -n "$W38PID2" ] && break
+    sleep 0.1
+done
+S38WEB web off -i serveinst > "$Y38/web-off.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 web off exit $rc"; }
+check "Y38 web off output" 'web desktop stopped' "$Y38/web-off.log"
+[ -n "$W38PID2" ] && ! kill -0 "$W38PID2" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 web off left server"; }
+[ ! -e "$WEBSTATE38" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 web off left state"; }
+S38WEB web status -i serveinst > "$Y38/web-off-status.log" 2>&1
+check "Y38 web off status stopped" 'web desktop is not running' "$Y38/web-off-status.log"
+
+# Boot hook, serve + manual wake holders, stop/disable cleanup.
+: > "$LFA_TEST_WAKE_LOG"
+HOOK38="$HOME/.termux/boot/lfa-headless-serveinst.sh"
+S38 enable -i serveinst --wake --command 'exec sleep 377' > "$Y38/enable.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 enable exit $rc"; cat "$Y38/enable.log" >&2; }
+check "Y38 enable output" 'Server mode enabled for serveinst' "$Y38/enable.log"
+check "Y38 enable hook path" "boot hook: $HOOK38" "$Y38/enable.log"
+check "Y38 enable wake output" 'Wake lock held by lfa serve' "$Y38/enable.log"
+[ -x "$HOOK38" ] && [ "$(stat -c %a "$HOOK38")" = "700" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 boot hook missing/mode"; }
+check "Y38 hook wake lock" 'termux-wake-lock' "$HOOK38"
+check "Y38 hook headless start" 'headless start -i "serveinst"' "$HOOK38"
+tcp38 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 enable did not start ssh"; }
+S38 status -i serveinst --json > "$Y38/status-enable.json" 2>"$Y38/status-enable.json.err"
+if python3 - "$Y38/status-enable.json" <<'PY38SE'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["headless_running"] is True and d["ssh_running"] is True, d
+assert d["autostart"] is True and d["hook"].endswith("lfa-headless-serveinst.sh"), d
+assert d["wake"] is True and d["wake_holders"] == ["serve:serveinst"], d
+assert d["command"] == "exec sleep 377", d
+PY38SE
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 enable status JSON"; fi
+S38 wake on > "$Y38/wake-manual.log" 2>&1
+[ "$(grep -c '^lock ' "$LFA_TEST_WAKE_LOG")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 adding manual holder re-locked"; }
+S38 wake status --json > "$Y38/wake-two.json" 2>"$Y38/wake-two.json.err"
+if python3 - "$Y38/wake-two.json" <<'PY38WT'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["enabled"] is True and sorted(d["holders"]) == ["manual", "serve:serveinst"], d
+PY38WT
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 two wake holders JSON"; fi
+S38 stop -i serveinst > "$Y38/stop-enable.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 stop enable exit $rc"; }
+check "Y38 stop with hook output" 'Server mode stopped for serveinst' "$Y38/stop-enable.log"
+! tcp38 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 stop with hook left ssh"; }
+[ -x "$HOOK38" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 stop removed boot hook"; }
+! grep -q '^unlock ' "$LFA_TEST_WAKE_LOG" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 stop unlocked manual holder"; }
+S38 wake status --json > "$Y38/wake-after-stop.json" 2>"$Y38/wake-after-stop.json.err"
+if python3 - "$Y38/wake-after-stop.json" <<'PY38WAS2'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["enabled"] is True and d["holders"] == ["manual"], d
+PY38WAS2
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 manual holder preserved after stop"; fi
+S38 disable -i serveinst > "$Y38/disable.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 disable exit $rc"; }
+check "Y38 disable output" 'Server mode disabled for serveinst' "$Y38/disable.log"
+[ ! -e "$HOOK38" ] && [ ! -e "$PREFIX/var/lib/lfa/headless/serveinst" ] && [ ! -e "$SSHDIR38" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 disable left state"; }
+S38 wake status --json > "$Y38/wake-after-disable.json" 2>"$Y38/wake-after-disable.json.err"
+if python3 - "$Y38/wake-after-disable.json" <<'PY38WAD'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["enabled"] is True and d["holders"] == ["manual"], d
+PY38WAD
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 disable released manual holder"; fi
+S38 wake off > "$Y38/wake-off3.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 wake off3 exit $rc"; }
+grep -q '^unlock ' "$LFA_TEST_WAKE_LOG" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 wake off3 did not unlock"; }
+
+# enable --no-start writes the hook/config; a later headless start reuses it.
+S38 enable -i serveinst --no-start --command 'exec sleep 388' > "$Y38/enable-nostart.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 enable --no-start exit $rc"; }
+check "Y38 enable no-start message" 'Headless boot hook enabled for serveinst (not started yet).' "$Y38/enable-nostart.log"
+check "Y38 enable no-start wrapper" 'Server mode enabled for serveinst' "$Y38/enable-nostart.log"
+[ -x "$HOOK38" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 no-start missing hook"; }
+[ ! -e "$PREFIX/var/lib/lfa/headless/serveinst/server.pid" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 --no-start launched server"; }
+! tcp38 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 --no-start opened ssh"; }
+if [ "$(sed -n 's/^COMMAND_B64=//p' "$PREFIX/var/lib/lfa/headless/serveinst/config" 2>/dev/null | base64 -d 2>/dev/null)" = "exec sleep 388" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 no-start saved command not encoded"; fi
+timeout 45 bash "$REPO/install_linux.sh" --cli headless start -i serveinst > "$Y38/headless-saved.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 saved headless start exit $rc"; cat "$Y38/headless-saved.log" >&2; }
+grep -qF 'serveinst --user dev --shared-tmp -- bash -lc exec sleep 388' "$LFA_TEST_SERVE_LOG" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 saved command not reused"; }
+tcp38 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 saved SSH preference not reused"; }
+S38 disable -i serveinst > "$Y38/disable-nostart.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 disable after saved start exit $rc"; }
+[ ! -e "$HOOK38" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 disable2 left hook"; }
+
+# Multiple instances: selection refusal and --all stop/disable.
+S38ALLROOT="$PREFIX/var/lib/proot-distro/containers/serveall/rootfs"
+mkdir -p "$S38ALLROOT/etc"
+printf 'DISTRO="debian"\nUSER_NAME="tester"\nDE="none"\nSERVER="none"\n' > "$S38ALLROOT/etc/termux-linux-manager.conf"
+printf 'root:x:0:0:root:/root:/bin/bash\ntester:x:1001:1001:tester:/home/tester:/bin/bash\n' > "$S38ALLROOT/etc/passwd"
+S38 status --json > "$Y38/status-two.json" 2>"$Y38/status-two.json.err"
+if python3 - "$Y38/status-two.json" <<'PY38TWO'
+import json, sys
+items = json.load(open(sys.argv[1], encoding="utf-8"))
+assert len(items) == 2, items
+assert sorted(x["instance"] for x in items) == ["serveall", "serveinst"], items
+PY38TWO
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y38 two-instance status JSON"; fi
+cp "$Y38/status0.json" "$Y38/status-single.json"
+S38 ssh on > "$Y38/multi-pick.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 multiple instance pick exit $rc"; }
+check "Y38 multiple pick refused" 'Multiple distributions installed. Choose one with -i NAME' "$Y38/multi-pick.log"
+S38 start -i serveinst --command 'exec sleep 391' > "$Y38/start-all1.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 start serveinst all exit $rc"; }
+S38 start -i serveall --no-ssh --command 'exec sleep 392' > "$Y38/start-all2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 start serveall all exit $rc"; }
+S38 stop --all > "$Y38/stop-all.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 stop --all exit $rc"; }
+check "Y38 stop all serveinst" 'Server mode stopped for serveinst' "$Y38/stop-all.log"
+check "Y38 stop all serveall" 'Server mode stopped for serveall' "$Y38/stop-all.log"
+[ ! -e "$PREFIX/var/lib/lfa/headless/serveinst/server.pid" ] && [ ! -e "$PREFIX/var/lib/lfa/headless/serveall/server.pid" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 stop --all left pids"; }
+S38 disable --all > "$Y38/disable-all.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 disable --all exit $rc"; }
+check "Y38 disable all serveinst" 'Server mode disabled for serveinst' "$Y38/disable-all.log"
+check "Y38 disable all serveall" 'Server mode disabled for serveall' "$Y38/disable-all.log"
+[ ! -e "$PREFIX/var/lib/lfa/headless/serveinst" ] && [ ! -e "$PREFIX/var/lib/lfa/headless/serveall" ] && [ ! -e "$SSHDIR38" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 disable --all left state"; }
+S38 stop --all -i serveinst > "$Y38/stop-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 stop --all with -i exit $rc"; }
+check "Y38 stop --all with -i refused" '--all and -i cannot be used together' "$Y38/stop-bad.log"
+
+# Validation errors.
+S38 start -i serveinst --lan --no-ssh > "$Y38/err-lan-nossh.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 --lan --no-ssh exit $rc"; }
+check "Y38 --lan --no-ssh message" '--lan requires SSH' "$Y38/err-lan-nossh.log"
+S38 start -i serveinst --user 'Bad!' > "$Y38/err-user.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 bad user exit $rc"; }
+check "Y38 bad user message" 'Invalid guest user: Bad!' "$Y38/err-user.log"
+S38 start -i serveinst --command '' > "$Y38/err-cmd.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 empty command exit $rc"; }
+check "Y38 empty command message" '--command needs a non-empty command' "$Y38/err-cmd.log"
+S38 wake bogus > "$Y38/err-wake.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 bad wake option exit $rc"; }
+check "Y38 bad wake option" 'Unknown serve wake option: bogus' "$Y38/err-wake.log"
+S38 status -i nope > "$Y38/err-nope.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 status missing instance exit $rc"; }
+
+# Cleanup and module checks.
+S38 disable --all >/dev/null 2>&1 || true
+S38 wake off >/dev/null 2>&1 || true
+rm -rf "$PREFIX/var/lib/proot-distro/containers/serveinst" "$PREFIX/var/lib/proot-distro/containers/serveall" 2>/dev/null || true
+[ ! -e "$S38WAKE" ] && [ ! -e "$HOOK38" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 cleanup left wake/hook state"; }
+bash -n "$REPO/lib/lfa-serve.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 serve module syntax"; }
+check "Y38 runtime copy" 'cp -f "$LFA_DIR/lib/lfa-serve.sh" "$PREFIX/bin/lfa-serve.sh"' "$REPO/install_linux.sh"
+check "Y38 CLI dispatch" 'serve) lfa_serve_cmd "$@"' "$REPO/install_linux.sh"
+check "Y38 module source" 'lib/lfa-serve.sh' "$REPO/install_linux.sh"
+
+echo "===== Y38b: server mode documentation ====="
+[ -s "$REPO/docs/SERVE.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38b serve guide missing"; }
+check "Y38b guide start" 'lfa serve start' "$REPO/docs/SERVE.md"
+check "Y38b guide stop" 'lfa serve stop' "$REPO/docs/SERVE.md"
+check "Y38b guide pair" 'lfa serve pair' "$REPO/docs/SERVE.md"
+check "Y38b guide wake" 'lfa serve wake' "$REPO/docs/SERVE.md"
+check "Y38b guide web" 'lfa serve web' "$REPO/docs/SERVE.md"
+check "Y38b guide loopback default" '127.0.0.1' "$REPO/docs/SERVE.md"
+check "Y38b guide lan opt-in" '0.0.0.0' "$REPO/docs/SERVE.md"
+check "Y38b guide wake holders" 'wake.holders' "$REPO/docs/SERVE.md"
+check "Y38b guide battery" 'termux-battery-status' "$REPO/docs/SERVE.md"
+check "Y38b guide boot hook" 'lfa-headless-<instance>.sh' "$REPO/docs/SERVE.md"
+check "Y38b guide QR command only" 'carries only the connection' "$REPO/docs/SERVE.md"
+check "Y38b guide no desktop start" 'does not start a desktop' "$REPO/docs/SERVE.md"
+check "Y38b guide Termux sshd untouched" '8022' "$REPO/docs/SERVE.md"
+check "Y38b guide permissions" '0700' "$REPO/docs/SERVE.md"
+check "Y38b guide limits" 'Security and honest limits' "$REPO/docs/SERVE.md"
+check "Y38b README link" 'docs/SERVE.md' "$REPO/README.md"
+check "Y38b README serve" 'lfa serve' "$REPO/README.md"
+check "Y38b README wake" 'lfa serve wake status --json' "$REPO/README.md"
+check "Y38b docs index" 'SERVE.md' "$REPO/docs/README.md"
+check "Y38b architecture module" 'lfa-serve.sh' "$REPO/docs/ARCHITECTURE.md"
+check "Y38b architecture holders" 'wake.holders' "$REPO/docs/ARCHITECTURE.md"
+check "Y38b decisions serve" 'D37' "$REPO/docs/DECISIONS.md"
+check "Y38b changelog serve" 'lfa serve' "$REPO/CHANGELOG.md"
+check "Y38b test report serve" 'Serve mode' "$REPO/docs/TEST-REPORT.md"
+check "Y38b troubleshooting serve" 'lfa serve' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y38b troubleshooting section" '9.11' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y38b incompatible serve" 'lfa serve' "$REPO/docs/INCOMPATIBLE.md"
+
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
 grep -qF 'docs/TROUBLESHOOTING.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z README does not link the troubleshooting guide"; }

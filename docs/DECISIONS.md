@@ -853,3 +853,40 @@ untrusted archives. Default compression depends on the device; zstd archives
 require `zstd` to verify or restore. Restore/import replaces the whole rootfs
 rather than merging, and busy detection is best-effort via LFA state files
 and `/proc` command lines.
+
+## D37: Server mode orchestrates existing headless, slot-SSH and web resources
+
+Decision: `lfa serve` (`lib/lfa-serve.sh`) is an orchestration layer over
+`lfa headless`, the slot guest sshd (`lfa-slots.sh`) and `lfa web`; it does
+not copy their configuration. `serve start` saves SSH/LAN/root/user/command
+into the headless config, ensures the slot sshd config with loopback
+(`127.0.0.1`) as the default on every start and `--lan` (`0.0.0.0`) only as an
+explicit warned opt-in, starts the keepalive login (no desktop/X11/VNC/Pulse)
+and only optionally requests a wake lock. `serve stop` stops the headless
+server, that instance's guest sshd and web share while keeping SSH config/keys
+and the boot hook; `serve disable` removes them. `serve enable` reuses the
+single headless boot hook `~/.termux/boot/lfa-headless-<instance>.sh`.
+Pairing prints the host-key fingerprint and optionally renders only the SSH
+command as a QR; it never embeds or stores a password. The only new state is
+the wake-lock holder list `$PREFIX/var/lib/lfa/serve/wake.holders` (0700
+directory, 0600 file) with `serve:<instance>` and `manual` tokens, so stopping
+one instance cannot drop a manual hold and only the first/last holder calls
+`termux-wake-lock`/`termux-wake-unlock`. `status` includes read-only
+`termux-battery-status` hints (low battery, 45 C) and `lan_exposed` flags for
+an `0.0.0.0` sshd or a running LAN-reachable web share. Termux's own sshd on
+`8022` is never changed.
+
+Why: the pieces needed for a phone server already exist as tested headless,
+slot and web features. Reusing them avoids a second lifecycle, duplicate
+state or new daemon; loopback-by-default plus explicit `--lan` and loud
+warnings prevent accidental LAN exposure; explicit wake-lock holders avoid
+the common bug of a stop unlocking another consumer's lock; an honest QR
+(command only) avoids pretending a password is carried insecurely in a QR
+image.
+
+Cost: `serve start` defaults SSH on (unlike raw headless, which is opt-in),
+and `serve web` requires an already running display. The guest sshd has no
+firewall/allowlist/rate limiting and the web share is LAN-reachable while
+running; users must stop sharing on untrusted networks. Wake lock, battery
+and thermal hints require Termux tools and are best-effort read-only; QR
+output requires `qrencode`. Busy/process state is sampled, not atomic.

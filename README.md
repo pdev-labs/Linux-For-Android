@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `3113` checks with 0 failures. The same suite runs on the
+> The test suite runs `3369` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -484,6 +484,15 @@ as experimental only.
   refused; restoring or replacing an existing rootfs first saves a
   pre-restore snapshot (`--no-pre-restore` skips). See
   [docs/SNAPSHOTS.md](docs/SNAPSHOTS.md).
+- `lfa serve` runs an instance as a phone-as-server: a headless keepalive
+  login plus opt-in guest sshd on the slot port (loopback `127.0.0.1` by
+  default; `--lan` is explicit and warned), the existing `lfa web` desktop
+  share (requires a running display and is LAN-reachable), pairing details
+  and host-key fingerprint (`pair --qr` needs `qrencode`), explicit wake-lock
+  holders, read-only battery/thermal hints, and the headless Termux:Boot
+  hook. `start`/`stop`/`status`/`ssh`/`web`/`pair`/`wake`/`enable`/`disable`/
+  `logs` manage it without touching Termux's sshd on `8022`. See
+  [docs/SERVE.md](docs/SERVE.md).
 - `lfa tailscale` is a temporary-only Tailscale userspace spike under
   `$PREFIX/tmp/lfa-tailscale-test`: `spike` downloads the Termux/Android build
   (`bropines/tailscale-termux-cli` release binaries), verifies both against
@@ -653,6 +662,7 @@ is accepted.
 | `lfa memguard` | sample free RAM, warn on low/critical memory, and optionally stop headless servers; `status`, `check`, `start`, `stop`, `disable`, `logs` |
 | `lfa bundle` | portable instance bundles with manifest and checksums: `create`, `info`, `verify`, `restore` |
 | `lfa snapshot` / `lfa migrate` | full rootfs snapshots with manifest/checksums, pre-restore rollback safety, and portable migration export/import |
+| `lfa serve` | phone-as-server mode: headless keepalive, opt-in guest sshd (loopback default or explicit `--lan`), web desktop share, pairing/QR, wake lock, battery/thermal hints, boot hook |
 | `lfa tailscale` | temporary userspace Tailscale spike (Termux build + SHA-256 verify), start/stop, login and `serve` passthrough under `$PREFIX/tmp/lfa-tailscale-test` |
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
@@ -727,6 +737,9 @@ lfa snapshot list -i ubuntu --json
 lfa snapshot restore -i ubuntu before-upgrade
 lfa migrate export -i ubuntu -o ~/storage/downloads/ubuntu.lfa-migrate.tar.gz
 lfa migrate import ~/storage/downloads/ubuntu.lfa-migrate.tar.gz -i ubuntu-copy
+lfa serve start -i ubuntu --wake
+lfa serve pair -i ubuntu --qr
+lfa serve status -i ubuntu --json
 lfa tailscale spike
 lfa tailscale status
 lfa tailscale serve --bg http://127.0.0.1:8080
@@ -1051,6 +1064,40 @@ failure; migration import removes old target slot/headless state on
 replacement and restores preferences under the target name without copying
 slots, boot hooks, PID/log state or LFA guest-SSH state. See
 [docs/SNAPSHOTS.md](docs/SNAPSHOTS.md).
+
+### Phone-as-server mode
+
+Run a distribution as a background server and connect to it from a terminal
+or browser:
+
+```bash
+lfa serve start -i ubuntu                      # keepalive + loopback guest sshd
+lfa serve start -i ubuntu --no-ssh --command 'python3 -m http.server 8080'
+lfa serve ssh on -i ubuntu                     # loopback 127.0.0.1:2201
+lfa serve ssh on -i ubuntu --lan               # explicit LAN bind, warned
+lfa serve pair -i ubuntu --qr                  # command, fingerprint, QR
+lfa serve web on -i ubuntu                     # existing lfa web share, needs display
+lfa serve wake status --json
+lfa serve status -i ubuntu --json
+lfa serve enable -i ubuntu --wake              # boot hook + start now
+lfa serve logs -i ubuntu --follow
+lfa serve stop -i ubuntu
+lfa serve disable -i ubuntu                    # remove state, keys and boot hook
+```
+
+`lfa serve` composes the existing headless, slot/guest-SSH and web modules
+instead of copying their state. Guest SSH inherits the slot port (`2201` for
+slot 1), host keys/config under `$PREFIX/var/lib/lfa/instances/<name>.ssh`
+and `127.0.0.1` default bind; `--lan` binds `0.0.0.0` and prints a warning.
+The web share delegates to `lfa web start --detach`, requires an already
+running X display, prints the one-time passcode (never stored) and is
+LAN-reachable while running. Pairing prints the host-key fingerprint; the QR
+carries only the SSH command, not a password. Wake-lock holders live in
+`$PREFIX/var/lib/lfa/serve/wake.holders` (0700/0600) so stopping one instance
+does not release a manual hold. Status adds read-only battery/thermal hints
+from `termux-battery-status` (low battery and 45 C warnings). The boot hook
+is the headless `~/.termux/boot/lfa-headless-<name>.sh`, and Termux's own
+sshd on `8022` is never changed. See [docs/SERVE.md](docs/SERVE.md).
 
 ### Tailscale userspace spike (temporary)
 
@@ -2587,7 +2634,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=3113 FAIL=0
+./tests/test-all.sh   # expect: PASS=3369 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

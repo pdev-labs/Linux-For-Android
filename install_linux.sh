@@ -155,6 +155,13 @@ if [ -f "$LFA_DIR/lib/lfa-snapshots.sh" ]; then
     . "$LFA_DIR/lib/lfa-snapshots.sh"
 fi
 
+# Phone-as-server mode (`lfa serve`). Definitions only; composes headless
+# servers, the opt-in guest sshd, the web desktop share and wake-lock state.
+if [ -f "$LFA_DIR/lib/lfa-serve.sh" ]; then
+    # shellcheck source=lib/lfa-serve.sh
+    . "$LFA_DIR/lib/lfa-serve.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1711,6 +1718,7 @@ Usage: lfa <command> [options]
   bundle                   portable instance bundles: create, info, verify, restore
   snapshot                 full instance snapshots with rollback safety
   migrate                  move an instance between phones (export/import)
+  serve                    phone-as-server mode: SSH, web desktop, pairing, wake lock
   tailscale                temporary userspace Tailscale spike and serve helper
   storage                  Android shared storage: status, repair, run helpers
   web                      share the desktop with a browser on the LAN
@@ -1824,6 +1832,12 @@ Examples:
   lfa migrate export -i ubuntu -o ~/ubuntu.lfa-migrate.tar.gz
   lfa migrate verify ~/ubuntu.lfa-migrate.tar.gz
   lfa migrate import ~/ubuntu.lfa-migrate.tar.gz -i ubuntu-copy
+  lfa serve start -i ubuntu --wake
+  lfa serve ssh on -i ubuntu
+  lfa serve web on -i ubuntu
+  lfa serve pair -i ubuntu --qr
+  lfa serve status -i ubuntu --json
+  lfa serve wake status
   lfa tailscale spike
   lfa tailscale status
   lfa tailscale serve --bg http://127.0.0.1:8080
@@ -7626,6 +7640,7 @@ lfa_cli() {
             bundle) lfa_bundle_usage ;;
             snapshot) lfa_snapshot_usage ;;
             migrate) lfa_migrate_usage ;;
+            serve) lfa_serve_usage ;;
             tailscale) lfa_tailscale_usage ;;
             *) lfa_cli_usage ;;
         esac
@@ -7786,6 +7801,7 @@ lfa_cli() {
         bundle) lfa_bundle_cmd "$@" ;;
         snapshot) lfa_snapshot_cmd "$@" ;;
         migrate) lfa_migrate_cmd "$@" ;;
+        serve) lfa_serve_cmd "$@" ;;
         tailscale) lfa_tailscale_cmd "$@" ;;
         appimage|app) lfa_cli_appimage "$@" ;;
         storage) lfa_cli_storage "$@" ;;
@@ -10196,6 +10212,10 @@ EOF
     if [ -f "$LFA_DIR/lib/lfa-snapshots.sh" ]; then
         cp -f "$LFA_DIR/lib/lfa-snapshots.sh" "$PREFIX/bin/lfa-snapshots.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-snapshots.sh" 2>/dev/null || true
+    fi
+    if [ -f "$LFA_DIR/lib/lfa-serve.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-serve.sh" "$PREFIX/bin/lfa-serve.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-serve.sh" 2>/dev/null || true
     fi
     for _lfa_arch in aarch64 x86_64 arm; do
         for _lfa_kind in "copyup-$_lfa_arch-glibc.so" "clone-$_lfa_arch-bionic"; do

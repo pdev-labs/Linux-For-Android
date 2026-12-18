@@ -26,6 +26,7 @@ Start here to understand the project rather than install it.
 | [MEMGUARD.md](MEMGUARD.md) | Memory guardian: polling `/proc/meminfo`, thresholds, notifications, and opt-in headless relief |
 | [BUNDLE.md](BUNDLE.md) | Portable instance bundles: create/info/verify/restore, manifest, checksums, and safe replacement |
 | [SNAPSHOTS.md](SNAPSHOTS.md) | Local snapshots and portable migration: create/list/verify/restore/delete, export/verify/import, manifest/checksums, exclusions, pre-restore safety, space checks, and limits |
+| [SERVE.md](SERVE.md) | Phone-as-server mode: headless keepalive, opt-in guest sshd, pairing/QR and fingerprint, web desktop share, wake-lock holders, battery/thermal hints, boot hook, and limits |
 | [TAILSCALE.md](TAILSCALE.md) | Temporary Tailscale userspace spike (Termux/Android build, SHA-256 verify, isolated temp env), serve passthrough, and limits |
 | [ADB.md](ADB.md) | Phone as its own adb host: Wireless debugging, the guest adb client, limits, and recovery |
 | [issues.md](../issues.md) | Every known defect and limitation, with severity and status |

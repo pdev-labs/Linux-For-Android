@@ -157,6 +157,22 @@ uses move-aside extraction with rollback on failure. Migration `import`
 applies the same safety to a target name and removes old target slot/headless
 state after a successful replacement.
 
+`lib/lfa-serve.sh` is the phone-as-server orchestration layer. It adds no
+daemon or parallel configuration: `serve start` saves SSH/LAN/root/user/
+command choices into the headless config, ensures the slot guest-SSH config
+(loopback unless `--lan`), starts the headless keepalive, and optionally
+records a `serve:<instance>` wake-lock holder. `serve ssh` and `serve web`
+wrap the slot guest-sshd and web-share helpers; `serve pair` reads the guest
+host key with `ssh-keygen -lf` and renders only the SSH command as a QR with
+`qrencode`; `serve wake` stores holders in
+`$PREFIX/var/lib/lfa/serve/wake.holders` (0700 directory, 0600 file) and
+calls `termux-wake-lock`/`termux-wake-unlock` only on first/last holder
+changes; `status` reports headless/SSH/web/wake/autostart/LAN exposure plus
+read-only `termux-battery-status` hints. `serve enable` reuses the headless
+Termux:Boot hook `~/.termux/boot/lfa-headless-<instance>.sh`, and
+`stop`/`disable` delegate stopping and cleanup to the existing modules while
+never touching Termux's sshd on `8022`.
+
 `lib/lfa-microphone.sh` is the Android microphone bridge. The live path
 runs `scrcpy --no-video --audio-source=mic --no-playback --require-audio`
 over a paired adb serial, records Matroska audio to a FIFO under

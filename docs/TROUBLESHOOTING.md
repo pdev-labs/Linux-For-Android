@@ -79,6 +79,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | `lfa audio` low-latency sink fails, reverts or benchmarks slowly | [§9.8](#98-low-latency-audio-sink-or-benchmark-fails) |
 | `lfa distcc` worker, tools, peers or discovery fails | [§9.9](#99-distcc-worker-tools-peers-or-discovery-fails) |
 | `lfa snapshot` or `lfa migrate` refuses, fails verification, or restore/import fails | [§9.10](#910-snapshot-or-migrate-refuses-fails-verify-or-restoreimport-fails) |
+| `lfa serve` server, SSH, web share, pairing or wake lock fails | [§9.11](#911-serve-server-ssh-web-pairing-or-wake-lock-fails) |
 | Install or desktop is very slow | [§10.1](#101-everything-is-slow) |
 | Android kills Termux (signal 9) | [§10.2](#102-android-kills-termux-signal-9) |
 | `lfa memguard` says low/critical, or why did memory not recover? | [§10.4](#104-memory-guardian-warnings-and-relief) |
@@ -2015,6 +2016,41 @@ snapshot). Snapshots live under `$PREFIX/var/lib/lfa/snapshots` (0700
 directories, 0600 files) and default migration output is
 `~/<instance>.lfa-migrate.tar.gz`; archives are not encrypted, so keep them
 private. See [SNAPSHOTS.md](SNAPSHOTS.md).
+
+### 9.11 `serve` server, SSH, web, pairing or wake lock fails
+
+Symptom: `lfa serve start`, `ssh on`, `web on`, `pair --qr` or `wake on`
+fails, or `status` warns about LAN exposure, low battery or temperature.
+
+First read `lfa serve status -i NAME` (or `--json`) and
+`lfa serve logs -i NAME`. `start` uses the headless keepalive: a custom
+`--command` exiting stops the server, so use a long-running command or the
+default keepalive. If the guest sshd fails to start, check `lfa serve ssh
+status -i NAME` and the sshd log shown by `serve logs`; enabling SSH needs the
+guest to have an sshd binary (the slot helper installs `openssh-server` if
+needed) and the slot port (`2200+N`, usually `2201`) must be free. `ssh on`
+uses `127.0.0.1` by default; use `--lan` only on a trusted network, and
+disable and re-enable loopback with `lfa serve ssh off -i NAME && lfa serve
+ssh on -i NAME`. Termux's own sshd on port `8022` is separate and stays
+untouched.
+
+`serve web on` does not start a desktop: start the instance's display first
+(`lfa start -i NAME`), then run `lfa serve web on -i NAME` (it wraps `lfa web
+start --detach`). The passcode is printed once when starting and never stored;
+the web share is LAN-reachable, so stop it with `lfa serve web off -i NAME`
+when done. `serve pair -i NAME` requires the guest sshd to be enabled; `--qr`
+needs `qrencode` (`pkg install qrencode`). The QR carries only the SSH
+command; authentication still uses the guest password or
+`~/.ssh/authorized_keys`.
+
+`serve wake on` needs `termux-wake-lock` and `serve wake off` needs
+`termux-wake-unlock`. If a command fails, the holder file is kept rather than
+silently reporting a state change; check `lfa serve wake status --json`.
+Battery and thermal status is read-only from `termux-battery-status` (install
+Termux:API if the battery line is unavailable); low battery (20% or below
+while not charging) and temperatures of 45 C or higher print warnings but are
+not changed by LFA. Stop serving with `lfa serve stop -i NAME` or clean all
+state with `lfa serve disable -i NAME`. See [SERVE.md](SERVE.md).
 
 ## 10. Performance and Android limits
 

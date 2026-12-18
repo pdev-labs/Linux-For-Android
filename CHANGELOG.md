@@ -15,6 +15,17 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- `lfa serve` (`lib/lfa-serve.sh`) adds phone-as-server mode: `start`/`stop`/
+  `status`/`ssh`/`web`/`pair`/`wake`/`enable`/`disable`/`logs` orchestrate
+  the existing headless keepalive, opt-in guest sshd on the slot port
+  (loopback `127.0.0.1` by default, explicit warned `--lan`), and `lfa web`
+  desktop share. Pairing prints the SSH command/URI and host-key fingerprint
+  (`--qr` needs `qrencode` and carries only the connection command), wake
+  locks use a tracked holder file under `$PREFIX/var/lib/lfa/serve/` so stop
+  releases only that instance's holder, status adds read-only
+  `termux-battery-status` low-battery/thermal hints and LAN-exposure flags,
+  and `enable` reuses the headless Termux:Boot hook. Termux's sshd on `8022`
+  is untouched. See [docs/SERVE.md](docs/SERVE.md).
 - `lfa snapshot` and `lfa migrate` (`lib/lfa-snapshots.sh`) add full rootfs
   snapshots and portable migration archives in `lfa-snapshot-v1` format
   (`manifest.json`, `rootfs.tar.gz`/`rootfs.tar.zst`, `lfa-config.tar.gz`,
