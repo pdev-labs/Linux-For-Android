@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `2695` checks with 0 failures. The same suite runs on the
+> The test suite runs `2953` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -504,6 +504,16 @@ as experimental only.
   No package, native binary, root, kernel/ALSA device or PipeWire install is
   required; `benchmark` reports the software buffer path and playback time,
   not acoustic latency. See [docs/AUDIO-LATENCY.md](docs/AUDIO-LATENCY.md).
+- `lfa distcc` manages Termux and guest `distccd` workers (loopback
+  `127.0.0.1` by default, `--lan` opt-in with a private allowlist), manual
+  `HOST[:PORT]` peers or private-IPv4 LAN discovery, compiler/version checks
+  and peer reachability in `doctor`, and `env` exporting `DISTCC_HOSTS`,
+  `DISTCC_FALLBACK=1` and `CC="distcc CMD"`. `enable`, `disable`,
+  `worker`, `peers`, `discover`, `status` and `clean` keep configuration under
+  `$PREFIX/var/lib/lfa/distcc` and runtime files under `$PREFIX/tmp/lfa-distcc`.
+  It uses the ordinary `distcc` package (`pkg install distcc`), installs
+  nothing automatically, and never scans public address ranges. See
+  [docs/DISTCC.md](docs/DISTCC.md).
 
 ### Portability and convenience
 
@@ -625,6 +635,7 @@ is accepted.
 | `lfa camera` | Android camera as `/dev/video0` V4L2: live stream, guest shim, stills, and torch |
 | `lfa microphone` (`lfa mic`) | Android microphone as a live PulseAudio source via `scrcpy --audio-source=mic`; recording prefers live scrcpy and falls back to Termux:API |
 | `lfa audio` | low-latency Android output: PulseAudio AAudio sink with OpenSL ES latency fallback, saved default-sink restore, slot autostart, and software-path benchmark |
+| `lfa distcc` | distributed C/C++ builds: Termux/guest `distccd` workers, loopback default with `--lan` opt-in, manual/discovered peers, compiler checks and local fallback |
 | `lfa display` | phone/desktop display profiles: DPI, panel scale, fonts, cursor, and geometry watcher |
 | `lfa scratch` | temporary home or rootfs clone sessions: `start`, `list`, `clean` |
 | `lfa slots` | per-instance display `:N`, VNC `5900+N`, Pulse `4712+N`, SSH `2200+N`; `list`, `show`, `clean` |
@@ -678,6 +689,10 @@ lfa mic record ~/voice.wav --seconds 5
 lfa audio status
 lfa audio enable -i ubuntu --latency-ms 10
 lfa audio benchmark --json
+lfa distcc status
+lfa distcc enable --peer 192.168.1.20
+lfa distcc worker start
+eval "$(lfa distcc env)"
 lfa display status -i ubuntu
 lfa display profile desktop -i ubuntu
 lfa display profile auto -i ubuntu
@@ -1077,6 +1092,39 @@ time; it is a software-path benchmark, not an acoustic measurement. No
 package is installed, no native helper is compiled and no kernel/ALSA device
 or PipeWire dependency is needed (PipeWire is reported if present). See
 [docs/AUDIO-LATENCY.md](docs/AUDIO-LATENCY.md).
+
+### Distributed builds
+
+`lfa distcc` runs a small `distcc` cluster with a local Termux worker, optional
+guest workers and peers on the local network:
+
+```bash
+pkg install distcc
+lfa distcc doctor
+lfa distcc enable --jobs 4 --peer 192.168.1.20
+lfa distcc worker start
+lfa distcc status --json
+lfa distcc discover --subnet 192.168.1.0/24
+eval "$(lfa distcc env)"
+lfa distcc worker stop
+```
+
+The local worker binds `127.0.0.1:3632` with `--allow 127.0.0.1` by default.
+`--lan` is explicit opt-in to bind `0.0.0.0` (or `--listen ADDR`) with an
+allowlist that defaults to loopback plus the private RFC1918 ranges; narrow
+it with repeatable `--allow CIDR`. `worker start -i NAME` runs `distccd`
+inside a guest through `proot-distro`, and worker start ensures the
+`$PREFIX/lib/distcc/<compiler>` masquerade symlink for the configured
+compiler. `peers` adds/removes manual
+`HOST[:PORT]` entries and `discover` probes private IPv4 `/24`-`/30` ranges
+only (`--add` saves responders). `env` exports `DISTCC_HOSTS`,
+`DISTCC_FALLBACK=1` and `CC="distcc <compiler>"`; `doctor` checks the
+local and optional guest `distcc`/`distccd`/compiler versions and targets,
+the bind/allowlist and peer reachability. Configuration lives under
+`$PREFIX/var/lib/lfa/distcc` and runtime PID/log files under
+`$PREFIX/tmp/lfa-distcc`. No package is installed automatically and
+compiler versions must match between clients and workers. See
+[docs/DISTCC.md](docs/DISTCC.md).
 
 ### USB devices
 
@@ -2488,7 +2536,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=2695 FAIL=0
+./tests/test-all.sh   # expect: PASS=2953 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

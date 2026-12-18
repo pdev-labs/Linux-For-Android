@@ -7431,6 +7431,626 @@ check "Y35b decisions audio" 'Low-latency audio' "$REPO/docs/DECISIONS.md"
 check "Y35b changelog audio" 'lfa audio' "$REPO/CHANGELOG.md"
 check "Y35b test report audio" 'Low-latency audio' "$REPO/docs/TEST-REPORT.md"
 
+echo "===== Y36: lfa distcc (Termux/guest workers, LAN opt-in, peers, fallback) ====="
+fresh_env
+BASE_PATH="$PATH"
+Y36="$T/y36"
+mkdir -p "$Y36/bin" "$Y36/tmp" "$Y36/cfg" "$Y36/run" \
+    "$Y36/bin-nodistcc" "$Y36/bin-nodistccd"
+export PATH="$Y36/bin:$PATH"
+export A36_CALLS="$Y36/calls.log"
+export A36_NC_UP="192.168.50.1 10.0.0.5"
+export A36_CHILD_PIDS="$Y36/guest-child.pids"
+: > "$A36_CALLS"
+: > "$A36_CHILD_PIDS"
+cat > "$Y36/bin/distcc" <<'FAKEDISTCC36'
+#!/bin/sh
+printf 'DISTCC %s\n' "$*" >> "${A36_CALLS:-/dev/null}"
+if [ "${1:-}" = "--version" ]; then echo "distcc 3.4 fake-arm64"; exit 0; fi
+exit 0
+FAKEDISTCC36
+cat > "$Y36/bin/distccd" <<'FAKEDISTCCD36'
+#!/bin/sh
+printf 'DISTCCD %s\n' "$*" >> "${A36_CALLS:-/dev/null}"
+if [ "${1:-}" = "--version" ]; then echo "distccd v3.4 fake-arm64"; exit 0; fi
+if [ -n "${A36_FAIL_ONCE_FILE:-}" ] && [ ! -e "$A36_FAIL_ONCE_FILE" ]; then
+    : > "$A36_FAIL_ONCE_FILE"
+    echo "fake distccd start failure" >&2
+    exit 1
+fi
+trap 'exit 0' TERM INT
+while :; do sleep 0.1; done
+FAKEDISTCCD36
+cat > "$Y36/bin/cc" <<'FAKECC36'
+#!/bin/sh
+case "${1:-}" in
+    --version) echo "${FAKE_CC_VERSION:-cc (fake) 12.3}" ;;
+    -dumpmachine) echo "${FAKE_CC_TARGET:-x86_64-fake}" ;;
+esac
+exit 0
+FAKECC36
+cat > "$Y36/bin/nc" <<'FAKENETCAT36'
+#!/bin/sh
+printf 'NC %s\n' "$*" >> "${A36_CALLS:-/dev/null}"
+while [ $# -gt 2 ]; do shift; done
+host="${1:-}"
+for h in ${A36_NC_UP:-}; do
+    [ "$h" = "$host" ] && exit 0
+done
+exit 1
+FAKENETCAT36
+cat > "$Y36/bin/ip" <<'FAKEIP36'
+#!/bin/sh
+if [ "${A36_IP_NO_LAN:-0}" = "1" ]; then
+    echo "1: lo    inet 127.0.0.1/8 scope host lo"
+    exit 0
+fi
+echo "2: wlan0    inet 192.168.50.7/24 brd 192.168.50.255 scope global wlan0"
+exit 0
+FAKEIP36
+cat > "$Y36/bin/proot-distro" <<'FAKEPROOT36'
+#!/bin/sh
+printf 'PROOT %s\n' "$*" >> "${A36_CALLS:-/dev/null}"
+args="$*"
+case "$args" in
+    *"exec distccd"*)
+        sh -c 'while :; do sleep 0.1; done' &
+        [ -n "${A36_CHILD_PIDS:-}" ] && echo "$!" >> "$A36_CHILD_PIDS"
+        trap 'exit 0' TERM INT
+        while :; do sleep 0.1; done ;;
+    *"LFA_DISTCC_PROBE=1"*)
+        if [ "${A36_GUEST_MISSING:-0}" = "1" ]; then
+            printf 'LFA_DISTCC_PROBE=1\nDISTCC=\nDISTCCD=\nCOMPILER=\nDISTCC_VERSION=\nDISTCCD_VERSION=\nCOMPILER_VERSION=\nCOMPILER_TARGET=\n'
+        else
+            ccver="${A36_GUEST_CC_VERSION:-${FAKE_CC_VERSION:-cc (fake) 12.3}}"
+            cctarget="${A36_GUEST_CC_TARGET:-${FAKE_CC_TARGET:-x86_64-fake}}"
+            printf 'LFA_DISTCC_PROBE=1\nDISTCC=/usr/bin/distcc\nDISTCCD=/usr/bin/distccd\nCOMPILER=/usr/bin/cc\nDISTCC_VERSION=distcc 3.4 guest\nDISTCCD_VERSION=distccd v3.4 guest\nCOMPILER_VERSION=%s\nCOMPILER_TARGET=%s\n' "$ccver" "$cctarget"
+        fi
+        exit 0 ;;
+    *"command -v distccd"*)
+        [ "${A36_GUEST_MISSING:-0}" = "1" ] && exit 1
+        echo /usr/bin/distccd
+        exit 0 ;;
+esac
+exit 0
+FAKEPROOT36
+chmod +x "$Y36/bin/"*
+ln -s "$Y36/bin/cc" "$Y36/bin-nodistcc/cc"
+ln -s "$Y36/bin/nc" "$Y36/bin-nodistcc/nc"
+ln -s "$Y36/bin/ip" "$Y36/bin-nodistcc/ip"
+ln -s "$Y36/bin/proot-distro" "$Y36/bin-nodistcc/proot-distro"
+ln -s "$Y36/bin/distcc" "$Y36/bin-nodistccd/distcc"
+ln -s "$Y36/bin/cc" "$Y36/bin-nodistccd/cc"
+ln -s "$Y36/bin/nc" "$Y36/bin-nodistccd/nc"
+ln -s "$Y36/bin/ip" "$Y36/bin-nodistccd/ip"
+ln -s "$Y36/bin/proot-distro" "$Y36/bin-nodistccd/proot-distro"
+mkdir -p "$PREFIX/var/lib/proot-distro/containers/ubuntu/rootfs"
+mkdir -p "$PREFIX/var/lib/proot-distro/containers/ubuntu/etc"
+mkdir -p "$PREFIX/var/lib/proot-distro/containers/alpine/rootfs"
+D36() { TMPDIR="$Y36/tmp" timeout 45 bash "$REPO/install_linux.sh" --cli distcc "$@"; }
+cfg36="$PREFIX/var/lib/lfa/distcc/config.conf"
+rt36="$PREFIX/tmp/lfa-distcc"
+
+# Help and CLI wiring.
+D36 help > "$Y36/help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 help exit $rc"; }
+check "Y36 help usage" 'Usage: lfa distcc' "$Y36/help.log"
+check "Y36 help worker" 'worker start|stop|restart' "$Y36/help.log"
+check "Y36 help lan opt-in" '--lan                opt in to LAN binding' "$Y36/help.log"
+check "Y36 help allow list" '--allow CIDR' "$Y36/help.log"
+check "Y36 help package hint" 'pkg install distcc' "$Y36/help.log"
+check "Y36 help guest" 'proot-distro login inside the guest' "$Y36/help.log"
+check "Y36 help fallback" 'DISTCC_FALLBACK=1' "$Y36/help.log"
+check "Y36 help private discovery" 'never scans public addresses' "$Y36/help.log"
+check "Y36 help loopback default" 'Without --lan, ADDR is 127.0.0.1 and only loopback is allowed.' "$Y36/help.log"
+bash "$REPO/install_linux.sh" --cli help > "$Y36/clihelp.log" 2>&1
+check "Y36 CLI help row" 'distcc                   distributed builds: Termux/guest workers, peers, discovery' "$Y36/clihelp.log"
+check "Y36 CLI example status" 'lfa distcc status' "$Y36/clihelp.log"
+check "Y36 CLI example enable peer" 'lfa distcc enable --peer 192.168.1.20' "$Y36/clihelp.log"
+check "Y36 CLI example worker" 'lfa distcc worker start' "$Y36/clihelp.log"
+check "Y36 CLI example env" 'lfa distcc env' "$Y36/clihelp.log"
+
+# Default read-only status, JSON and env before any configuration.
+D36 > "$Y36/status0.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 default status exit $rc"; }
+check "Y36 status0 not configured" 'config:           not configured (defaults; run lfa distcc enable)' "$Y36/status0.log"
+check "Y36 status0 port" 'port:             3632' "$Y36/status0.log"
+check "Y36 status0 jobs" 'jobs:             2' "$Y36/status0.log"
+check "Y36 status0 compiler" 'compiler:         cc (available: cc (fake) 12.3; target x86_64-fake)' "$Y36/status0.log"
+check "Y36 status0 fallback" 'local fallback:   on (DISTCC_FALLBACK=1)' "$Y36/status0.log"
+check "Y36 status0 bind" 'bind:             127.0.0.1 (loopback only)' "$Y36/status0.log"
+check "Y36 status0 peers" 'peers:            none' "$Y36/status0.log"
+check "Y36 status0 distcc" 'distcc:           available' "$Y36/status0.log"
+check "Y36 status0 distccd" 'distccd:          available' "$Y36/status0.log"
+check "Y36 status0 worker" 'worker termux:    stopped' "$Y36/status0.log"
+check "Y36 status0 runtime" "runtime dir:      $rt36" "$Y36/status0.log"
+check "Y36 status0 honest" 'no package is installed automatically' "$Y36/status0.log"
+D36 status --json > "$Y36/status0.json" 2>/dev/null; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 status0 json exit $rc"; }
+if python3 - "$Y36/status0.json" "$cfg36" "$rt36" <<'PY36S0'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["configured"] is False and d["port"] == 3632 and d["jobs"] == 2, d
+assert d["compiler"] == "cc" and d["fallback_local"] is True, d
+assert d["lan"] is False and d["listen"] == "127.0.0.1" and d["allow"] == ["127.0.0.1"], d
+assert d["peers"] == [] and d["distcc_hosts"] == "127.0.0.1:3632", d
+assert d["workers"] == [{"target": "termux", "running": False, "pid": 0}], d
+assert d["tools"]["distcc"] is True and d["tools"]["distccd"] is True and d["tools"]["compiler"] is True, d
+assert d["tools"]["distcc_version"] == "distcc 3.4 fake-arm64", d
+assert d["tools"]["compiler_version"] == "cc (fake) 12.3" and d["tools"]["compiler_target"] == "x86_64-fake", d
+assert d["config_file"] == sys.argv[2] and d["dir"] == sys.argv[3], d
+assert "opt-in" in d["honest_limit"] and "match" in d["honest_limit"], d
+PY36S0
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y36 status0 JSON"; fi
+D36 env > "$Y36/env0.log" 2>/dev/null; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 env0 exit $rc"; }
+check "Y36 env0 hosts" "export DISTCC_HOSTS='127.0.0.1:3632'" "$Y36/env0.log"
+check "Y36 env0 fallback" 'export DISTCC_FALLBACK=1' "$Y36/env0.log"
+check "Y36 env0 cc" "export CC='distcc cc'" "$Y36/env0.log"
+env0_out="$(cat "$Y36/env0.log")"
+if bash -c 'eval "$1"; [ "$DISTCC_HOSTS" = "127.0.0.1:3632" ] && [ "$DISTCC_FALLBACK" = 1 ] && [ "$CC" = "distcc cc" ]' _ "$env0_out"; then
+    pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: Y36 env0 eval values"; fi
+D36 env --json > "$Y36/env0.json" 2>/dev/null
+if python3 - "$Y36/env0.json" <<'PY36E0'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d == {"distcc_hosts": "127.0.0.1:3632", "fallback_local": True, "cc": "distcc cc", "compiler": "cc", "port": 3632}, d
+PY36E0
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y36 env0 JSON"; fi
+D36 peers list > "$Y36/peers0.log" 2>&1
+check "Y36 peers0 none" 'No distcc peers configured.' "$Y36/peers0.log"
+D36 peers list --json > "$Y36/peers0.json" 2>/dev/null
+[ "$(tr -d ' \n' < "$Y36/peers0.json")" = '[]' ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 peers0 JSON"; }
+
+# Doctor without configuration and with fake tools.
+D36 doctor > "$Y36/doctor0.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 doctor0 exit $rc"; cat "$Y36/doctor0.log" >&2; }
+check "Y36 doctor0 distcc" '[ok] distcc:' "$Y36/doctor0.log"
+check "Y36 doctor0 distcc version" 'distcc 3.4 fake-arm64' "$Y36/doctor0.log"
+check "Y36 doctor0 distccd" '[ok] distccd:' "$Y36/doctor0.log"
+check "Y36 doctor0 distccd version" 'distccd v3.4 fake-arm64' "$Y36/doctor0.log"
+check "Y36 doctor0 compiler" '[ok] compiler cc:' "$Y36/doctor0.log"
+check "Y36 doctor0 compiler version" 'cc (fake) 12.3; target x86_64-fake' "$Y36/doctor0.log"
+check "Y36 doctor0 configuration" '[i]  configuration: not configured (defaults; run lfa distcc enable)' "$Y36/doctor0.log"
+check "Y36 doctor0 bind" '[ok] bind: 127.0.0.1 (loopback only; LAN requires --lan)' "$Y36/doctor0.log"
+check "Y36 doctor0 worker" '[i]  worker termux: stopped' "$Y36/doctor0.log"
+check "Y36 doctor0 peers" '[i]  peers: none configured (local worker and fallback only)' "$Y36/doctor0.log"
+[ ! -e "$cfg36" ] && [ ! -e "$rt36" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 doctor/status created state"; }
+
+# Validation failures leave no configuration behind.
+D36 enable --port 0 > "$Y36/bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y36 bad port range" 'Port must be a number between 1 and 65535.' "$Y36/bad.log" || { fail=$((fail+1)); echo "FAIL: Y36 bad port exit $rc"; }
+D36 enable --port abc > "$Y36/bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 bad port nonnumeric exit $rc"; }
+D36 enable --jobs 0 > "$Y36/bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y36 bad jobs" 'Jobs must be a number between 1 and 256.' "$Y36/bad.log" || { fail=$((fail+1)); echo "FAIL: Y36 bad jobs exit $rc"; }
+D36 enable --jobs 257 > "$Y36/bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 bad jobs high exit $rc"; }
+D36 enable --compiler 'bad;cmd' > "$Y36/bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y36 bad compiler" 'Compiler must be a name or path without spaces or shell metacharacters.' "$Y36/bad.log" || { fail=$((fail+1)); echo "FAIL: Y36 bad compiler exit $rc"; }
+D36 enable --compiler '' > "$Y36/bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 empty compiler exit $rc"; }
+D36 enable --fallback-local 2 > "$Y36/bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y36 bad fallback" '--fallback-local must be 0 or 1.' "$Y36/bad.log" || { fail=$((fail+1)); echo "FAIL: Y36 bad fallback exit $rc"; }
+D36 enable --listen 0.0.0.0 > "$Y36/bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y36 lan required" 'Binding 0.0.0.0 exposes distccd on the LAN; pass --lan explicitly to opt in.' "$Y36/bad.log" || { fail=$((fail+1)); echo "FAIL: Y36 lan required exit $rc"; }
+D36 enable --listen 999.1.1.1 > "$Y36/bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y36 bad listen" 'Listen address must be a valid IPv4 address.' "$Y36/bad.log" || { fail=$((fail+1)); echo "FAIL: Y36 bad listen exit $rc"; }
+D36 enable --listen 1.2.3.4.5 > "$Y36/bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 bad listen dots exit $rc"; }
+D36 enable --allow 10.0.0.0/8 > "$Y36/bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y36 allow needs lan" '--allow is only valid with --lan or a non-loopback --listen address.' "$Y36/bad.log" || { fail=$((fail+1)); echo "FAIL: Y36 allow needs lan exit $rc"; }
+D36 enable --lan --allow 192.168.1.0/33 > "$Y36/bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y36 bad cidr prefix" "Invalid allow entry '192.168.1.0/33'" "$Y36/bad.log" || { fail=$((fail+1)); echo "FAIL: Y36 bad cidr exit $rc"; }
+D36 enable --lan --allow 0.0.0.0/0 > "$Y36/bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 cidr /0 rejected exit $rc"; }
+D36 enable --peer bad:host > "$Y36/bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y36 bad peer port" "Invalid peer 'bad:host'" "$Y36/bad.log" || { fail=$((fail+1)); echo "FAIL: Y36 bad peer exit $rc"; }
+D36 enable --peer host:0 > "$Y36/bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 peer port 0 exit $rc"; }
+D36 enable --peer host:70000 > "$Y36/bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 peer port high exit $rc"; }
+D36 enable --peer 'bad host' > "$Y36/bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 peer space exit $rc"; }
+D36 enable --bogus > "$Y36/bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y36 unknown enable option" 'Unknown enable option: --bogus' "$Y36/bad.log" || { fail=$((fail+1)); echo "FAIL: Y36 unknown option exit $rc"; }
+[ ! -e "$cfg36" ] && [ ! -e "$rt36" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 failed enable left state"; }
+
+# Loopback enable: defaults, normalization, deduplication, permissions.
+D36 enable --port 3633 --jobs 4 --compiler cc --peer 192.168.1.20 --peer 192.168.1.20:3633 --peer buildbox.lan --fallback-local 1 > "$Y36/enable-loop.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 enable loop exit $rc"; cat "$Y36/enable-loop.log" >&2; }
+check "Y36 enable loop message" 'Distcc cluster enabled: port 3633, jobs 4, compiler cc, local fallback on.' "$Y36/enable-loop.log"
+check "Y36 enable loop bind" 'bind: 127.0.0.1 (loopback only)' "$Y36/enable-loop.log"
+check "Y36 enable loop peers" 'peers: 192.168.1.20:3633,buildbox.lan:3633' "$Y36/enable-loop.log"
+check "Y36 enable loop use" 'Use: eval "$(lfa distcc env)"' "$Y36/enable-loop.log"
+[ -d "$PREFIX/var/lib/lfa/distcc" ] && [ "$(stat -c %a "$PREFIX/var/lib/lfa/distcc")" = "700" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 config dir perms"; }
+[ -f "$cfg36" ] && [ "$(stat -c %a "$cfg36")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 config file perms"; }
+check "Y36 cfg header" 'LFA distcc cluster configuration' "$cfg36"
+check "Y36 cfg enabled" 'ENABLED=1' "$cfg36"
+check "Y36 cfg port" 'PORT=3633' "$cfg36"
+check "Y36 cfg jobs" 'JOBS=4' "$cfg36"
+check "Y36 cfg compiler" 'COMPILER=cc' "$cfg36"
+check "Y36 cfg fallback" 'FALLBACK_LOCAL=1' "$cfg36"
+check "Y36 cfg lan" 'LAN=0' "$cfg36"
+check "Y36 cfg listen" 'LISTEN=127.0.0.1' "$cfg36"
+check "Y36 cfg allow" 'ALLOW=127.0.0.1' "$cfg36"
+check "Y36 cfg peers" 'PEERS=192.168.1.20:3633,buildbox.lan:3633' "$cfg36"
+[ ! -e "$rt36" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 enable created runtime without worker"; }
+cfg_before="$(cat "$cfg36")"
+D36 enable --port 3633 --jobs 4 --compiler cc --peer 192.168.1.20 --peer 192.168.1.20:3633 --peer buildbox.lan --fallback-local 1 >/dev/null 2>&1; rc=$?
+[ "$rc" = "0" ] && [ "$(cat "$cfg36")" = "$cfg_before" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 repeated enable not idempotent"; }
+D36 status > "$Y36/status1.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 status1 exit $rc"; }
+check "Y36 status1 configured" "config:           configured ($cfg36)" "$Y36/status1.log"
+check "Y36 status1 port" 'port:             3633' "$Y36/status1.log"
+check "Y36 status1 jobs" 'jobs:             4' "$Y36/status1.log"
+check "Y36 status1 peers" 'peers:            192.168.1.20:3633,buildbox.lan:3633' "$Y36/status1.log"
+D36 status --json > "$Y36/status1.json" 2>/dev/null
+if python3 - "$Y36/status1.json" <<'PY36S1'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["configured"] is True and d["port"] == 3633 and d["jobs"] == 4, d
+assert d["peers"] == ["192.168.1.20:3633", "buildbox.lan:3633"], d
+assert d["distcc_hosts"] == "127.0.0.1:3633 192.168.1.20:3633 buildbox.lan:3633", d
+assert d["lan"] is False and d["listen"] == "127.0.0.1" and d["allow"] == ["127.0.0.1"], d
+PY36S1
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y36 status1 JSON"; fi
+D36 env > "$Y36/env1.log" 2>&1
+check "Y36 env1 hosts" "export DISTCC_HOSTS='127.0.0.1:3633 192.168.1.20:3633 buildbox.lan:3633'" "$Y36/env1.log"
+# fallback off and back on.
+D36 enable --fallback-local 0 > "$Y36/enable-fb0.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 enable fallback off message" 'local fallback off.' "$Y36/enable-fb0.log" || { fail=$((fail+1)); echo "FAIL: Y36 fallback off exit $rc"; }
+check "Y36 cfg fallback off" 'FALLBACK_LOCAL=0' "$cfg36"
+D36 env > "$Y36/env-fb0.log" 2>&1
+check "Y36 env fallback off" 'export DISTCC_FALLBACK=0' "$Y36/env-fb0.log"
+D36 env --json > "$Y36/env-fb0.json" 2>/dev/null
+if python3 - "$Y36/env-fb0.json" <<'PY36FB0'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["fallback_local"] is False and d["distcc_hosts"] == "127.0.0.1:3632", d
+PY36FB0
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y36 env fallback off JSON"; fi
+
+# Peers add/remove/list and duplicate handling.
+D36 peers add 10.0.0.5 > "$Y36/peer-add.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 peer add message" 'Added distcc peer 10.0.0.5:3632.' "$Y36/peer-add.log" || { fail=$((fail+1)); echo "FAIL: Y36 peer add exit $rc"; }
+D36 peers add 10.0.0.5:3632 > "$Y36/peer-dup.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 peer add duplicate" 'Peer 10.0.0.5:3632 is already configured.' "$Y36/peer-dup.log" || { fail=$((fail+1)); echo "FAIL: Y36 peer dup exit $rc"; }
+D36 peers add 10.0.0.6:4000 > "$Y36/peer-add2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 peer add2 exit $rc"; }
+D36 peers list > "$Y36/peer-list.log" 2>&1
+[ "$(grep -c '^10\.0\.0\.5:3632$' "$Y36/peer-list.log")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 peer duplicate in list"; }
+check "Y36 peer list explicit port" '10.0.0.6:4000' "$Y36/peer-list.log"
+D36 peers list --json > "$Y36/peer-list.json" 2>/dev/null
+if python3 - "$Y36/peer-list.json" <<'PY36PL'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d == ["10.0.0.5:3632", "10.0.0.6:4000"], d
+PY36PL
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y36 peers list JSON"; fi
+D36 peers remove 10.0.0.5:3632 > "$Y36/peer-rm.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 peer remove" 'Removed distcc peer 10.0.0.5:3632.' "$Y36/peer-rm.log" || { fail=$((fail+1)); echo "FAIL: Y36 peer remove exit $rc"; }
+D36 peers remove 10.0.0.5:3632 > "$Y36/peer-rm2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 peer remove absent" 'Peer 10.0.0.5:3632 was not configured.' "$Y36/peer-rm2.log" || { fail=$((fail+1)); echo "FAIL: Y36 peer remove absent exit $rc"; }
+D36 peers remove nope:bad > "$Y36/peer-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y36 peer remove invalid" "Invalid peer 'nope:bad'" "$Y36/peer-bad.log" || { fail=$((fail+1)); echo "FAIL: Y36 peer remove invalid exit $rc"; }
+D36 peers remove 10.0.0.6:4000 >/dev/null 2>&1
+
+# LAN opt-in defaults and custom allowlists.
+D36 enable --lan --port 3632 --jobs 3 --compiler cc --peer 192.168.50.9 > "$Y36/enable-lan.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 enable lan exit $rc"; cat "$Y36/enable-lan.log" >&2; }
+check "Y36 enable lan bind" 'bind: 0.0.0.0 (LAN opt-in; allow 127.0.0.1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12)' "$Y36/enable-lan.log"
+check "Y36 lan cfg" 'LAN=1' "$cfg36"
+check "Y36 lan listen" 'LISTEN=0.0.0.0' "$cfg36"
+check "Y36 lan allow" 'ALLOW=127.0.0.1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12' "$cfg36"
+D36 status --json > "$Y36/status-lan.json" 2>/dev/null
+if python3 - "$Y36/status-lan.json" <<'PY36LAN'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["lan"] is True and d["listen"] == "0.0.0.0", d
+assert d["allow"] == ["127.0.0.1", "192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12"], d
+assert d["peers"] == ["192.168.50.9:3632"], d
+PY36LAN
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y36 status LAN JSON"; fi
+D36 enable --lan --listen 192.168.50.10 --allow 192.168.50.0/24 --allow 192.168.50.0/24 --allow 10.0.0.0/8 --peer 192.168.50.9:3632 > "$Y36/enable-lan2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 enable lan custom exit $rc"; }
+check "Y36 lan custom bind" 'bind: 192.168.50.10 (LAN opt-in; allow 127.0.0.1,192.168.50.0/24,10.0.0.0/8)' "$Y36/enable-lan2.log"
+check "Y36 lan custom listen cfg" 'LISTEN=192.168.50.10' "$cfg36"
+check "Y36 lan custom allow cfg" 'ALLOW=127.0.0.1,192.168.50.0/24,10.0.0.0/8' "$cfg36"
+D36 enable --lan --listen 127.0.0.1 > "$Y36/enable-lan3.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 lan loopback stays loopback" 'bind: 127.0.0.1 (loopback only)' "$Y36/enable-lan3.log" || { fail=$((fail+1)); echo "FAIL: Y36 lan loopback exit $rc"; }
+check "Y36 lan3 cfg lan off" 'LAN=0' "$cfg36"
+check "Y36 lan3 cfg allow" 'ALLOW=127.0.0.1' "$cfg36"
+
+# Termux worker start/status/idempotence/enable restart/stop.
+D36 enable --port 3632 --jobs 3 --compiler cc --peer 192.168.50.1 >/dev/null 2>&1
+: > "$A36_CALLS"
+D36 worker start > "$Y36/worker-start.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 worker start exit $rc"; cat "$Y36/worker-start.log" >&2; }
+check "Y36 worker start message" 'Distcc worker started for termux (pid ' "$Y36/worker-start.log"
+check "Y36 worker start args summary" 'bind 127.0.0.1:3632, jobs 3, allow 127.0.0.1).' "$Y36/worker-start.log"
+check "Y36 worker distccd invocation" 'DISTCCD --daemon --no-detach --log-stderr --listen 127.0.0.1 --port 3632 --jobs 3 --allow 127.0.0.1' "$A36_CALLS"
+[ "$(grep -c '^DISTCCD --daemon --no-detach' "$A36_CALLS")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 worker start invocation count"; }
+[ -d "$rt36" ] && [ "$(stat -c %a "$rt36")" = "700" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 runtime dir perms"; }
+[ -f "$rt36/worker-termux.pid" ] && [ "$(stat -c %a "$rt36/worker-termux.pid")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 worker pidfile perms"; }
+[ -f "$rt36/worker-termux.log" ] && [ "$(stat -c %a "$rt36/worker-termux.log")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 worker log perms"; }
+[ -L "$PREFIX/lib/distcc/cc" ] && [ "$(readlink "$PREFIX/lib/distcc/cc" 2>/dev/null)" = "$Y36/bin/cc" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 distccd masquerade symlink"; }
+wpid="$(awk '{print $1}' "$rt36/worker-termux.pid" 2>/dev/null || true)"
+wstart="$(awk '{print $2}' "$rt36/worker-termux.pid" 2>/dev/null || true)"
+case "$wpid" in ''|*[!0-9]*) fail=$((fail+1)); echo "FAIL: Y36 worker pid invalid";; *) if kill -0 "$wpid" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y36 worker pid not alive"; fi;; esac
+case "$wstart" in ''|*[!0-9]*) fail=$((fail+1)); echo "FAIL: Y36 worker start ticks invalid";; *) pass=$((pass+1));; esac
+tr '\0' ' ' < "/proc/$wpid/cmdline" 2>/dev/null | grep -qF 'distccd' && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 worker cmdline"; }
+D36 worker status > "$Y36/worker-status.log" 2>&1
+check "Y36 worker status text" "Distcc worker running for termux (pid $wpid)." "$Y36/worker-status.log"
+D36 worker status --json > "$Y36/worker-status.json" 2>/dev/null
+if python3 - "$Y36/worker-status.json" "$wpid" <<'PY36WS'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d == [{"target": "termux", "running": True, "pid": int(sys.argv[2])}], d
+PY36WS
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y36 worker status JSON"; fi
+D36 worker start > "$Y36/worker-start2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 worker start idempotent" "Distcc worker is already running for termux (pid $wpid)." "$Y36/worker-start2.log" || { fail=$((fail+1)); echo "FAIL: Y36 worker start second exit $rc"; }
+[ "$(grep -c '^DISTCCD --daemon --no-detach' "$A36_CALLS")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 idempotent start duplicate invocation"; }
+D36 status --json > "$Y36/status-worker.json" 2>/dev/null
+if python3 - "$Y36/status-worker.json" "$wpid" <<'PY36SW'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert {"target": "termux", "running": True, "pid": int(sys.argv[2])} in d["workers"], d
+PY36SW
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y36 global status worker JSON"; fi
+# Enable while running restarts the managed worker with the new settings.
+D36 enable --port 3635 --jobs 2 --peer 192.168.50.2 > "$Y36/enable-restart.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 enable restart exit $rc"; cat "$Y36/enable-restart.log" >&2; }
+check "Y36 enable restart message" 'Distcc cluster enabled: port 3635, jobs 2, compiler cc, local fallback on.' "$Y36/enable-restart.log"
+check "Y36 enable restart worker message" 'Distcc worker started for termux (pid ' "$Y36/enable-restart.log"
+if ! kill -0 "$wpid" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y36 old worker still alive after enable restart"; fi
+wpid2="$(awk '{print $1}' "$rt36/worker-termux.pid" 2>/dev/null || true)"
+[ -n "$wpid2" ] && [ "$wpid2" != "$wpid" ] && kill -0 "$wpid2" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 new worker not running after enable restart"; }
+check "Y36 enable restart new args" 'DISTCCD --daemon --no-detach --log-stderr --listen 127.0.0.1 --port 3635 --jobs 2 --allow 127.0.0.1' "$A36_CALLS"
+# Failed restart restores old configuration and old worker.
+: > "$A36_CALLS"
+A36_FAIL_ONCE_FILE="$Y36/fail.once" D36 enable --port 3636 --jobs 5 > "$Y36/enable-rollback.log" 2>&1; rc=$?
+[ "$rc" != "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 enable rollback unexpectedly succeeded"; }
+check "Y36 rollback message" 'Could not restart the running distcc worker with the new configuration; previous configuration restored.' "$Y36/enable-rollback.log"
+check "Y36 rollback config port" 'PORT=3635' "$cfg36"
+check "Y36 rollback config jobs" 'JOBS=2' "$cfg36"
+check "Y36 rollback old args" 'DISTCCD --daemon --no-detach --log-stderr --listen 127.0.0.1 --port 3635 --jobs 2 --allow 127.0.0.1' "$A36_CALLS"
+wpid3="$(awk '{print $1}' "$rt36/worker-termux.pid" 2>/dev/null || true)"
+[ -n "$wpid3" ] && kill -0 "$wpid3" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 rollback worker not restored"; }
+# Stop and idempotence.
+D36 worker stop > "$Y36/worker-stop.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 worker stop message" "Distcc worker stopped for termux (pid $wpid3)." "$Y36/worker-stop.log" || { fail=$((fail+1)); echo "FAIL: Y36 worker stop exit $rc"; }
+[ ! -e "$rt36/worker-termux.pid" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 worker pidfile remains"; }
+if ! kill -0 "$wpid3" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y36 stopped worker still alive"; fi
+D36 worker stop > "$Y36/worker-stop2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 worker stop idempotent" 'Distcc worker is not running for termux.' "$Y36/worker-stop2.log" || { fail=$((fail+1)); echo "FAIL: Y36 worker stop second exit $rc"; }
+
+# Guest worker and compiler/version diagnostics. Save a known reachable peer
+# port before starting the guest worker (no worker is running here).
+D36 enable --port 3635 --jobs 2 --peer 192.168.50.1:3632 >/dev/null 2>&1
+D36 worker start -i nope > "$Y36/guest-nope.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y36 guest missing instance" "No installed instance named 'nope'." "$Y36/guest-nope.log" || { fail=$((fail+1)); echo "FAIL: Y36 guest nope exit $rc"; }
+: > "$A36_CALLS"
+D36 worker start -i ubuntu > "$Y36/guest-start.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 guest start exit $rc"; cat "$Y36/guest-start.log" >&2; }
+check "Y36 guest start message" 'Distcc worker started for guest ubuntu (pid ' "$Y36/guest-start.log"
+check "Y36 guest proot user args" 'PROOT login ubuntu --user user --shared-tmp -- sh -c command -v distccd' "$A36_CALLS"
+check "Y36 guest proot worker args" 'PROOT login ubuntu --user user --shared-tmp -- sh -c exec distccd "$@" sh --daemon --no-detach --log-stderr --listen 127.0.0.1 --port 3635 --jobs 2 --allow 127.0.0.1' "$A36_CALLS"
+[ -f "$rt36/worker-guest-ubuntu.pid" ] && [ "$(stat -c %a "$rt36/worker-guest-ubuntu.pid")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 guest pidfile"; }
+gpid="$(awk '{print $1}' "$rt36/worker-guest-ubuntu.pid" 2>/dev/null || true)"
+[ -n "$gpid" ] && kill -0 "$gpid" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 guest pid not alive"; }
+D36 worker status -i ubuntu > "$Y36/guest-status.log" 2>&1
+check "Y36 guest status text" "Distcc worker running for guest ubuntu (pid $gpid)." "$Y36/guest-status.log"
+D36 worker status --json > "$Y36/guest-status.json" 2>/dev/null
+if python3 - "$Y36/guest-status.json" "$gpid" <<'PY36GS'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert {"target": "guest:ubuntu", "running": True, "pid": int(sys.argv[2])} in d, d
+assert {"target": "termux", "running": False, "pid": 0} in d, d
+PY36GS
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y36 worker status guest JSON"; fi
+D36 doctor -i ubuntu > "$Y36/doctor-guest.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 doctor guest exit $rc"; cat "$Y36/doctor-guest.log" >&2; }
+check "Y36 doctor guest worker" '[i]  worker guest ubuntu: running (pid ' "$Y36/doctor-guest.log"
+check "Y36 doctor guest distcc" '[ok] guest ubuntu distcc: /usr/bin/distcc (distcc 3.4 guest)' "$Y36/doctor-guest.log"
+check "Y36 doctor guest distccd" '[ok] guest ubuntu distccd: /usr/bin/distccd (distccd v3.4 guest)' "$Y36/doctor-guest.log"
+check "Y36 doctor guest compiler" '[ok] guest ubuntu compiler cc: /usr/bin/cc (cc (fake) 12.3; target x86_64-fake)' "$Y36/doctor-guest.log"
+check "Y36 doctor peer reachable" '[ok] peer 192.168.50.1:3632 reachable' "$Y36/doctor-guest.log"
+check "Y36 doctor masquerade" "[ok] distccd masquerade: $PREFIX/lib/distcc/cc" "$Y36/doctor-guest.log"
+A36_GUEST_CC_VERSION="cc (fake) 13.0" D36 doctor -i ubuntu > "$Y36/doctor-mismatch.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 doctor mismatch exit $rc"; }
+check "Y36 doctor mismatch version" "[!]  compiler version mismatch: Termux 'cc (fake) 12.3' vs guest ubuntu 'cc (fake) 13.0'" "$Y36/doctor-mismatch.log"
+A36_GUEST_CC_TARGET="aarch64-other" D36 doctor -i ubuntu > "$Y36/doctor-target.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y36 doctor mismatch target" "[!]  compiler target mismatch: Termux 'x86_64-fake' vs guest ubuntu 'aarch64-other'" "$Y36/doctor-target.log" || { fail=$((fail+1)); echo "FAIL: Y36 doctor target exit $rc"; }
+A36_GUEST_MISSING=1 D36 doctor -i ubuntu > "$Y36/doctor-guest-missing.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 doctor guest missing exit $rc"; }
+check "Y36 doctor guest distcc missing" '[!]  guest ubuntu distcc missing' "$Y36/doctor-guest-missing.log"
+check "Y36 doctor guest distccd missing" '[!]  guest ubuntu distccd missing' "$Y36/doctor-guest-missing.log"
+check "Y36 doctor guest compiler missing" '[!]  guest ubuntu compiler cc missing' "$Y36/doctor-guest-missing.log"
+A36_GUEST_MISSING=1 D36 worker start -i alpine > "$Y36/guest-start-missing.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y36 guest start missing distccd" "distccd is not installed inside guest 'alpine'." "$Y36/guest-start-missing.log" || { fail=$((fail+1)); echo "FAIL: Y36 guest start missing exit $rc"; }
+[ ! -e "$rt36/worker-guest-alpine.pid" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 missing guest left pidfile"; }
+# Guest stop leaves pidfile removed and process dead.
+D36 worker stop -i ubuntu > "$Y36/guest-stop.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 guest stop message" "Distcc worker stopped for guest ubuntu (pid $gpid)." "$Y36/guest-stop.log" || { fail=$((fail+1)); echo "FAIL: Y36 guest stop exit $rc"; }
+[ ! -e "$rt36/worker-guest-ubuntu.pid" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 guest pidfile remains"; }
+if ! kill -0 "$gpid" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y36 guest worker still alive"; fi
+gchild="$(tail -n 1 "$A36_CHILD_PIDS" 2>/dev/null || true)"
+if [ -n "$gchild" ] && ! kill -0 "$gchild" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y36 guest worker child still alive ($gchild)"; [ -n "$gchild" ] && kill "$gchild" 2>/dev/null || true; fi
+
+# Missing tools, unreachable peers and unsafe hand-edited config.
+PATH="$Y36/bin-nodistcc:$BASE_PATH" D36 doctor > "$Y36/doctor-missing.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 doctor missing exit $rc"; }
+check "Y36 doctor missing distcc" '[!]  distcc missing (in Termux run: pkg install distcc)' "$Y36/doctor-missing.log"
+check "Y36 doctor missing distccd" '[!]  distccd missing (in Termux run: pkg install distcc)' "$Y36/doctor-missing.log"
+check "Y36 doctor missing compiler still found" '[ok] compiler cc:' "$Y36/doctor-missing.log"
+PATH="$Y36/bin-nodistccd:$BASE_PATH" D36 worker start > "$Y36/worker-missing-distccd.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y36 worker missing distccd" 'distccd is not installed. In Termux run: pkg install distcc' "$Y36/worker-missing-distccd.log" || { fail=$((fail+1)); echo "FAIL: Y36 worker missing distccd exit $rc"; }
+[ ! -e "$rt36/worker-termux.pid" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 missing distccd left pidfile"; }
+D36 enable --compiler no-such-compiler --port 3635 --peer 192.168.50.1 >/dev/null 2>&1
+D36 worker start > "$Y36/worker-nocc.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y36 worker missing compiler" "Compiler 'no-such-compiler' is not installed." "$Y36/worker-nocc.log" || { fail=$((fail+1)); echo "FAIL: Y36 worker missing compiler exit $rc"; }
+D36 doctor > "$Y36/doctor-nocc.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y36 doctor missing compiler" '[!]  compiler no-such-compiler missing' "$Y36/doctor-nocc.log" || { fail=$((fail+1)); echo "FAIL: Y36 doctor missing compiler exit $rc"; }
+D36 enable --port 3632 --jobs 2 --peer 192.168.1.99 >/dev/null 2>&1
+D36 doctor > "$Y36/doctor-unreach.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y36 doctor peer unreachable" '[!]  peer 192.168.1.99:3632 unreachable' "$Y36/doctor-unreach.log" || { fail=$((fail+1)); echo "FAIL: Y36 doctor unreachable exit $rc"; }
+D36 enable --lan --port 3632 --peer 192.168.50.1 >/dev/null 2>&1
+D36 doctor > "$Y36/doctor-lan.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 doctor lan bind" '[ok] bind: 0.0.0.0 (LAN opt-in; allow 127.0.0.1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12)' "$Y36/doctor-lan.log" || { fail=$((fail+1)); echo "FAIL: Y36 doctor LAN exit $rc"; }
+# Hand-edited unsafe configurations are diagnosed.
+cat > "$cfg36" <<'UNSAFE36'
+ENABLED=1
+PORT=3632
+JOBS=2
+COMPILER=cc
+FALLBACK_LOCAL=1
+LAN=0
+LISTEN=0.0.0.0
+ALLOW=127.0.0.1
+PEERS=
+UNSAFE36
+D36 doctor > "$Y36/doctor-unsafe1.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y36 doctor unsafe non-loopback" '[!]  unsafe configuration: non-loopback listen 0.0.0.0 without --lan opt-in' "$Y36/doctor-unsafe1.log" || { fail=$((fail+1)); echo "FAIL: Y36 doctor unsafe1 exit $rc"; }
+cat > "$cfg36" <<'UNSAFE36B'
+ENABLED=1
+PORT=3632
+JOBS=2
+COMPILER=cc
+FALLBACK_LOCAL=1
+LAN=1
+LISTEN=127.0.0.1
+ALLOW=127.0.0.1
+PEERS=
+UNSAFE36B
+D36 doctor > "$Y36/doctor-unsafe2.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y36 doctor unsafe lan loopback" '[!]  unsafe configuration: LAN=1 but listen 127.0.0.1 is loopback' "$Y36/doctor-unsafe2.log" || { fail=$((fail+1)); echo "FAIL: Y36 doctor unsafe2 exit $rc"; }
+
+# Discover: explicit subnet, JSON, auto-detect, --add dedupe and validation.
+D36 enable --port 3632 --jobs 2 --compiler cc >/dev/null 2>&1
+D36 discover --subnet 192.168.50.0/30 > "$Y36/discover1.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 discover found text" '192.168.50.1:3632' "$Y36/discover1.log" || { fail=$((fail+1)); echo "FAIL: Y36 discover1 exit $rc"; }
+[ "$(grep -cF '192.168.50.2:3632' "$Y36/discover1.log")" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 discover reported non-up host"; }
+if grep -qF '192.168.50.1:3632' "$cfg36"; then fail=$((fail+1)); echo "FAIL: Y36 discover changed config without --add"; else pass=$((pass+1)); fi
+D36 discover --subnet 192.168.50.0/30 --port 3632 --json > "$Y36/discover1.json" 2>/dev/null
+if python3 - "$Y36/discover1.json" <<'PY36D1'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d == {"subnets": ["192.168.50.0/30"], "port": 3632, "found": ["192.168.50.1:3632"], "added": False}, d
+PY36D1
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y36 discover JSON"; fi
+D36 discover --subnet 192.168.50.0/30 --add > "$Y36/discover-add.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 discover add message" 'Added 1 discovered peer(s) to the saved configuration (found 1).' "$Y36/discover-add.log" || { fail=$((fail+1)); echo "FAIL: Y36 discover add exit $rc"; }
+check "Y36 discover add cfg" 'PEERS=192.168.50.1:3632' "$cfg36"
+D36 discover --subnet 192.168.50.0/30 --add > "$Y36/discover-add2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 discover add dedupe" 'Added 0 discovered peer(s) to the saved configuration (found 1).' "$Y36/discover-add2.log" || { fail=$((fail+1)); echo "FAIL: Y36 discover add2 exit $rc"; }
+[ "$(grep -cF '192.168.50.1:3632' "$cfg36")" = "1" ] && [ "$(grep -c '^PEERS=192.168.50.1:3632$' "$cfg36")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 discover peer duplicate"; }
+D36 discover > "$Y36/discover-auto.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 discover auto found" '192.168.50.1:3632' "$Y36/discover-auto.log" || { fail=$((fail+1)); echo "FAIL: Y36 discover auto exit $rc"; cat "$Y36/discover-auto.log" >&2; }
+D36 discover --json > "$Y36/discover-auto.json" 2>/dev/null
+if python3 - "$Y36/discover-auto.json" <<'PY36DA'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["subnets"] == ["192.168.50.0/24"] and d["port"] == 3632, d
+assert d["found"] == ["192.168.50.1:3632"], d
+assert d["added"] is False, d
+PY36DA
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y36 discover auto JSON"; fi
+A36_IP_NO_LAN=1 D36 discover > "$Y36/discover-nolan.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y36 discover no lan" 'Could not detect a private IPv4 LAN; pass --subnet A.B.C.0/24.' "$Y36/discover-nolan.log" || { fail=$((fail+1)); echo "FAIL: Y36 discover no lan exit $rc"; }
+D36 discover --subnet 8.8.8.0/24 > "$Y36/discover-public.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y36 discover public rejected" 'Subnet must be a private IPv4 range (10/8, 172.16/12 or 192.168/16).' "$Y36/discover-public.log" || { fail=$((fail+1)); echo "FAIL: Y36 discover public exit $rc"; }
+D36 discover --subnet 192.168.50.0/16 > "$Y36/discover-prefix.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y36 discover wide prefix" 'Subnet prefix must be between 24 and 30' "$Y36/discover-prefix.log" || { fail=$((fail+1)); echo "FAIL: Y36 discover prefix exit $rc"; }
+D36 discover --subnet 192.168.50.0 > "$Y36/discover-cidr.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y36 discover missing cidr" 'Subnet must be a private IPv4 CIDR' "$Y36/discover-cidr.log" || { fail=$((fail+1)); echo "FAIL: Y36 discover cidr exit $rc"; }
+D36 discover --subnet 192.168.50.0/30 --port 0 > "$Y36/discover-port.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 discover port exit $rc"; }
+[ -z "$(find "$Y36/tmp" -maxdepth 1 -name 'lfa-distcc-discover.*' -print -quit 2>/dev/null)" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 discover left temp file"; }
+
+# Clean keeps config, disable removes config, defaults work without config.
+D36 worker start >/dev/null 2>&1
+[ -e "$rt36/worker-termux.pid" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 pre-clean worker missing"; }
+D36 clean > "$Y36/clean.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 clean message" "Distcc runtime removed: $rt36" "$Y36/clean.log" || { fail=$((fail+1)); echo "FAIL: Y36 clean exit $rc"; }
+[ ! -e "$rt36" ] && [ -f "$cfg36" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 clean kept runtime or removed config"; }
+D36 clean > "$Y36/clean2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 clean second exit $rc"; }
+D36 worker start >/dev/null 2>&1; rc=$?
+[ "$rc" = "0" ] && [ -f "$rt36/worker-termux.pid" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 worker start after clean"; }
+D36 disable > "$Y36/disable.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 disable message" 'Distcc cluster disabled (saved configuration removed; runtime logs kept under ' "$Y36/disable.log" || { fail=$((fail+1)); echo "FAIL: Y36 disable exit $rc"; }
+[ ! -e "$cfg36" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 disable left config"; }
+[ -f "$rt36/worker-termux.log" ] && [ ! -e "$rt36/worker-termux.pid" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 disable runtime state"; }
+D36 status --json > "$Y36/status-disabled.json" 2>/dev/null
+if python3 - "$Y36/status-disabled.json" <<'PY36SD'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["configured"] is False and d["port"] == 3632 and d["peers"] == [], d
+PY36SD
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y36 status after disable"; fi
+D36 disable >/dev/null 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 disable idempotent exit $rc"; }
+D36 clean >/dev/null 2>&1
+# peers add without config creates a default config.
+D36 peers add 10.1.2.3 > "$Y36/peer-noconfig.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 peer add creates config" 'Added distcc peer 10.1.2.3:3632.' "$Y36/peer-noconfig.log" || { fail=$((fail+1)); echo "FAIL: Y36 peer add noconfig exit $rc"; }
+check "Y36 peer add default port cfg" 'PORT=3632' "$cfg36"
+check "Y36 peer add default peers cfg" 'PEERS=10.1.2.3:3632' "$cfg36"
+D36 disable >/dev/null 2>&1
+D36 clean >/dev/null 2>&1
+# Worker with no config uses safe loopback defaults.
+: > "$A36_CALLS"
+D36 worker start > "$Y36/worker-default.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y36 worker defaults" 'bind 127.0.0.1:3632, jobs 2, allow 127.0.0.1).' "$Y36/worker-default.log" || { fail=$((fail+1)); echo "FAIL: Y36 worker default exit $rc"; }
+check "Y36 worker defaults args" 'DISTCCD --daemon --no-detach --log-stderr --listen 127.0.0.1 --port 3632 --jobs 2 --allow 127.0.0.1' "$A36_CALLS"
+D36 clean >/dev/null 2>&1
+
+# Unknown subcommand/worker/doctor errors.
+D36 bogus > "$Y36/bad-sub.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y36 unknown subcommand" 'Unknown distcc command: bogus' "$Y36/bad-sub.log" || { fail=$((fail+1)); echo "FAIL: Y36 unknown subcommand exit $rc"; }
+D36 worker bogus > "$Y36/bad-wsub.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y36 unknown worker option" 'Unknown worker option: bogus' "$Y36/bad-wsub.log" || { fail=$((fail+1)); echo "FAIL: Y36 unknown worker option exit $rc"; }
+D36 doctor --bogus > "$Y36/bad-doc.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y36 unknown doctor option" 'Unknown doctor option: --bogus' "$Y36/bad-doc.log" || { fail=$((fail+1)); echo "FAIL: Y36 unknown doctor option exit $rc"; }
+D36 status --bogus > "$Y36/bad-status.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y36 unknown status option" 'Unknown status option: --bogus' "$Y36/bad-status.log" || { fail=$((fail+1)); echo "FAIL: Y36 unknown status option exit $rc"; }
+
+D36 clean >/dev/null 2>&1 || true
+export PATH="$BASE_PATH"
+unset A36_CALLS A36_NC_UP A36_CHILD_PIDS A36_FAIL_ONCE_FILE A36_GUEST_CC_VERSION A36_GUEST_CC_TARGET A36_GUEST_MISSING A36_IP_NO_LAN
+echo "===== Y36b: distcc documentation ====="
+[ -s "$REPO/docs/DISTCC.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36b distcc guide missing"; }
+check "Y36b guide command" 'lfa distcc' "$REPO/docs/DISTCC.md"
+check "Y36b guide loopback" '127.0.0.1' "$REPO/docs/DISTCC.md"
+check "Y36b guide lan opt-in" '--lan' "$REPO/docs/DISTCC.md"
+check "Y36b guide allow" '--allow CIDR' "$REPO/docs/DISTCC.md"
+check "Y36b guide worker command" 'distccd --daemon --no-detach --log-stderr --listen 127.0.0.1 --port 3632 --jobs 2 --allow 127.0.0.1' "$REPO/docs/DISTCC.md"
+check "Y36b guide guest" 'proot-distro login' "$REPO/docs/DISTCC.md"
+check "Y36b guide peers" 'lfa distcc peers add' "$REPO/docs/DISTCC.md"
+check "Y36b guide discover private" 'private IPv4' "$REPO/docs/DISTCC.md"
+check "Y36b guide fallback" 'DISTCC_FALLBACK=1' "$REPO/docs/DISTCC.md"
+check "Y36b guide doctor versions" 'Compiler/version checks' "$REPO/docs/DISTCC.md"
+check "Y36b guide package hint" 'pkg install distcc' "$REPO/docs/DISTCC.md"
+check "Y36b guide honest limits" 'Honest limits' "$REPO/docs/DISTCC.md"
+check "Y36b guide matching compiler" 'same compiler version' "$REPO/docs/DISTCC.md"
+check "Y36b guide public scan" 'public address' "$REPO/docs/DISTCC.md"
+check "Y36b README link" 'docs/DISTCC.md' "$REPO/README.md"
+check "Y36b README command" 'lfa distcc' "$REPO/README.md"
+check "Y36b README lan" '--lan' "$REPO/README.md"
+check "Y36b README fallback" 'DISTCC_FALLBACK=1' "$REPO/README.md"
+check "Y36b docs index" 'DISTCC.md' "$REPO/docs/README.md"
+check "Y36b architecture module" 'lfa-distcc.sh' "$REPO/docs/ARCHITECTURE.md"
+check "Y36b architecture worker" 'distccd --daemon --no-detach' "$REPO/docs/ARCHITECTURE.md"
+check "Y36b troubleshooting distcc" 'lfa distcc' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y36b troubleshooting section" '9.9' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y36b decisions distcc" 'Distributed builds use ordinary distcc workers' "$REPO/docs/DECISIONS.md"
+check "Y36b changelog distcc" 'lfa distcc' "$REPO/CHANGELOG.md"
+check "Y36b test report distcc" 'Distributed builds' "$REPO/docs/TEST-REPORT.md"
+check "Y36b incompatible distcc" 'lfa distcc' "$REPO/docs/INCOMPATIBLE.md"
+
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
 grep -qF 'docs/TROUBLESHOOTING.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z README does not link the troubleshooting guide"; }

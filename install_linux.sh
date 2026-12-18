@@ -140,6 +140,13 @@ if [ -f "$LFA_DIR/lib/lfa-audio.sh" ]; then
     . "$LFA_DIR/lib/lfa-audio.sh"
 fi
 
+# Distributed C/C++ builds (`lfa distcc`). Definitions only; the local worker
+# stays on loopback unless `lfa distcc enable --lan` is chosen explicitly.
+if [ -f "$LFA_DIR/lib/lfa-distcc.sh" ]; then
+    # shellcheck source=lib/lfa-distcc.sh
+    . "$LFA_DIR/lib/lfa-distcc.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1686,6 +1693,7 @@ Usage: lfa <command> [options]
   camera                   Android camera: /dev/video0 V4L2 bridge, stills, torch
   mic, microphone          Android microphone: live scrcpy source, recording fallback
   audio                    low-latency audio: AAudio/OpenSL ES sink, benchmark
+  distcc                   distributed builds: Termux/guest workers, peers, discovery
   display                  phone/desktop DPI, panel scale, fonts and geometry
   scratch                  temporary home or rootfs clone sessions
   slots                    per-instance display, VNC, Pulse and SSH slots
@@ -1778,6 +1786,10 @@ Examples:
   lfa audio status
   lfa audio enable -i ubuntu
   lfa audio benchmark --json
+  lfa distcc status
+  lfa distcc enable --peer 192.168.1.20
+  lfa distcc worker start
+  lfa distcc env
   lfa display status -i ubuntu
   lfa display profile desktop -i ubuntu
   lfa display profile auto -i ubuntu
@@ -7744,6 +7756,7 @@ lfa_cli() {
         camera) lfa_camera_cmd "$@" ;;
         mic|microphone) lfa_microphone_cmd "$@" ;;
         audio) lfa_audio_cmd "$@" ;;
+        distcc) lfa_distcc_cmd "$@" ;;
         display) lfa_display_cmd "$@" ;;
         scratch) lfa_scratch_cmd "$@" ;;
         slots) lfa_cli_slots "$@" ;;
@@ -10155,6 +10168,10 @@ EOF
     if [ -f "$LFA_DIR/lib/lfa-audio.sh" ]; then
         cp -f "$LFA_DIR/lib/lfa-audio.sh" "$PREFIX/bin/lfa-audio.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-audio.sh" 2>/dev/null || true
+    fi
+    if [ -f "$LFA_DIR/lib/lfa-distcc.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-distcc.sh" "$PREFIX/bin/lfa-distcc.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-distcc.sh" 2>/dev/null || true
     fi
     for _lfa_arch in aarch64 x86_64 arm; do
         for _lfa_kind in "copyup-$_lfa_arch-glibc.so" "clone-$_lfa_arch-bionic"; do

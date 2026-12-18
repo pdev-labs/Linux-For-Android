@@ -762,3 +762,46 @@ only reported when present. `benchmark` measures the software buffer
 configuration and playback completion, not acoustic latency through the
 speaker or headset, and no 20-40 ms end-to-end promise is made. Applications
 that pin another sink keep it.
+
+## D35: Distributed builds use ordinary distcc workers with loopback default and opt-in LAN
+
+Decision: `lfa distcc` wraps the Termux/guest `distcc` package. Configuration
+lives in `$PREFIX/var/lib/lfa/distcc/config.conf` (0600 in a 0700 directory);
+runtime PID files (PID plus `/proc` start time) and logs live under
+`$PREFIX/tmp/lfa-distcc` (0700 directory, 0600 files). The Termux worker runs
+`distccd --daemon --no-detach --log-stderr --listen 127.0.0.1 --port 3632
+--jobs 2 --allow 127.0.0.1` unless `enable --lan` is passed explicitly;
+`--lan` defaults to `0.0.0.0` with loopback plus RFC1918 allowlist entries,
+and non-loopback `--listen` is refused without `--lan`. Worker start ensures
+`$PREFIX/lib/distcc/<compiler-basename>` is a symlink to the resolved
+configured compiler so distccd's masquerade allowlist accepts that compiler
+without `--enable-tcp-insecure`. Workers start in their own session with
+`setsid` when available and stop terminates that whole session (not just the
+recorded PID, because guest `proot`/`distccd` children can use a different
+process group). Guest workers run through `proot-distro login`. Peers are
+manual `HOST[:PORT]` entries or results of
+`discover` over private IPv4 `/24`-`/30` subnets (`nc -z`, else Bash
+`/dev/tcp` with `timeout`, at most 16 probes at once); `--add` is required to
+save responders. `env` prints `DISTCC_HOSTS` (local worker and peers),
+`DISTCC_FALLBACK=1` by default and `CC="distcc CMD"`. `doctor` reports
+`distcc`, `distccd` and compiler versions/targets locally and for `-i NAME`,
+checks binding safety and probes configured peers. `enable` restarts a live
+managed worker and restores the previous configuration if a restart fails;
+`disable` stops workers and removes configuration, `clean` removes runtime
+files only.
+
+Why: distcc is a normal userspace TCP protocol that works inside proot and
+across Android's loopback/LAN without root, kernel modules, Android VPN or
+new native code. Loopback-by-default plus explicit `--lan` and an allowlist
+avoids exposing a compiler service by accident; private-only discovery avoids
+public scanning. Matching compiler versions and reachability are the usual
+distcc failure modes, so `doctor` checks them and `DISTCC_FALLBACK`
+keeps local builds working when peers fail.
+
+Cost: users must install `distcc` and a compiler (and matching versions in
+guests); nothing is installed automatically. Compiler version/target of a
+remote peer cannot be queried by this wrapper, only reachability; peer
+mismatches rely on distcc itself and local fallback. Discovery scans only one
+/24 per interface or an explicit private `/24`-`/30`; it is not an mDNS or
+broadcast protocol. No speedup benchmark is promised and Termux's sshd/desktop
+processes are untouched.

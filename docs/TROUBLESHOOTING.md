@@ -77,6 +77,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | `lfa tailscale` spike fails or serve is unreachable | [§9.6](#96-tailscale-userspace-spike-or-serve-fails) |
 | `lfa microphone` live source or recording fails | [§9.7](#97-microphone-source-or-recording-fails) |
 | `lfa audio` low-latency sink fails, reverts or benchmarks slowly | [§9.8](#98-low-latency-audio-sink-or-benchmark-fails) |
+| `lfa distcc` worker, tools, peers or discovery fails | [§9.9](#99-distcc-worker-tools-peers-or-discovery-fails) |
 | Install or desktop is very slow | [§10.1](#101-everything-is-slow) |
 | Android kills Termux (signal 9) | [§10.2](#102-android-kills-termux-signal-9) |
 | `lfa memguard` says low/critical, or why did memory not recover? | [§10.4](#104-memory-guardian-warnings-and-relief) |
@@ -1939,6 +1940,43 @@ temporary sink; its `wall_ms` and `configured_latency_us` describe the
 software buffer and playback path, not acoustic latency. PipeWire is
 reported for information when installed but is not required. See
 [AUDIO-LATENCY.md](AUDIO-LATENCY.md).
+
+### 9.9 `distcc` worker, tools, peers or discovery fails
+
+Symptom: `lfa distcc worker start` fails immediately, `doctor` reports a
+missing tool or version mismatch, peers are unreachable, or `discover` finds
+no workers.
+
+Start with read-only diagnostics and the worker log:
+
+```bash
+lfa distcc status --json
+lfa distcc doctor
+lfa distcc doctor -i ubuntu
+tail -n 80 "$PREFIX/tmp/lfa-distcc/worker-termux.log" 2>/dev/null
+tail -n 80 "$PREFIX/tmp/lfa-distcc/worker-guest-ubuntu.log" 2>/dev/null
+```
+
+`lfa distcc` does not install packages. In Termux run `pkg install distcc`
+for `distcc`/`distccd` and make sure the configured compiler (`--compiler`,
+default `cc`) exists. In a guest install `distcc` and the **same compiler
+version/target** as the Termux/peer side (`apt install distcc gcc` or the
+distro equivalent); `doctor -i NAME` fails on a version or target mismatch.
+Peers are manual `HOST[:PORT]` entries or results from `lfa distcc discover
+--subnet 192.168.1.0/24`, which scans private IPv4 `/24`-`/30` ranges only
+using `nc -z` (or Bash `/dev/tcp` with `timeout`). If auto-detection fails,
+pass `--subnet`.
+
+The local worker binds `127.0.0.1:3632` by default. A LAN peer cannot reach
+it until `lfa distcc enable --lan` (or a non-loopback `--listen` with
+`--lan`) is saved and the worker is restarted; keep `--allow CIDR` narrow
+and check the router/AP client isolation. `lfa distcc env` exports
+`DISTCC_FALLBACK=1` unless `--fallback-local 0` was configured, so a
+failed peer falls back to a local compile. `lfa distcc worker stop` and
+`disable` terminate only the recorded worker's own session/process group
+(never a broad process-name kill); `disable` removes the saved
+configuration and `clean` removes `$PREFIX/tmp/lfa-distcc` while keeping
+configuration. See [DISTCC.md](DISTCC.md).
 
 ## 10. Performance and Android limits
 

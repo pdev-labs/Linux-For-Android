@@ -15,6 +15,21 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- `lfa distcc` (`lib/lfa-distcc.sh`) adds distributed C/C++ builds with a
+  Termux `distccd` worker and optional `-i NAME` guest worker via
+  `proot-distro login`. The worker binds `127.0.0.1:3632` by default;
+  `--lan` is explicit opt-in to a LAN bind with a private allowlist
+  (`--allow CIDR`). Manual `HOST[:PORT]` peers and private-IPv4
+  `/24`-`/30` `discover` (`--add`) feed `env`, which exports `DISTCC_HOSTS`,
+  `DISTCC_FALLBACK=1` and `CC="distcc CMD"`. `doctor` checks
+  `distcc`/`distccd`/compiler versions and targets locally and in a guest,
+  bind safety and peer reachability; `enable` restarts a live worker with
+  rollback on failure. Configuration is stored under
+  `$PREFIX/var/lib/lfa/distcc` and runtime PID/log files under
+  `$PREFIX/tmp/lfa-distcc`; worker start ensures the distccd compiler
+  masquerade symlink and workers stop as their own session/process group so
+  guest children do not linger. Packages are never installed automatically.
+  See [docs/DISTCC.md](docs/DISTCC.md).
 - `lfa audio` (`lib/lfa-audio.sh`) adds low-latency Android output through
   PulseAudio's `module-aaudio-sink` (`sink_name=lfa_lowlat`, `latency`,
   `rate`, `pm`) with explicit `--backend auto|aaudio|sles` and

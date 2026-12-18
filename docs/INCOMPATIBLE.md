@@ -60,6 +60,7 @@ These may start, or may work on some distros, but LFA does not promise them.
 | Forcing Android/DeX to resize the guest X screen | `lfa display` changes DPI, fonts, panel scale, cursor, and themes inside the desktop, not the Android display server. Some devices keep Termux:X11 at the phone resolution over DeX; use manual `lfa display profile phone|desktop` or `dpi N`. |
 | Scratch sessions with Android shared storage | `lfa scratch` sessions run proot-distro `--isolated`, so `/sdcard`, `/storage`, and `/mnt` are hidden by design. Use a normal session for shared storage; scratch trees are temporary userspace copies, not kernel snapshots or filesystem overlays. |
 | Fast scratch mode with static binaries or direct syscalls | `--scratch=system --fast` uses an `LD_PRELOAD` copy-up shim over hardlinks. Static binaries, raw syscalls, `io_uring`, `AT_SECURE` loaders, and inherited fds bypass it and can modify the original rootfs; xattrs/ACLs are not copied. Use `--scratch=system` for untrusted, static, or xattr-sensitive workloads. |
+| Distributed builds with mismatched compiler versions or LAN isolation | `lfa distcc` uses the ordinary Termux/guest `distcc` package and requires matching compiler versions/targets on clients and workers; `pkg install distcc` is never automatic. LAN binding is opt-in and allowlisted, and `discover` scans only private IPv4 ranges. |
 
 ## Android 5/6 and Android 7 limitations
 

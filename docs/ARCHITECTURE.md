@@ -165,6 +165,30 @@ sink. `benchmark` loads a temporary uniquely named sink, plays silent PCM
 via `paplay`, reads the configured fixed latency from `pactl list sinks`, and
 unloads it without changing the default sink.
 
+`lib/lfa-distcc.sh` manages distributed C/C++ builds. It saves one cluster
+configuration under `$PREFIX/var/lib/lfa/distcc/config.conf` (mode 0600 in a
+0700 directory) with the port, jobs, compiler, fallback flag, listen address,
+allowlist and peer list. The local worker runs
+`distccd --daemon --no-detach --log-stderr --listen ADDR --port PORT --jobs N
+--allow CIDR...`; before starting it ensures the distccd masquerade
+allowlist has `$PREFIX/lib/distcc/<compiler>` symlinked to the resolved
+configured compiler (no insecure TCP mode). Without `--lan` it binds
+`127.0.0.1` and allows only loopback, while `--lan`
+opts in to a LAN bind with a private default allowlist. Guest workers run the
+same command through `proot-distro login`; workers start in their own session
+with `setsid` when available and stop terminates every process in that session
+(so guest `proot`/`distccd` children do not linger). PID plus `/proc` start
+time and logs live under `$PREFIX/tmp/lfa-distcc` (0700 directory, 0600 files).
+Manual
+peers use `HOST[:PORT]`; `discover` scans only private IPv4 `/24`-`/30`
+ranges with at most 16 concurrent `nc`/`/dev/tcp` probes and `--add` appends
+responders. `env` exports `DISTCC_HOSTS` (local worker plus peers),
+`DISTCC_FALLBACK` (default 1) and `CC="distcc CMD"`, and `doctor`
+checks `distcc`, `distccd` and compiler versions/targets locally and in an
+optional guest, safe binding and peer reachability. `enable` restarts a live
+managed worker and restores the previous configuration if that fails; no
+package is installed automatically.
+
 `lib/lfa-tailscale.sh` is a temporary userspace spike, not an installed
 service. All binaries, downloads, `HOME`/XDG dirs, `TMPDIR`, state, socket,
 logs, PID and `spike-report.json` live under `$PREFIX/tmp/lfa-tailscale-test`
