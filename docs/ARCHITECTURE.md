@@ -119,6 +119,15 @@ and optionally starts that slot's guest sshd. Its boot hook is a standalone
 the desktop boot script. `stop` signals only the recorded wrapper and guest
 sshd; uninstall removes the same state.
 
+`lib/lfa-memguard.sh` is a single global sampler rather than a per-instance
+session: it reads `/proc/meminfo`, resolves percentage thresholds from
+`MemTotal`, writes a latest snapshot plus transition log under
+`$PREFIX/var/lib/lfa/memguard/`, and keeps its monitor PID with a `/proc`
+start time. Its only optional action beyond notifications is
+`--action stop-headless`, which calls the headless stop helper for LFA
+headless servers only; it never signals desktop/shell processes or changes
+Android LMK configuration.
+
 The VNC server runs inside the proot session, which is why the launcher keeps an
 `exec sleep 2147483647` alive: `proot --kill-on-exit` would otherwise reap
 the server when the login command returns. `exec` matters for shutdown: a

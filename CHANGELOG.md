@@ -15,6 +15,16 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- `lfa memguard` (`lib/lfa-memguard.sh`) watches Android memory pressure from
+  `/proc/meminfo` (`MemAvailable`, or `MemFree+Buffers+Cached`), classifies
+  ok/low/critical with auto 12%/6% thresholds (256/128 MiB floors), logs
+  transitions under `$PREFIX/var/lib/lfa/memguard/`, and posts Termux:API
+  notifications. `check` exits 0/1/2 for scripts; `status`/`--json`, `start`,
+  `stop`, `disable` and `logs` manage a guarded background monitor with a
+  PID/`/proc` start-time check. Optional `--action stop-headless` stops only
+  running LFA headless servers on critical and logs each relieved instance;
+  the guardian never changes Android LMK settings or kills arbitrary
+  processes. See [docs/MEMGUARD.md](docs/MEMGUARD.md).
 - `lfa headless` (`lib/lfa-headless.sh`) runs a distribution as a background
   server without a desktop, X11, VNC or PulseAudio. `headless start` keeps a
   proot login alive (default `exec sleep 2147483647`, or `--command CMD`),

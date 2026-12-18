@@ -104,6 +104,13 @@ if [ -f "$LFA_DIR/lib/lfa-headless.sh" ]; then
     . "$LFA_DIR/lib/lfa-headless.sh"
 fi
 
+# Device memory guard (`lfa memguard`). Definitions only; nothing samples
+# memory until a subcommand runs.
+if [ -f "$LFA_DIR/lib/lfa-memguard.sh" ]; then
+    # shellcheck source=lib/lfa-memguard.sh
+    . "$LFA_DIR/lib/lfa-memguard.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1653,6 +1660,7 @@ Usage: lfa <command> [options]
   slots                    per-instance display, VNC, Pulse and SSH slots
   ssh                      opt-in guest sshd on this instance's slot port
   headless                 background server without desktop/X11/VNC/Pulse
+  memguard                 memory guardian: sample free RAM, warn and relieve
   storage                  Android shared storage: status, repair, run helpers
   web                      share the desktop with a browser on the LAN
   codec                    hardware video decode with Android MediaCodec
@@ -1742,6 +1750,9 @@ Examples:
   lfa ssh status -i ubuntu
   lfa headless start -i ubuntu --ssh
   lfa headless status -i ubuntu
+  lfa memguard status
+  lfa memguard check --low-mb 512 --critical-mb 256
+  lfa memguard start --action stop-headless
   lfa notice off
 HELP
 }
@@ -7537,6 +7548,7 @@ lfa_cli() {
             slots) lfa_slots_usage ;;
             ssh) lfa_ssh_usage ;;
             headless) lfa_headless_usage ;;
+            memguard) lfa_memguard_usage ;;
             *) lfa_cli_usage ;;
         esac
         return 0
@@ -7688,6 +7700,7 @@ lfa_cli() {
         slots) lfa_cli_slots "$@" ;;
         ssh) lfa_cli_ssh "$@" ;;
         headless) lfa_headless_cmd "$@" ;;
+        memguard) lfa_memguard_cmd "$@" ;;
         appimage|app) lfa_cli_appimage "$@" ;;
         storage) lfa_cli_storage "$@" ;;
         web) lfa_cli_web "$@" ;;
@@ -10066,6 +10079,10 @@ EOF
     if [ -f "$LFA_DIR/lib/lfa-headless.sh" ]; then
         cp -f "$LFA_DIR/lib/lfa-headless.sh" "$PREFIX/bin/lfa-headless.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-headless.sh" 2>/dev/null || true
+    fi
+    if [ -f "$LFA_DIR/lib/lfa-memguard.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-memguard.sh" "$PREFIX/bin/lfa-memguard.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-memguard.sh" 2>/dev/null || true
     fi
     for _lfa_arch in aarch64 x86_64 arm; do
         for _lfa_kind in "copyup-$_lfa_arch-glibc.so" "clone-$_lfa_arch-bionic"; do

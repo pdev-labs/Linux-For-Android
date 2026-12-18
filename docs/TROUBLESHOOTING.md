@@ -75,6 +75,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | SSH dies after a few minutes | [§9.4](#94-ssh-dies-randomly) |
 | Install or desktop is very slow | [§10.1](#101-everything-is-slow) |
 | Android kills Termux (signal 9) | [§10.2](#102-android-kills-termux-signal-9) |
+| `lfa memguard` says low/critical, or why did memory not recover? | [§10.4](#104-memory-guardian-warnings-and-relief) |
 | Phone sleeps and the session dies | [§10.3](#103-phone-sleep-and-battery-optimisation) |
 | Which update command should I use? | [§11.1](#111-manager-update-distro-update-or-menu-12) |
 | Everything is broken, how do I recover? | [§12](#12-recovery-ladder) |
@@ -1866,6 +1867,34 @@ charging phone is the most reliable setup for a long install.
 Low memory: `free -m` shows the guest's view; Android may still kill
 background apps. Close other apps, use a lighter desktop, and avoid swap tools.
 They cannot create a real swap file inside proot.
+
+### 10.4 Memory guardian warnings and relief
+
+Symptom: `lfa memguard check` exits `1` or `2`, the guardian log shows
+`LEVEL=low`/`LEVEL=critical`, notifications appear, or a headless server
+stopped unexpectedly after enabling `--action stop-headless`.
+
+Check current memory and thresholds:
+
+```bash
+lfa memguard status --json
+lfa memguard check --low-mb 1000 --critical-mb 500
+lfa memguard logs
+```
+
+Exit code `0` means available memory is above low, `1` is low, and `2` is
+critical. Default thresholds are 12%/6% of `MemTotal` with 256/128 MiB
+floors; `MemAvailable` falls back to `MemFree + Buffers + Cached` when
+missing. Notifications require Termux:API and are disabled by
+`LFA_NO_ANDROID_NOTIFY=1`; they are best-effort. The default action is
+`notify` only. If `--action stop-headless` is active, a critical transition
+stops running `lfa headless` servers for this prefix and logs
+`relieved-instance=<name>`; desktops, shells, guest-sshd-only sessions and
+unrelated processes are not killed. `lfa memguard stop` stops the watcher but
+keeps config/history; `lfa memguard disable` removes it. The guardian cannot
+prevent a sudden spike between samples or change Android LMK settings; for
+Termux being killed use §10.2 and close heavy apps as well. See
+[MEMGUARD.md](MEMGUARD.md).
 
 ## 11. Updates and migration
 

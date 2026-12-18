@@ -5846,6 +5846,235 @@ check "Y30b troubleshooting headless" 'lfa headless' "$REPO/docs/TROUBLESHOOTING
 check "Y30b decisions headless" 'headless server' "$REPO/docs/DECISIONS.md"
 check "Y30b test report" 'Headless server' "$REPO/docs/TEST-REPORT.md"
 
+echo "===== Y31: memory guardian ====="
+fresh_env
+Y31="$T/y31"
+mkdir -p "$Y31"
+mg31_mem() { # fixture: total_kb avail_kb [swap_total_kb] [swap_free_kb]
+    printf 'MemTotal:       %s kB\nMemFree:         %s kB\nMemAvailable:    %s kB\nBuffers:             0 kB\nCached:              0 kB\nSwapTotal:      %s kB\nSwapFree:       %s kB\n' "$1" "$2" "$2" "${3:-0}" "${4:-0}" > "$Y31/meminfo"
+}
+mg31_nofree() { # fallback fixture without MemAvailable (Free + Buffers + Cached)
+    printf 'MemTotal:       8388608 kB\nMemFree:         %s kB\nBuffers:         100000 kB\nCached:          300000 kB\nSwapTotal:             0 kB\nSwapFree:              0 kB\n' "$1" > "$Y31/meminfo"
+}
+MG31() { timeout 30 bash "$REPO/install_linux.sh" --cli memguard "$@"; }
+wait31() { # $1 file, $2 literal, $3 tries (default 60)
+    local _i=0 _n="${3:-60}"
+    while [ "$_i" -lt "$_n" ]; do
+        grep -qF -- "$2" "$1" 2>/dev/null && return 0
+        sleep 0.1 2>/dev/null || sleep 1
+        _i=$((_i + 1))
+    done
+    return 1
+}
+export LFA_MEMINFO_FILE="$Y31/meminfo"
+
+# Help and CLI discovery.
+MG31 help > "$Y31/help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 memguard help exit $rc"; }
+check "Y31 help usage" 'Usage: lfa memguard' "$Y31/help.log"
+check "Y31 help check exit" '0=ok, 1=low, 2=critical' "$Y31/help.log"
+check "Y31 help relief" 'stop-headless' "$Y31/help.log"
+check "Y31 help honest lmk" 'never changes Android LMK settings' "$Y31/help.log"
+bash "$REPO/install_linux.sh" --cli help > "$Y31/clihelp.log" 2>&1
+check "Y31 CLI help memguard" 'memguard                 memory guardian: sample free RAM, warn and relieve' "$Y31/clihelp.log"
+
+# One-shot check levels with explicit thresholds and JSON.
+mg31_mem 8192000 2000000 0 0
+MG31 check --low-mb 1000 --critical-mb 500 --json > "$Y31/check-ok.json" 2> "$Y31/check-ok.err"; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 check ok exit $rc"; cat "$Y31/check-ok.err" >&2; }
+if python3 - "$Y31/check-ok.json" <<'PY31OK'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["level"] == "ok", d
+assert d["available_mb"] == 1953, d
+assert d["total_mb"] == 8000, d
+assert d["low_mb"] == 1000 and d["critical_mb"] == 500, d
+PY31OK
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y31 check ok JSON"; fi
+mg31_mem 8192000 700000 0 0
+MG31 check --low-mb 1000 --critical-mb 500 > "$Y31/check-low.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 check low exit $rc"; }
+check "Y31 check low text" 'level=low available_mb=683 total_mb=8000 low_mb=1000 critical_mb=500' "$Y31/check-low.log"
+mg31_mem 8192000 400000 0 0
+MG31 check --low-mb 1000 --critical-mb 500 --json > "$Y31/check-crit.json" 2>/dev/null; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 check critical exit $rc"; }
+if python3 - "$Y31/check-crit.json" <<'PY31CR'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["level"] == "critical", d
+assert d["available_mb"] == 390, d
+PY31CR
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y31 check critical JSON"; fi
+
+# Automatic thresholds: 12% / 6% with floors.
+mg31_mem 4000000 3000000 0 0
+MG31 check > "$Y31/auto.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 auto check exit $rc"; }
+check "Y31 auto low" 'low_mb=468' "$Y31/auto.log"
+check "Y31 auto critical" 'critical_mb=234' "$Y31/auto.log"
+mg31_mem 100000 90000 0 0
+MG31 check > "$Y31/floor.log" 2>&1
+check "Y31 threshold floor low" 'low_mb=256' "$Y31/floor.log"
+check "Y31 threshold floor critical" 'critical_mb=128' "$Y31/floor.log"
+
+# MemAvailable fallback and error paths.
+mg31_nofree 600000
+MG31 check --low-mb 1000 --critical-mb 500 > "$Y31/fallback.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 MemAvailable fallback exit $rc"; }
+check "Y31 fallback level" 'level=low available_mb=976' "$Y31/fallback.log"
+MG31 check --low-mb 500 --critical-mb 500 > "$Y31/bad-thr.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 bad thresholds exit $rc"; }
+check "Y31 bad threshold msg" '--critical-mb must be lower than --low-mb' "$Y31/bad-thr.log"
+MG31 check --low-mb abc > "$Y31/bad-low.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 invalid low exit $rc"; }
+export LFA_MEMINFO_FILE="$Y31/missing-meminfo"
+MG31 check > "$Y31/missing.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 missing meminfo exit $rc"; }
+check "Y31 missing meminfo msg" 'Could not read' "$Y31/missing.log"
+export LFA_MEMINFO_FILE="$Y31/meminfo"
+
+# Validation for start/options.
+MG31 start --action bogus > "$Y31/bad-action.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 bad action exit $rc"; }
+check "Y31 bad action msg" 'Invalid --action: bogus' "$Y31/bad-action.log"
+MG31 start --interval 0 > "$Y31/bad-int.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 bad interval exit $rc"; }
+MG31 start --low-mb 0 > "$Y31/bad-low0.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 zero low exit $rc"; }
+MG31 start --low-mb 500 --critical-mb 600 > "$Y31/bad-order.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 bad order exit $rc"; }
+MG31 bogus > "$Y31/bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 bogus command exit $rc"; }
+
+# Status before starting.
+mg31_mem 8192000 2000000 0 0
+MG31 status --json > "$Y31/status0.json" 2>/dev/null; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 status0 exit $rc"; }
+if python3 - "$Y31/status0.json" <<'PY31S0'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["running"] is False, d
+assert d["level"] == "ok", d
+assert d["low_mb"] == 960 and d["critical_mb"] == 480, d
+assert d["action"] == "notify" and d["interval"] == "10", d
+PY31S0
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y31 status0 JSON"; fi
+
+# Start the guardian with notifications enabled (stubbed Termux:API).
+export LFA_NO_ANDROID_NOTIFY=0
+MG31 start --low-mb 1000 --critical-mb 500 --interval 0.2 > "$Y31/start.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 start exit $rc"; cat "$Y31/start.log" >&2; }
+check "Y31 start output" 'Memory guardian started' "$Y31/start.log"
+check "Y31 start interval" 'interval 0.2s' "$Y31/start.log"
+check "Y31 start action" 'action notify' "$Y31/start.log"
+MGPID="$(awk '{print $1}' "$PREFIX/var/lib/lfa/memguard/guard.pid" 2>/dev/null)"
+kill -0 "$MGPID" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 guardian pid not alive"; }
+[ "$(stat -c %a "$PREFIX/var/lib/lfa/memguard")" = "700" ] && [ "$(stat -c %a "$PREFIX/var/lib/lfa/memguard/config")" = "600" ] && [ "$(stat -c %a "$PREFIX/var/lib/lfa/memguard/guard.pid")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 guardian perms"; }
+check "Y31 config low" 'LOW_MB=1000' "$PREFIX/var/lib/lfa/memguard/config"
+check "Y31 config crit" 'CRIT_MB=500' "$PREFIX/var/lib/lfa/memguard/config"
+check "Y31 config interval" 'INTERVAL=0.2' "$PREFIX/var/lib/lfa/memguard/config"
+wait31 "$PREFIX/var/lib/lfa/memguard/state" 'LEVEL=ok' 60 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 state ok not written"; }
+wait31 "$PREFIX/var/lib/lfa/memguard/guard.log" 'LEVEL=ok' 60 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 log ok not written"; }
+MG31 start --low-mb 1000 --critical-mb 500 --interval 0.2 > "$Y31/start-again.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 start again exit $rc"; }
+check "Y31 already running" "Memory guardian is already running (pid $MGPID)" "$Y31/start-again.log"
+
+# Transitions ok -> low -> critical -> ok update state/log/notifications.
+mg31_mem 8192000 700000 0 0
+wait31 "$PREFIX/var/lib/lfa/memguard/guard.log" 'LEVEL=low avail=683MB' 80 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 low transition missing"; cat "$PREFIX/var/lib/lfa/memguard/guard.log" >&2; }
+check "Y31 state low" 'LEVEL=low' "$PREFIX/var/lib/lfa/memguard/state"
+wait31 "$HOME/notification.log" 'Low memory' 40 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 low notification missing"; }
+mg31_mem 8192000 400000 0 0
+wait31 "$PREFIX/var/lib/lfa/memguard/guard.log" 'LEVEL=critical avail=390MB' 80 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 critical transition missing"; }
+wait31 "$HOME/notification.log" 'Critical memory' 40 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 critical notification missing"; }
+check "Y31 notification id" '--id lfa-memguard' "$HOME/notification.log"
+mg31_mem 8192000 2000000 0 0
+wait31 "$PREFIX/var/lib/lfa/memguard/guard.log" 'LEVEL=ok avail=1953MB' 80 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 recovery transition missing"; }
+wait31 "$HOME/notification.log" 'Memory recovered' 40 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 recovery notification missing"; }
+check "Y31 state recovered" 'LEVEL=ok' "$PREFIX/var/lib/lfa/memguard/state"
+MG31 status --json > "$Y31/status1.json" 2>/dev/null
+if python3 - "$Y31/status1.json" "$MGPID" <<'PY31S1'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["running"] is True, d
+assert d["pid"] == int(sys.argv[2]), d
+assert d["last_level"] == "ok", d
+assert d["last_available_mb"] == 1953, d
+assert d["low_override_mb"] == 1000 and d["critical_override_mb"] == 500, d
+PY31S1
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y31 running status JSON"; fi
+MG31 status > "$Y31/status1.txt" 2>&1
+check "Y31 status text guard" "guard:          running (pid $MGPID)" "$Y31/status1.txt"
+check "Y31 status text level" 'level:          ok' "$Y31/status1.txt"
+check "Y31 status text thresholds" 'thresholds:     low 1000 MB, critical 500 MB' "$Y31/status1.txt"
+MG31 logs > "$Y31/logs.log" 2>&1
+check "Y31 logs cross check" 'LEVEL=critical' "$Y31/logs.log"
+
+# Stop keeps config and history; second stop is a no-op.
+MG31 stop > "$Y31/stop.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 stop exit $rc"; }
+check "Y31 stop output" 'Memory guardian stopped.' "$Y31/stop.log"
+! kill -0 "$MGPID" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 guardian still alive after stop"; }
+[ -s "$PREFIX/var/lib/lfa/memguard/config" ] && [ -s "$PREFIX/var/lib/lfa/memguard/guard.log" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 stop removed config/log"; }
+MG31 stop > "$Y31/stop2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 second stop exit $rc"; }
+check "Y31 stop not running" 'Memory guardian is not running.' "$Y31/stop2.log"
+printf '999999 123\n' > "$PREFIX/var/lib/lfa/memguard/guard.pid"
+MG31 status --json > "$Y31/status-stale.json" 2>/dev/null
+if python3 - "$Y31/status-stale.json" <<'PY31ST'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["running"] is False, d
+PY31ST
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y31 stale pid reported running"; fi
+[ ! -e "$PREFIX/var/lib/lfa/memguard/guard.pid" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 stale guardian pid left"; }
+
+# --action stop-headless stops only a running LFA headless server.
+mkdir -p "$PREFIX/var/lib/proot-distro/containers/mtest/rootfs/etc"
+sleep 60 & HSLEEP=$!
+sleep 60 & USLEEP=$!
+mkdir -p "$PREFIX/var/lib/lfa/headless/mtest"
+printf '%s 0\n' "$HSLEEP" > "$PREFIX/var/lib/lfa/headless/mtest/server.pid"
+mg31_mem 8192000 400000 0 0
+MG31 start --restart --action stop-headless --low-mb 1000 --critical-mb 500 --interval 0.2 > "$Y31/start-relief.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 relief start exit $rc"; cat "$Y31/start-relief.log" >&2; }
+wait31 "$PREFIX/var/lib/lfa/memguard/guard.log" 'relieved-instance=mtest' 80 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 relief action not logged"; cat "$PREFIX/var/lib/lfa/memguard/guard.log" >&2; }
+! kill -0 "$HSLEEP" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 headless server not relieved"; kill "$HSLEEP" 2>/dev/null || true; }
+kill -0 "$USLEEP" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 unrelated process was killed"; }
+kill "$USLEEP" 2>/dev/null || true
+MG31 stop >/dev/null 2>&1 || true
+
+# Disable removes all guardian state; logs then reports none.
+MG31 disable > "$Y31/disable.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 disable exit $rc"; }
+check "Y31 disable output" 'Memory guardian disabled' "$Y31/disable.log"
+[ ! -e "$PREFIX/var/lib/lfa/memguard" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 disable left state dir"; }
+MG31 logs > "$Y31/logs-none.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 logs none exit $rc"; }
+check "Y31 logs none" 'No memory guardian log yet.' "$Y31/logs-none.log"
+
+# Wiring/syntax.
+bash -n "$REPO/lib/lfa-memguard.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31 memguard syntax"; }
+check "Y31 runtime copy" 'cp -f "$LFA_DIR/lib/lfa-memguard.sh" "$PREFIX/bin/lfa-memguard.sh"' "$REPO/install_linux.sh"
+check "Y31 CLI dispatch" 'memguard) lfa_memguard_cmd "$@"' "$REPO/install_linux.sh"
+
+echo "===== Y31b: memory guardian documentation ====="
+[ -s "$REPO/docs/MEMGUARD.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y31b memguard guide missing"; }
+check "Y31b guide command" 'lfa memguard' "$REPO/docs/MEMGUARD.md"
+check "Y31b guide check exits" '0=ok, 1=low, 2=critical' "$REPO/docs/MEMGUARD.md"
+check "Y31b guide thresholds" '12%' "$REPO/docs/MEMGUARD.md"
+check "Y31b guide stop-headless" 'stop-headless' "$REPO/docs/MEMGUARD.md"
+check "Y31b guide no lmk changes" 'never changes Android LMK' "$REPO/docs/MEMGUARD.md"
+check "Y31b guide state path" 'var/lib/lfa/memguard' "$REPO/docs/MEMGUARD.md"
+check "Y31b guide honest limits" 'Honest limits' "$REPO/docs/MEMGUARD.md"
+check "Y31b README link" 'docs/MEMGUARD.md' "$REPO/README.md"
+check "Y31b README command" 'lfa memguard' "$REPO/README.md"
+check "Y31b docs index" 'MEMGUARD.md' "$REPO/docs/README.md"
+check "Y31b architecture module" 'lfa-memguard.sh' "$REPO/docs/ARCHITECTURE.md"
+check "Y31b troubleshooting memguard" 'lfa memguard' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y31b decisions memguard" 'memory guardian' "$REPO/docs/DECISIONS.md"
+check "Y31b test report" 'Memory guardian' "$REPO/docs/TEST-REPORT.md"
+
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
 grep -qF 'docs/TROUBLESHOOTING.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z README does not link the troubleshooting guide"; }

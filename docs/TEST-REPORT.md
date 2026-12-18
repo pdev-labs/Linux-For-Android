@@ -1,6 +1,6 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=2050 FAIL=0`.
+> Current development suite: `PASS=2144 FAIL=0`.
 
 ## Instance slots, 2026-12-17
 
@@ -29,6 +29,17 @@ Host verification of `lfa headless` and its launcher/state integration
 | Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-headless.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-headless.sh` to `$PREFIX/bin` |
 | Headless lifecycle on the phone | **phone-verified in `temp-test-wireless`**: `lfa headless start -i temp-test-wireless --command 'echo phone-headless-ok; sleep 300'` created the 0700 state dir, started the proot login as `tester`, logged `phone-headless-ok`, and reported the live PID in status JSON; `lfa headless logs` showed the output and `stop` killed the wrapper; `--ssh` started the guest sshd on loopback port 2201 (`ssh status` running, port open), and `stop` closed 2201 while keeping SSH config; `enable --no-start` wrote the executable `~/.termux/boot/lfa-headless-temp-test-wireless.sh` hook and status reported `autostart:true`, then `disable` removed the hook and state directory; `lfa ssh disable` cleaned the SSH state; the active `ubuntu` proot session stayed alive and no headless guest wrappers remained |
 | Honest limit | Host tests use a fake `proot-distro` and fake sshd listener; phone verification used short-lived custom commands and the existing CLI-only container, so a real long-running service, reboot/Termux:Boot startup, and Android signal-9 behavior were not exercised. No desktop/X11/VNC/Pulse process was started by headless mode |
+
+## Memory guardian, 2026-12-18
+
+Host verification of `lfa memguard` (`feat/memguard`).
+
+| Check | Result |
+|---|---|
+| Host tests (Y31/Y31b, 94 checks) | **host-verified**: fixtures cover help/CLI usage, `check` ok/low/critical exit codes 0/1/2 and JSON, explicit/auto thresholds and floors, missing-`MemAvailable` fallback, invalid option/threshold/missing-meminfo errors, status text/JSON, guardian start/stop/idempotence/restart, state/config/PID permissions, transition log/state/notification updates for ok→low→critical→ok (with fake `termux-notification`), logs, stale PID cleanup, `--action stop-headless` relieving only a fake headless server while leaving an unrelated process alive, disable cleanup, and documentation/links |
+| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-memguard.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-memguard.sh` to `$PREFIX/bin` |
+| Memory status and monitor on the phone | **phone-verified in `temp-test-wireless`**: real `/proc/meminfo` status/check reported `level: ok`, `available_mb: 3313`, `total_mb: 7504`, auto thresholds `900/450 MB` and swap values; with `LFA_MEMINFO_FILE` fixtures and `LFA_NO_ANDROID_NOTIFY=1`, the monitor started as a live PID with interval 0.2s, logged `LEVEL=ok` → `LEVEL=low` → `LEVEL=critical` → `LEVEL=ok` at 1953/683/390/1953 MB, updated status JSON (`running:true`, last level/available), stopped cleanly, and `disable` removed the state directory; the active `ubuntu` proot session remained alive |
+| Honest limit | Real notifications and `--action stop-headless` on the phone were not triggered (no real memory pressure was induced; notifications were suppressed to avoid disturbing the device); those paths are host-verified with fixtures/stubs. The guardian is a polling tool and cannot prevent sudden memory spikes or change Android LMK settings |
 
 ## Scratch sessions, 2026-12-17
 

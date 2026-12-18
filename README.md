@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `2050` checks with 0 failures. The same suite runs on the
+> The test suite runs `2144` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -462,6 +462,12 @@ as experimental only.
   guest sshd. `status`, `list`, `logs`, `stop`, `enable` (a separate
   Termux:Boot hook) and `disable` manage it. See
   [docs/HEADLESS.md](docs/HEADLESS.md).
+- `lfa memguard` samples `/proc/meminfo` for Android memory pressure,
+  classifies `ok`/`low`/`critical`, logs transitions and notifies through
+  Termux:API, and can opt-in stop only LFA headless servers at critical
+  (`--action stop-headless`). `status`, one-shot `check` (exit `0`/`1`/`2`),
+  `start`, `logs`, `stop` and `disable` manage it. It never changes Android
+  LMK settings or kills arbitrary processes. See [docs/MEMGUARD.md](docs/MEMGUARD.md).
 
 ### Portability and convenience
 
@@ -586,6 +592,7 @@ is accepted.
 | `lfa slots` | per-instance display `:N`, VNC `5900+N`, Pulse `4712+N`, SSH `2200+N`; `list`, `show`, `clean` |
 | `lfa ssh` | opt-in guest sshd on the instance slot port; `status`, `enable`, `start`, `stop`, `disable`, `--lan` |
 | `lfa headless` | background server without desktop/X11/VNC/Pulse; `start`, `stop`, `status`, `list`, `enable`, `disable`, `logs` |
+| `lfa memguard` | sample free RAM, warn on low/critical memory, and optionally stop headless servers; `status`, `check`, `start`, `stop`, `disable`, `logs` |
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
@@ -639,6 +646,8 @@ lfa ssh status -i ubuntu
 lfa ssh enable -i ubuntu
 lfa headless start -i ubuntu --ssh
 lfa headless status -i ubuntu
+lfa memguard status
+lfa memguard check --low-mb 1000 --critical-mb 500
 lfa appimage add ~/Foo.AppImage
 lfa appimage run Foo
 lfa storage status
@@ -874,6 +883,32 @@ PID mode `0600`); `enable` writes a separate `~/.termux/boot/lfa-headless-<name>
 hook without touching the desktop boot script. `--ssh` reuses the slot guest
 sshd and `--lan` is explicit; Termux's own sshd on `8022` is never changed.
 See [docs/HEADLESS.md](docs/HEADLESS.md).
+
+### Memory guardian
+
+Watch Android memory pressure while long builds or headless servers run:
+
+```bash
+lfa memguard status
+lfa memguard check --json --low-mb 1000 --critical-mb 500  # 0=ok, 1=low, 2=critical
+lfa memguard start --interval 10                          # notify only
+lfa memguard start --action stop-headless                 # opt-in relief
+lfa memguard logs --follow
+lfa memguard stop
+lfa memguard disable
+```
+
+Auto thresholds are 12% of `MemTotal` for low and 6% for critical, with
+minimums of 256 MiB and 128 MiB; `--low-mb` and `--critical-mb` override them
+(critical must be below low). The guardian reads `MemAvailable` (or
+`MemFree + Buffers + Cached` when unavailable), stores config/state/log under
+`$PREFIX/var/lib/lfa/memguard/` (mode `0700`), tracks the monitor PID with its
+`/proc` start time, and posts Termux:API notifications on low/critical/recovery
+transitions. `--action stop-headless` stops only running LFA headless servers
+on a critical transition and logs `relieved-instance=NAME`; it never kills
+desktops, shells or unrelated processes and never changes Android's low-memory
+killer. A polling monitor cannot prevent a sudden spike between samples. See
+[docs/MEMGUARD.md](docs/MEMGUARD.md).
 
 ### USB devices
 
@@ -2285,7 +2320,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=2050 FAIL=0
+./tests/test-all.sh   # expect: PASS=2144 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

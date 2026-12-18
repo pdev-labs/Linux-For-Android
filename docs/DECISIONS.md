@@ -606,3 +606,28 @@ a fake proot-distro and listener, so argument order, PID tracking, state and
 cleanup are verified, while a real long-running guest service depends on the
 guest's packages and Android process limits. A future OOM/memory guard branch
 can watch headless and desktop sessions without changing this lifecycle.
+
+## D30: watch memory from userspace and grant relief only by opt-in
+
+Decision: the memory guardian (`lfa memguard`) polls `/proc/meminfo` (with `MemAvailable` fallback
+to `MemFree + Buffers + Cached`) on an interval, computes low/critical
+thresholds as 12%/6% of `MemTotal` with floors, logs level transitions,
+notifies through Termux:API, and defaults its critical action to notification
+only. The explicit `--action stop-headless` option stops only LFA headless
+servers when memory reaches critical and logs each relieved instance.
+`check` exposes exit codes 0/1/2 for scripts. State lives under
+`$PREFIX/var/lib/lfa/memguard/` with a PID/`/proc` start-time pair.
+
+Why: Android has no swap and its LMK/phantom-process policy is outside
+proot's control. A userspace monitor can give the user time to save work and
+can relieve optional LFA services, but auto-killing desktops or arbitrary
+processes would be more destructive than helpful. Keeping notification the
+default makes the tool safe to leave running; making `stop-headless` explicit
+keeps relief predictable and auditable in the log.
+
+Cost: polling can miss a sudden allocation spike and cannot change LMK
+aggression or provide swap; notifications are best-effort through Termux:API.
+Host tests use `LFA_MEMINFO_FILE` fixtures and a fake notification command;
+real thresholds, notification delivery and LMK behavior remain device checks.
+The guardian is a single global watcher, not per-instance, because Android's
+memory pressure applies to the whole Termux process.
