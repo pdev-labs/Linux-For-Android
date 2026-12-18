@@ -15,6 +15,17 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- `lfa audio` (`lib/lfa-audio.sh`) adds low-latency Android output through
+  PulseAudio's `module-aaudio-sink` (`sink_name=lfa_lowlat`, `latency`,
+  `rate`, `pm`) with explicit `--backend auto|aaudio|sles` and
+  `module-sles-sink` latency fallback. `enable`/`disable`/`apply` switch and
+  restore the target server's default sink, save per-instance preferences
+  under `$PREFIX/var/lib/lfa/audio`, and re-apply them from the slot
+  PulseAudio start hook. `status`, `doctor`, `benchmark` (silent PCM through
+  a temporary sink with configured vs measured software timing) and `clean`
+  keep runtime files under `$PREFIX/tmp/lfa-audio`. No package install,
+  native binary, kernel/ALSA device or PipeWire dependency is required. See
+  [docs/AUDIO-LATENCY.md](docs/AUDIO-LATENCY.md).
 - `lfa microphone` (alias `lfa mic`, `lib/lfa-microphone.sh`) adds a live
   Android microphone path: `scrcpy --no-video --audio-source=mic
   --no-playback --require-audio --record-format=mkv` over paired adb, ffmpeg

@@ -6983,6 +6983,454 @@ check "Y34b decisions mic" 'Microphone' "$REPO/docs/DECISIONS.md"
 check "Y34b changelog mic" 'lfa microphone' "$REPO/CHANGELOG.md"
 check "Y34b test report mic" 'microphone' "$REPO/docs/TEST-REPORT.md"
 
+echo "===== Y35: lfa audio low-latency (AAudio + OpenSL ES fallback) ====="
+fresh_env
+unset PULSE_SERVER
+Y35="$T/y35"
+mkdir -p "$Y35" "$T/y35bin" "$PREFIX/lib/pulseaudio/modules"
+: > "$PREFIX/lib/pulseaudio/modules/module-aaudio-sink.so"
+: > "$PREFIX/lib/pulseaudio/modules/module-sles-sink.so"
+mkdir -p "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu/etc"
+mkdir -p "$PREFIX/var/lib/proot-distro/installed-rootfs/alpine/etc"
+cat > "$T/y35bin/pactl" <<'FAKEPACTL35'
+#!/bin/sh
+printf 'PACTL PULSE_SERVER=%s %s\n' "${PULSE_SERVER:-unset}" "$*" >> "${A35_CALLS:-/dev/null}"
+st="${A35_STATE:-/tmp}"
+mkdir -p "$st" 2>/dev/null || exit 1
+case "${1:-}" in
+    info)
+        [ "${A35_DOWN:-0}" = "1" ] && exit 1
+        echo "Server Name: fake-pulse"
+        if [ -s "$st/default_sink" ]; then
+            echo "Default Sink: $(cat "$st/default_sink")"
+        else
+            echo "Default Sink: OpenSL_ES_sink"
+        fi
+        exit 0 ;;
+    get-default-sink)
+        if [ -s "$st/default_sink" ]; then cat "$st/default_sink"; else echo "OpenSL_ES_sink"; fi
+        exit 0 ;;
+    set-default-sink)
+        [ -n "${2:-}" ] || exit 2
+        printf '%s\n' "$2" > "$st/default_sink"
+        exit 0 ;;
+    load-module)
+        shift
+        mod="${1:-}"; shift || true
+        case "$mod" in
+            module-aaudio-sink)
+                [ "${A35_AAUDIO_FAIL:-0}" = "1" ] && { echo "AAudio module failed" >&2; exit 1; } ;;
+            module-sles-sink)
+                [ "${A35_SLES_FAIL:-0}" = "1" ] && { echo "SLES module failed" >&2; exit 1; } ;;
+            *) echo "unsupported module $mod" >&2; exit 1 ;;
+        esac
+        id="$(cat "$st/next_id" 2>/dev/null || echo 40)"
+        printf '%s\n' "$((id + 1))" > "$st/next_id"
+        sink=""; lat="0"; rate="48000"; pm="0"
+        for a in "$@"; do
+            case "$a" in
+                sink_name=*) sink="${a#sink_name=}" ;;
+                latency=*) lat="${a#latency=}" ;;
+                rate=*) rate="${a#rate=}" ;;
+                pm=*) pm="${a#pm=}" ;;
+            esac
+        done
+        [ -n "$sink" ] || exit 1
+        printf '%s %s\n' "$sink" "$mod" > "$st/mod-$id"
+        printf '%s %s %s %s\n' "$((lat * 1000))" "$rate" "$pm" "$mod" > "$st/sink-$sink"
+        printf '%s\n' "$id"
+        exit 0 ;;
+    unload-module)
+        id="${2:-}"
+        if [ -f "$st/mod-$id" ]; then
+            read -r sink mod < "$st/mod-$id"
+            rm -f "$st/mod-$id" "$st/sink-$sink"
+        fi
+        exit 0 ;;
+    list)
+        if [ "${2:-}" = "short" ] && [ "${3:-}" = "modules" ]; then
+            for f in "$st"/mod-*; do
+                [ -f "$f" ] || continue
+                id="${f##*-}"
+                read -r sink mod < "$f"
+                printf '%s\t%s\t\n' "$id" "$mod"
+            done
+            exit 0
+        fi
+        if [ "${2:-}" = "sinks" ]; then
+            for f in "$st"/sink-*; do
+                [ -f "$f" ] || continue
+                sink="${f##*/sink-}"
+                read -r lus rate pm mod < "$f"
+                printf '\tName: %s\n\tSample Specification: s16le 2ch %sHz\n\tLatency: 0 usec, configured %s usec\n' "$sink" "$rate" "$lus"
+            done
+            exit 0
+        fi
+        exit 1 ;;
+    *) exit 0 ;;
+esac
+FAKEPACTL35
+cat > "$T/y35bin/paplay" <<'FAKEPAPLAY35'
+#!/bin/sh
+printf 'PAPLAY PULSE_SERVER=%s %s\n' "${PULSE_SERVER:-unset}" "$*" >> "${A35_CALLS:-/dev/null}"
+[ "${A35_PAPLAY_FAIL:-0}" = "1" ] && exit 1
+last=""
+for a in "$@"; do last="$a"; done
+[ -s "$last" ] || { echo "missing raw PCM input" >&2; exit 1; }
+sleep 0.02 2>/dev/null || true
+exit 0
+FAKEPAPLAY35
+chmod +x "$T/y35bin/pactl" "$T/y35bin/paplay"
+export PATH="$T/y35bin:$PATH"
+export A35_STATE="$Y35/state" A35_CALLS="$Y35/calls.log"
+mkdir -p "$A35_STATE"
+: > "$A35_CALLS"
+A35() { timeout 45 bash "$REPO/install_linux.sh" --cli audio "$@"; }
+def_cfg="$PREFIX/var/lib/lfa/audio/default.conf"
+def_state="$PREFIX/tmp/lfa-audio/default.conf"
+call_text() { [ -f "$A35_CALLS" ] && cat "$A35_CALLS" || true; }
+
+# Help, CLI wiring and initial read-only diagnostics.
+A35 help > "$Y35/help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 help exit $rc"; }
+check "Y35 help usage" 'Usage: lfa audio' "$Y35/help.log"
+check "Y35 help enable" 'enable|on [-i NAME]' "$Y35/help.log"
+check "Y35 help AAudio" 'module-aaudio-sink sink_name=lfa_lowlat latency=MS rate=HZ pm=PM' "$Y35/help.log"
+check "Y35 help SLES fallback" 'module-sles-sink sink_name=lfa_lowlat latency=MS rate=HZ' "$Y35/help.log"
+check "Y35 help benchmark honest" 'not acoustic latency' "$Y35/help.log"
+bash "$REPO/install_linux.sh" --cli help > "$Y35/clihelp.log" 2>&1
+check "Y35 CLI help row" 'audio                    low-latency audio: AAudio/OpenSL ES sink, benchmark' "$Y35/clihelp.log"
+check "Y35 CLI example enable" 'lfa audio enable -i ubuntu' "$Y35/clihelp.log"
+check "Y35 CLI example benchmark" 'lfa audio benchmark --json' "$Y35/clihelp.log"
+A35 status > "$Y35/status0.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 status0 exit $rc"; }
+check "Y35 status0 target" 'target:           default PulseAudio' "$Y35/status0.log"
+check "Y35 status0 pref" 'preference:       not configured' "$Y35/status0.log"
+check "Y35 status0 active" 'active sink:      not applied' "$Y35/status0.log"
+check "Y35 status0 aaudio" 'AAudio module:    available' "$Y35/status0.log"
+check "Y35 status0 sles" 'SLES module:      available' "$Y35/status0.log"
+check "Y35 status0 honest" 'software buffer latency only; acoustic latency not measured' "$Y35/status0.log"
+A35 status --json > "$Y35/status0.json" 2>/dev/null; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 status0 json exit $rc"; }
+if python3 - "$Y35/status0.json" "$PREFIX/tmp/lfa-audio" "$PREFIX/var/lib/lfa/audio/default.conf" <<'PY35S0'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["target"] == "default" and d["label"] == "default PulseAudio", d
+assert d["configured"] is False and d["backend"] == "", d
+assert d["latency_ms"] == 0 and d["rate"] == 0 and d["pm"] == 0, d
+assert d["running"] is False and d["stale_state"] is False, d
+assert d["reachable"] is True and d["pactl"] is True, d
+assert d["aaudio_module"] is True and d["sles_module"] is True, d
+assert isinstance(d["pipewire"], bool), d
+assert d["dir"] == sys.argv[2] and d["config_file"] == sys.argv[3], d
+assert "acoustic latency not measured" in d["honest_limit"], d
+PY35S0
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y35 status0 JSON"; fi
+A35 doctor > "$Y35/doctor0.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 doctor0 exit $rc"; cat "$Y35/doctor0.log" >&2; }
+check "Y35 doctor pactl" '[ok] pactl:' "$Y35/doctor0.log"
+check "Y35 doctor reachable" '[ok] PulseAudio: reachable on default PulseAudio' "$Y35/doctor0.log"
+check "Y35 doctor default sink" '[ok] default sink: OpenSL_ES_sink' "$Y35/doctor0.log"
+check "Y35 doctor aaudio module" '[ok] module-aaudio-sink:' "$Y35/doctor0.log"
+check "Y35 doctor sles module" '[ok] module-sles-sink:' "$Y35/doctor0.log"
+check "Y35 doctor pref" 'low-latency preference: not configured' "$Y35/doctor0.log"
+
+# Default target: enable AAudio, inspect state, idempotence, reconfigure, disable.
+: > "$A35_CALLS"
+A35 enable --backend aaudio --latency-ms 10 --rate 48000 --pm 1 > "$Y35/enable-aa.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 enable aaudio exit $rc"; cat "$Y35/enable-aa.log" >&2; }
+check "Y35 enable aaudio message" 'Low-latency audio enabled on default PulseAudio:' "$Y35/enable-aa.log"
+check "Y35 enable aaudio sink" 'sink lfa_lowlat (module 40, backend aaudio, fixed latency 10 ms, rate 48000 Hz, pm 1)' "$Y35/enable-aa.log"
+check "Y35 enable aaudio default" 'Default sink lfa_lowlat set (was OpenSL_ES_sink); restored on disable.' "$Y35/enable-aa.log"
+check "Y35 pactl load aaudio" 'PACTL PULSE_SERVER=unset load-module module-aaudio-sink sink_name=lfa_lowlat latency=10 rate=48000 pm=1' "$A35_CALLS"
+check "Y35 pactl set default" 'PACTL PULSE_SERVER=unset set-default-sink lfa_lowlat' "$A35_CALLS"
+[ "$(cat "$A35_STATE/default_sink" 2>/dev/null)" = "lfa_lowlat" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 fake default sink not lfa_lowlat"; }
+[ -d "$PREFIX/tmp/lfa-audio" ] && [ "$(stat -c %a "$PREFIX/tmp/lfa-audio")" = "700" ] && [ "$(stat -c %a "$def_state")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 runtime dir/state perms"; }
+[ -d "$PREFIX/var/lib/lfa/audio" ] && [ "$(stat -c %a "$PREFIX/var/lib/lfa/audio")" = "700" ] && [ "$(stat -c %a "$def_cfg")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 config dir/state perms"; }
+check "Y35 config enabled" 'ENABLED=1' "$def_cfg"
+check "Y35 config backend" 'BACKEND=aaudio' "$def_cfg"
+check "Y35 config latency" 'LATENCY_MS=10' "$def_cfg"
+check "Y35 config rate" 'RATE=48000' "$def_cfg"
+check "Y35 config pm" 'PM=1' "$def_cfg"
+check "Y35 config target" 'TARGET=default' "$def_cfg"
+check "Y35 state running" 'RUNNING=1' "$def_state"
+check "Y35 state module" 'MODULE_ID=40' "$def_state"
+check "Y35 state backend" 'BACKEND=aaudio' "$def_state"
+check "Y35 state requested" 'REQUESTED_BACKEND=aaudio' "$def_state"
+check "Y35 state sink" 'SINK_NAME=lfa_lowlat' "$def_state"
+check "Y35 state previous default" 'PREV_DEFAULT=OpenSL_ES_sink' "$def_state"
+A35 status > "$Y35/status1.log" 2>&1
+check "Y35 status1 pref" 'preference:       enabled (backend aaudio, latency 10 ms, rate 48000 Hz, pm 1)' "$Y35/status1.log"
+check "Y35 status1 active" 'active sink:      lfa_lowlat (module 40, backend aaudio, previous default OpenSL_ES_sink)' "$Y35/status1.log"
+A35 status --json > "$Y35/status1.json" 2>/dev/null
+if python3 - "$Y35/status1.json" <<'PY35S1'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["target"] == "default" and d["configured"] is True, d
+assert d["backend"] == "aaudio" and d["latency_ms"] == 10 and d["rate"] == 48000 and d["pm"] == 1, d
+assert d["running"] is True and d["stale_state"] is False, d
+assert d["active_backend"] == "aaudio" and d["module_id"] == "40", d
+assert d["sink_name"] == "lfa_lowlat" and d["previous_default"] == "OpenSL_ES_sink", d
+PY35S1
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y35 status1 JSON"; fi
+A35 enable --backend aaudio --latency-ms 10 --rate 48000 --pm 1 > "$Y35/enable-same.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 enable same exit $rc"; }
+check "Y35 enable idempotent" 'Low-latency audio already active on default PulseAudio (sink lfa_lowlat, module 40, backend aaudio).' "$Y35/enable-same.log"
+[ "$(grep -c 'load-module module-aaudio-sink' "$A35_CALLS")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 idempotent reloaded module"; }
+: > "$A35_CALLS"
+A35 enable --backend aaudio --latency-ms 15 --rate 48000 --pm 1 > "$Y35/enable-change.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 enable change exit $rc"; }
+check "Y35 change message" 'Low-latency audio enabled on default PulseAudio:' "$Y35/enable-change.log"
+check "Y35 change unload old" 'PACTL PULSE_SERVER=unset unload-module 40' "$A35_CALLS"
+check "Y35 change restore old default" 'PACTL PULSE_SERVER=unset set-default-sink OpenSL_ES_sink' "$A35_CALLS"
+check "Y35 change load new" 'PACTL PULSE_SERVER=unset load-module module-aaudio-sink sink_name=lfa_lowlat latency=15 rate=48000 pm=1' "$A35_CALLS"
+check "Y35 change state" 'LATENCY_MS=15' "$def_state"
+: > "$A35_CALLS"
+A35 disable > "$Y35/disable.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 disable exit $rc"; }
+check "Y35 disable message" 'Low-latency audio disabled on default PulseAudio (unloaded module 41, restored OpenSL_ES_sink).' "$Y35/disable.log"
+check "Y35 disable unload" 'PACTL PULSE_SERVER=unset unload-module 41' "$A35_CALLS"
+check "Y35 disable restore" 'PACTL PULSE_SERVER=unset set-default-sink OpenSL_ES_sink' "$A35_CALLS"
+[ ! -e "$def_cfg" ] && [ ! -e "$def_state" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 disable left config/state"; }
+[ "$(cat "$A35_STATE/default_sink" 2>/dev/null)" = "OpenSL_ES_sink" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 disable did not restore fake default"; }
+A35 disable > "$Y35/disable2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 disable2 exit $rc"; }
+check "Y35 disable idempotent" 'Low-latency audio is not enabled for default PulseAudio.' "$Y35/disable2.log"
+
+# Auto fallback from a failing AAudio module to OpenSL ES; explicit failure rollback.
+: > "$A35_CALLS"
+A35_AAUDIO_FAIL=1 A35 enable --backend auto --latency-ms 20 --rate 48000 --pm 1 > "$Y35/enable-fb.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 enable fallback exit $rc"; cat "$Y35/enable-fb.log" >&2; }
+check "Y35 fallback message" 'AAudio was unavailable or failed; using the OpenSL ES latency sink fallback.' "$Y35/enable-fb.log"
+check "Y35 fallback backend" 'backend sles, fixed latency 20 ms' "$Y35/enable-fb.log"
+check "Y35 fallback aaudio attempted" 'PACTL PULSE_SERVER=unset load-module module-aaudio-sink sink_name=lfa_lowlat latency=20 rate=48000 pm=1' "$A35_CALLS"
+check "Y35 fallback sles loaded" 'PACTL PULSE_SERVER=unset load-module module-sles-sink sink_name=lfa_lowlat latency=20 rate=48000' "$A35_CALLS"
+fallback_mid="$(sed -n 's/^MODULE_ID=//p' "$def_state" 2>/dev/null)"
+check "Y35 fallback state backend" 'BACKEND=sles' "$def_state"
+check "Y35 fallback state requested" 'REQUESTED_BACKEND=auto' "$def_state"
+A35 disable >/dev/null 2>&1
+[ ! -e "$def_state" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 fallback disable left state"; }
+[ -z "$fallback_mid" ] && { fail=$((fail+1)); echo "FAIL: Y35 fallback module id missing"; } || pass=$((pass+1))
+: > "$A35_CALLS"
+A35_AAUDIO_FAIL=1 A35 enable --backend aaudio --latency-ms 10 > "$Y35/enable-fail.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 explicit aaudio failure exit $rc"; }
+check "Y35 explicit failure message" 'Could not load a low-latency audio sink on default PulseAudio.' "$Y35/enable-fail.log"
+[ ! -e "$def_cfg" ] && [ ! -e "$def_state" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 failed enable left config/state"; }
+[ ! -e "$A35_STATE/sink-lfa_lowlat" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 failed enable left sink"; }
+
+# Missing modules, doctor failure, and auto fallback when AAudio module is absent.
+mv "$PREFIX/lib/pulseaudio/modules/module-aaudio-sink.so" "$Y35/aaudio.off"
+mv "$PREFIX/lib/pulseaudio/modules/module-sles-sink.so" "$Y35/sles.off"
+A35 doctor > "$Y35/doctor-missing.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 doctor missing exit $rc"; }
+check "Y35 doctor missing aaudio" '[!]  module-aaudio-sink missing' "$Y35/doctor-missing.log"
+check "Y35 doctor missing sles" '[!]  module-sles-sink missing' "$Y35/doctor-missing.log"
+A35 enable --backend auto > "$Y35/enable-nomod.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 enable no module exit $rc"; }
+check "Y35 enable no module message" 'No low-latency PulseAudio sink module is installed' "$Y35/enable-nomod.log"
+mv "$Y35/sles.off" "$PREFIX/lib/pulseaudio/modules/module-sles-sink.so"
+A35 doctor > "$Y35/doctor-slesonly.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 doctor sles-only exit $rc"; }
+check "Y35 doctor sles-only fallback" '[ok] module-sles-sink:' "$Y35/doctor-slesonly.log"
+: > "$A35_CALLS"
+A35 enable --backend auto --latency-ms 7 > "$Y35/enable-noaa.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 enable auto no-aa exit $rc"; }
+check "Y35 auto no-aa fallback" 'backend sles, fixed latency 7 ms' "$Y35/enable-noaa.log"
+check "Y35 auto no-aa sles call" 'load-module module-sles-sink sink_name=lfa_lowlat latency=7 rate=48000' "$A35_CALLS"
+check_absent "Y35 auto no-aa no aaudio call" 'load-module module-aaudio-sink' "$A35_CALLS"
+A35 disable >/dev/null 2>&1
+mv "$Y35/aaudio.off" "$PREFIX/lib/pulseaudio/modules/module-aaudio-sink.so"
+
+# Instance slot targeting, save-only and unreachable-server preference saving.
+: > "$A35_CALLS"
+A35 enable -i ubuntu --save-only --backend sles --latency-ms 5 --rate 44100 --pm 0 > "$Y35/saveonly.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 saveonly exit $rc"; }
+check "Y35 saveonly message" 'Low-latency audio preference saved for instance ubuntu (not applied: --save-only).' "$Y35/saveonly.log"
+cfg_ubuntu="$PREFIX/var/lib/lfa/audio/instance-ubuntu.conf"
+state_ubuntu="$PREFIX/tmp/lfa-audio/instance-ubuntu.conf"
+check "Y35 saveonly config" 'TARGET=ubuntu' "$cfg_ubuntu"
+check "Y35 saveonly config target file" "$cfg_ubuntu" "$Y35/saveonly.log"
+[ ! -e "$state_ubuntu" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 saveonly created state"; }
+[ "$(grep -c 'load-module' "$A35_CALLS")" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 saveonly called load-module"; }
+A35_DOWN=1 A35 apply -i ubuntu > "$Y35/apply-down.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 apply down exit $rc"; }
+check "Y35 apply down message" 'PulseAudio is not reachable on instance ubuntu (PULSE_SERVER=127.0.0.1).' "$Y35/apply-down.log"
+A35_DOWN=1 A35 status -i ubuntu --json > "$Y35/status-down.json" 2>/dev/null
+if python3 - "$Y35/status-down.json" <<'PY35SD'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["target"] == "ubuntu" and d["pulse_server"] == "127.0.0.1", d
+assert d["configured"] is True and d["reachable"] is False and d["running"] is False, d
+assert d["backend"] == "sles" and d["latency_ms"] == 5 and d["rate"] == 44100 and d["pm"] == 0, d
+PY35SD
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y35 status-down JSON"; fi
+: > "$A35_CALLS"
+A35 apply -i ubuntu > "$Y35/apply-ubuntu.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 apply ubuntu exit $rc"; cat "$Y35/apply-ubuntu.log" >&2; }
+check "Y35 apply ubuntu message" 'Low-latency audio enabled on instance ubuntu: sink lfa_lowlat' "$Y35/apply-ubuntu.log"
+check "Y35 apply ubuntu sles" 'backend sles, fixed latency 5 ms, rate 44100 Hz, pm 0' "$Y35/apply-ubuntu.log"
+check "Y35 apply ubuntu server" 'PACTL PULSE_SERVER=127.0.0.1 load-module module-sles-sink sink_name=lfa_lowlat latency=5 rate=44100' "$A35_CALLS"
+check "Y35 apply ubuntu set default" 'PACTL PULSE_SERVER=127.0.0.1 set-default-sink lfa_lowlat' "$A35_CALLS"
+[ "$(stat -c %a "$state_ubuntu")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 ubuntu state perms"; }
+check "Y35 ubuntu state target" 'TARGET=ubuntu' "$state_ubuntu"
+ub_mid="$(sed -n 's/^MODULE_ID=//p' "$state_ubuntu" 2>/dev/null)"
+[ -n "$ub_mid" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 ubuntu module id missing"; }
+A35 status -i ubuntu > "$Y35/status-ubuntu.log" 2>&1
+check "Y35 status ubuntu target" 'target:           instance ubuntu (PULSE_SERVER=127.0.0.1)' "$Y35/status-ubuntu.log"
+check "Y35 status ubuntu active" "active sink:      lfa_lowlat (module $ub_mid, backend sles, previous default OpenSL_ES_sink)" "$Y35/status-ubuntu.log"
+A35 disable -i ubuntu > "$Y35/disable-ubuntu.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 disable ubuntu exit $rc"; }
+check "Y35 disable ubuntu message" "Low-latency audio disabled on instance ubuntu (unloaded module $ub_mid, restored OpenSL_ES_sink)." "$Y35/disable-ubuntu.log"
+[ ! -e "$cfg_ubuntu" ] && [ ! -e "$state_ubuntu" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 ubuntu disable left config/state"; }
+: > "$A35_CALLS"
+A35 enable -i alpine --backend sles --latency-ms 6 > "$Y35/enable-alpine.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 enable alpine exit $rc"; }
+check "Y35 alpine message" 'Low-latency audio enabled on instance alpine:' "$Y35/enable-alpine.log"
+check "Y35 alpine slot2 port" 'PULSE_SERVER=127.0.0.1:4714 load-module module-sles-sink sink_name=lfa_lowlat latency=6 rate=48000' "$A35_CALLS"
+A35 disable -i alpine >/dev/null 2>&1
+: > "$A35_CALLS"
+A35_DOWN=1 A35 enable -i alpine --backend auto --latency-ms 12 > "$Y35/enable-down.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 enable down exit $rc"; }
+check "Y35 enable down saved" 'PulseAudio is not reachable on instance alpine (PULSE_SERVER=127.0.0.1:4714); low-latency preference saved and will apply when the server starts.' "$Y35/enable-down.log"
+[ -r "$PREFIX/var/lib/lfa/audio/instance-alpine.conf" ] && [ ! -e "$PREFIX/tmp/lfa-audio/instance-alpine.conf" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 enable down config/state"; }
+[ "$(grep -c 'load-module' "$A35_CALLS")" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 enable down loaded module"; }
+A35 disable -i alpine > "$Y35/disable-alpine.log" 2>&1
+check "Y35 disable down pref only" 'Low-latency audio disabled on instance alpine (preference removed; nothing was active).' "$Y35/disable-alpine.log"
+[ ! -e "$PREFIX/var/lib/lfa/audio/instance-alpine.conf" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 alpine disable left config"; }
+A35 apply > "$Y35/apply-none.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 apply none exit $rc"; }
+check "Y35 apply none message" 'Low-latency audio is not enabled for default PulseAudio; run: lfa audio enable' "$Y35/apply-none.log"
+
+# Autostart hook: apply after start, clear state after stop, preference remains.
+A35 enable -i ubuntu --save-only --backend aaudio --latency-ms 18 --rate 48000 --pm 2 >/dev/null 2>&1
+mkdir -p "$Y35/state-auto"
+: > "$A35_CALLS"
+A35_STATE="$Y35/state-auto" bash -c '. "$1"; . "$2"; lfa_audio_autostart ubuntu' _ \
+    "$REPO/lib/lfa-slots.sh" "$REPO/lib/lfa-audio.sh" > "$Y35/autostart.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && [ ! -s "$Y35/autostart.log" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 autostart silent/exit $rc"; }
+check "Y35 autostart loaded aaudio" 'PACTL PULSE_SERVER=127.0.0.1 load-module module-aaudio-sink sink_name=lfa_lowlat latency=18 rate=48000 pm=2' "$A35_CALLS"
+[ -s "$PREFIX/tmp/lfa-audio/instance-ubuntu.conf" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 autostart did not save state"; }
+check "Y35 autostart log" 'Low-latency audio enabled on instance ubuntu' "$PREFIX/tmp/lfa-audio/instance-ubuntu.log"
+A35_STATE="$Y35/state-auto" A35 status -i ubuntu --json > "$Y35/status-auto.json" 2>/dev/null
+if python3 - "$Y35/status-auto.json" <<'PY35AU'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["running"] is True and d["active_backend"] == "aaudio", d
+assert d["latency_ms"] == 18 and d["pm"] == 2 and d["module_id"], d
+PY35AU
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y35 autostart JSON"; fi
+bash -c '. "$1"; . "$2"; lfa_audio_pulse_stopped ubuntu' _ \
+    "$REPO/lib/lfa-slots.sh" "$REPO/lib/lfa-audio.sh" >/dev/null 2>&1; rc=$?
+[ "$rc" = "0" ] && [ ! -e "$PREFIX/tmp/lfa-audio/instance-ubuntu.conf" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 pulse_stopped did not clear state"; }
+[ -r "$PREFIX/var/lib/lfa/audio/instance-ubuntu.conf" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 pulse_stopped removed preference"; }
+A35 disable -i ubuntu >/dev/null 2>&1
+rm -rf "$Y35/state-auto"
+
+# Benchmark: real backend path, fallback, JSON parsing, playback failure cleanup.
+printf 'OpenSL_ES_sink\n' > "$A35_STATE/default_sink"
+: > "$A35_CALLS"
+A35 benchmark --backend aaudio --latency-ms 15 --rate 48000 --pm 1 --seconds 1 --json > "$Y35/bench.json" 2> "$Y35/bench.err"; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 bench aaudio exit $rc"; cat "$Y35/bench.err" >&2; }
+if python3 - "$Y35/bench.json" <<'PY35BJ'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["target"] == "default" and d["requested_backend"] == "aaudio", d
+assert d["backend"] == "aaudio" and d["fallback"] is False, d
+assert d["module_id"] and d["sink_name"].startswith("lfa_audio_bench_"), d
+assert d["requested_latency_ms"] == 15 and d["configured_latency_us"] == 15000, d
+assert d["rate"] == 48000 and d["channels"] == 2 and d["seconds"] == 1, d
+assert d["silence_bytes"] == 192000 and d["playback_ok"] is True, d
+assert isinstance(d["wall_ms"], int) and d["wall_ms"] >= 0, d
+assert "acoustic latency not measured" in d["honest_limit"], d
+PY35BJ
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y35 bench JSON"; fi
+check "Y35 bench load aaudio" 'PACTL PULSE_SERVER=unset load-module module-aaudio-sink sink_name=lfa_audio_bench_' "$A35_CALLS"
+check "Y35 bench paplay raw" 'PAPLAY PULSE_SERVER=unset --raw --format=s16le --rate=48000 --channels=2 --device=lfa_audio_bench_' "$A35_CALLS"
+check "Y35 bench unload" 'PACTL PULSE_SERVER=unset unload-module' "$A35_CALLS"
+[ "$(cat "$A35_STATE/default_sink" 2>/dev/null)" = "OpenSL_ES_sink" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 benchmark changed default sink"; }
+[ ! -e "$PREFIX/tmp/lfa-audio"/bench-*.raw ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 benchmark left raw PCM"; }
+: > "$A35_CALLS"
+A35_AAUDIO_FAIL=1 A35 benchmark --backend auto --latency-ms 5 --seconds 1 > "$Y35/bench-fb.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 bench fallback exit $rc"; cat "$Y35/bench-fb.log" >&2; }
+check "Y35 bench fallback backend" 'backend:          sles (requested auto; fallback)' "$Y35/bench-fb.log"
+check "Y35 bench fallback latency" 'fixed latency:    configured 5000 usec' "$Y35/bench-fb.log"
+check "Y35 bench fallback stream" 'stream:           48000 Hz, 2 channels, s16le, 1 s (192000 bytes of silence)' "$Y35/bench-fb.log"
+check "Y35 bench fallback sles call" 'PACTL PULSE_SERVER=unset load-module module-sles-sink sink_name=lfa_audio_bench_' "$A35_CALLS"
+: > "$A35_CALLS"
+A35_PAPLAY_FAIL=1 A35 benchmark --backend aaudio --seconds 1 > "$Y35/bench-playfail.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 bench playfail exit $rc"; }
+check "Y35 bench playfail message" 'Benchmark playback failed on default PulseAudio' "$Y35/bench-playfail.log"
+[ ! -e "$PREFIX/tmp/lfa-audio"/bench-*.raw ] && [ ! -e "$A35_STATE/sink-lfa_audio_bench_"* ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 bench playfail left temp/sink"; }
+A35_DOWN=1 A35 benchmark > "$Y35/bench-down.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 bench down exit $rc"; }
+check "Y35 bench down message" 'PulseAudio is not reachable on default PulseAudio.' "$Y35/bench-down.log"
+
+# Clean unloads active sinks and removes runtime only; preferences survive.
+A35 enable --backend sles --latency-ms 9 >/dev/null 2>&1
+[ -s "$def_state" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 pre-clean state missing"; }
+: > "$A35_CALLS"
+A35 clean > "$Y35/clean.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 clean exit $rc"; }
+check "Y35 clean message" "Audio latency runtime removed: $PREFIX/tmp/lfa-audio" "$Y35/clean.log"
+[ ! -e "$PREFIX/tmp/lfa-audio" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 clean left runtime dir"; }
+[ -s "$def_cfg" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 clean removed preference"; }
+check "Y35 clean unloaded module" 'PACTL PULSE_SERVER=unset unload-module' "$A35_CALLS"
+check "Y35 clean restored default" 'PACTL PULSE_SERVER=unset set-default-sink OpenSL_ES_sink' "$A35_CALLS"
+A35 disable >/dev/null 2>&1
+[ ! -e "$def_cfg" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 final disable left config"; }
+
+# Bad options and missing instances.
+A35 bogus > "$Y35/bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 bogus exit $rc"; }
+A35 enable --backend bogus > "$Y35/badbackend.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 bad backend exit $rc"; }
+A35 enable --latency-ms 0 > "$Y35/badlat.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 bad latency exit $rc"; }
+A35 enable --rate 100 > "$Y35/badrate.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 bad rate exit $rc"; }
+A35 enable --pm 3 > "$Y35/badpm.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 bad pm exit $rc"; }
+A35 benchmark --seconds 0 > "$Y35/badsec.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 bad seconds exit $rc"; }
+A35 enable -i nope > "$Y35/badinst.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 bad enable instance exit $rc"; }
+check "Y35 bad instance message" "No installed instance named 'nope'." "$Y35/badinst.log"
+A35 status -i nope >/dev/null 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 bad status instance exit $rc"; }
+A35 doctor -i nope >/dev/null 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 bad doctor instance exit $rc"; }
+A35 disable -i nope >/dev/null 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 bad disable instance exit $rc"; }
+A35 help >/dev/null 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 help exit $rc"; }
+
+# Wiring checks.
+check "Y35 source module wired" 'if [ -f "$LFA_DIR/lib/lfa-audio.sh" ]; then' "$REPO/install_linux.sh"
+check "Y35 runtime copy" 'cp -f "$LFA_DIR/lib/lfa-audio.sh" "$PREFIX/bin/lfa-audio.sh"' "$REPO/install_linux.sh"
+check "Y35 CLI dispatch" 'audio) lfa_audio_cmd "$@"' "$REPO/install_linux.sh"
+check "Y35 start-linux sources audio" '. "$PREFIX/bin/lfa-audio.sh"' "$REPO/install_linux.sh"
+check "Y35 slot start hook" 'lfa_audio_autostart "$_inst"' "$REPO/lib/lfa-slots.sh"
+check "Y35 slot stop hook" 'lfa_audio_pulse_stopped "$_inst"' "$REPO/lib/lfa-slots.sh"
+bash -n "$REPO/lib/lfa-audio.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 audio module syntax"; }
+
+echo "===== Y35b: audio latency documentation ====="
+[ -s "$REPO/docs/AUDIO-LATENCY.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35b audio guide missing"; }
+check "Y35b guide command" 'lfa audio' "$REPO/docs/AUDIO-LATENCY.md"
+check "Y35b guide AAudio" 'module-aaudio-sink' "$REPO/docs/AUDIO-LATENCY.md"
+check "Y35b guide SLES" 'module-sles-sink' "$REPO/docs/AUDIO-LATENCY.md"
+check "Y35b guide latency arg" 'latency=' "$REPO/docs/AUDIO-LATENCY.md"
+check "Y35b guide benchmark" 'lfa audio benchmark' "$REPO/docs/AUDIO-LATENCY.md"
+check "Y35b guide honest" 'acoustic latency' "$REPO/docs/AUDIO-LATENCY.md"
+check "Y35b guide PipeWire" 'PipeWire' "$REPO/docs/AUDIO-LATENCY.md"
+check "Y35b README link" 'docs/AUDIO-LATENCY.md' "$REPO/README.md"
+check "Y35b README command" 'lfa audio' "$REPO/README.md"
+check "Y35b docs index" 'AUDIO-LATENCY.md' "$REPO/docs/README.md"
+check "Y35b architecture module" 'lfa-audio.sh' "$REPO/docs/ARCHITECTURE.md"
+check "Y35b troubleshooting audio" 'lfa audio' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y35b decisions audio" 'Low-latency audio' "$REPO/docs/DECISIONS.md"
+check "Y35b changelog audio" 'lfa audio' "$REPO/CHANGELOG.md"
+check "Y35b test report audio" 'Low-latency audio' "$REPO/docs/TEST-REPORT.md"
+
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
 grep -qF 'docs/TROUBLESHOOTING.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z README does not link the troubleshooting guide"; }

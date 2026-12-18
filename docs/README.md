@@ -17,6 +17,7 @@ Start here to understand the project rather than install it.
 | [USB.md](USB.md) | Real USB devices in the guest: /dev/bus/usb, /dev/ttyUSB0, esptool, and their limits |
 | [CAMERA.md](CAMERA.md) | Android camera in the guest: userspace /dev/video0 V4L2, scrcpy, stills, torch, and limits |
 | [MICROPHONE.md](MICROPHONE.md) | Android microphone: live `scrcpy --audio-source=mic` PulseAudio source, Termux:API recording fallback, and limits |
+| [AUDIO-LATENCY.md](AUDIO-LATENCY.md) | Low-latency audio output: PulseAudio AAudio sink (`module-aaudio-sink`), OpenSL ES latency fallback, slot autostart, benchmark and limits |
 | [DISPLAY.md](DISPLAY.md) | Phone and desktop display profiles: Xft DPI, XFCE/LXQt scaling, fonts, watcher, and DeX limits |
 | [SCRATCH.md](SCRATCH.md) | Scratch sessions: temporary home or rootfs clone, isolation, cleanup, --keep, and limits |
 | [SLOTS.md](SLOTS.md) | Instance slots: per-instance display/VNC/Pulse/SSH ports, locking, and opt-in guest sshd |

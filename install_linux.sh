@@ -133,6 +133,13 @@ if [ -f "$LFA_DIR/lib/lfa-microphone.sh" ]; then
     . "$LFA_DIR/lib/lfa-microphone.sh"
 fi
 
+# Low-latency Android audio output (`lfa audio`): AAudio/OpenSL ES sink
+# modules on the default or per-instance PulseAudio server.
+if [ -f "$LFA_DIR/lib/lfa-audio.sh" ]; then
+    # shellcheck source=lib/lfa-audio.sh
+    . "$LFA_DIR/lib/lfa-audio.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1678,6 +1685,7 @@ Usage: lfa <command> [options]
   usb                      real USB devices: list, scan, attach, tty, flash
   camera                   Android camera: /dev/video0 V4L2 bridge, stills, torch
   mic, microphone          Android microphone: live scrcpy source, recording fallback
+  audio                    low-latency audio: AAudio/OpenSL ES sink, benchmark
   display                  phone/desktop DPI, panel scale, fonts and geometry
   scratch                  temporary home or rootfs clone sessions
   slots                    per-instance display, VNC, Pulse and SSH slots
@@ -1767,6 +1775,9 @@ Examples:
   lfa mic status
   lfa mic start -i ubuntu
   lfa mic record ~/voice.wav --seconds 5
+  lfa audio status
+  lfa audio enable -i ubuntu
+  lfa audio benchmark --json
   lfa display status -i ubuntu
   lfa display profile desktop -i ubuntu
   lfa display profile auto -i ubuntu
@@ -7732,6 +7743,7 @@ lfa_cli() {
         usb) lfa_cli_usb "$@" ;;
         camera) lfa_camera_cmd "$@" ;;
         mic|microphone) lfa_microphone_cmd "$@" ;;
+        audio) lfa_audio_cmd "$@" ;;
         display) lfa_display_cmd "$@" ;;
         scratch) lfa_scratch_cmd "$@" ;;
         slots) lfa_cli_slots "$@" ;;
@@ -8612,6 +8624,9 @@ audio_fixer() {
     pulseaudio -k 2>/dev/null || true
     rm -rf /data/data/com.termux/files/usr/tmp/pulse-* 2>/dev/null || true
     pulseaudio --start --load="module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1" --exit-idle-time=-1
+    if declare -F lfa_audio_autostart >/dev/null 2>&1; then
+        lfa_audio_autostart "" >/dev/null 2>&1 || true
+    fi
     echo "Audio server forcefully bound to TCP protocol!"
     ui_pause
     show_menu
@@ -10137,6 +10152,10 @@ EOF
         cp -f "$LFA_DIR/lib/lfa-microphone.sh" "$PREFIX/bin/lfa-microphone.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-microphone.sh" 2>/dev/null || true
     fi
+    if [ -f "$LFA_DIR/lib/lfa-audio.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-audio.sh" "$PREFIX/bin/lfa-audio.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-audio.sh" 2>/dev/null || true
+    fi
     for _lfa_arch in aarch64 x86_64 arm; do
         for _lfa_kind in "copyup-$_lfa_arch-glibc.so" "clone-$_lfa_arch-bionic"; do
             if [ -f "$LFA_DIR/lib/prebuilt/lfa-scratch-$_lfa_kind" ]; then
@@ -10167,6 +10186,11 @@ fi
 # Per-instance runtime slots (display, VNC, Pulse, XDG, SSH).
 if [ -f "$PREFIX/bin/lfa-slots.sh" ]; then
     . "$PREFIX/bin/lfa-slots.sh"
+fi
+
+# Low-latency audio preference, re-applied after the slot PulseAudio starts.
+if [ -f "$PREFIX/bin/lfa-audio.sh" ]; then
+    . "$PREFIX/bin/lfa-audio.sh"
 fi
 
 # Start the MediaCodec daemon before the desktop when the bridge is installed.
@@ -10813,6 +10837,9 @@ if [ -f "$PREFIX/bin/lfa-scratch.sh" ]; then
 fi
 if [ -f "$PREFIX/bin/lfa-slots.sh" ]; then
     . "$PREFIX/bin/lfa-slots.sh"
+fi
+if [ -f "$PREFIX/bin/lfa-audio.sh" ]; then
+    . "$PREFIX/bin/lfa-audio.sh"
 fi
 if [ -f "$PREFIX/bin/lfa-bridge.sh" ]; then
     . "$PREFIX/bin/lfa-bridge.sh"

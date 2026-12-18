@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `2505` checks with 0 failures. The same suite runs on the
+> The test suite runs `2695` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -494,6 +494,16 @@ as experimental only.
   runtime files under `$PREFIX/tmp/lfa-microphone` (shared as
   `/tmp/lfa-microphone`). No kernel/ALSA mic, root or VPN slot is used; live
   audio needs `lfa adb pair`. See [docs/MICROPHONE.md](docs/MICROPHONE.md).
+- `lfa audio` loads a low-latency PulseAudio output sink through Termux's
+  Android `module-aaudio-sink` (`latency=`, `rate=`, `pm=`), with
+  `module-sles-sink` latency fallback, switches the default sink, restores
+  the previous sink on disable, and re-applies a saved preference when an
+  instance's slot PulseAudio starts. `status`, `doctor`, `enable`, `disable`,
+  `apply`, `benchmark` and `clean` keep preferences under
+  `$PREFIX/var/lib/lfa/audio` and runtime state under `$PREFIX/tmp/lfa-audio`.
+  No package, native binary, root, kernel/ALSA device or PipeWire install is
+  required; `benchmark` reports the software buffer path and playback time,
+  not acoustic latency. See [docs/AUDIO-LATENCY.md](docs/AUDIO-LATENCY.md).
 
 ### Portability and convenience
 
@@ -614,6 +624,7 @@ is accepted.
 | `lfa usb` | detect, identify (info/types), run, list, scan, attach, tty, flash, backup, and exec real USB devices through Termux:API |
 | `lfa camera` | Android camera as `/dev/video0` V4L2: live stream, guest shim, stills, and torch |
 | `lfa microphone` (`lfa mic`) | Android microphone as a live PulseAudio source via `scrcpy --audio-source=mic`; recording prefers live scrcpy and falls back to Termux:API |
+| `lfa audio` | low-latency Android output: PulseAudio AAudio sink with OpenSL ES latency fallback, saved default-sink restore, slot autostart, and software-path benchmark |
 | `lfa display` | phone/desktop display profiles: DPI, panel scale, fonts, cursor, and geometry watcher |
 | `lfa scratch` | temporary home or rootfs clone sessions: `start`, `list`, `clean` |
 | `lfa slots` | per-instance display `:N`, VNC `5900+N`, Pulse `4712+N`, SSH `2200+N`; `list`, `show`, `clean` |
@@ -664,6 +675,9 @@ lfa camera enable -i ubuntu
 lfa mic status
 lfa mic start -i ubuntu
 lfa mic record ~/voice.wav --seconds 5
+lfa audio status
+lfa audio enable -i ubuntu --latency-ms 10
+lfa audio benchmark --json
 lfa display status -i ubuntu
 lfa display profile desktop -i ubuntu
 lfa display profile auto -i ubuntu
@@ -1035,6 +1049,34 @@ Runtime stays under `$PREFIX/tmp/lfa-microphone` (shared as
 `/tmp/lfa-microphone`), with no kernel/ALSA mic device, root, package,
 `/dev/net/tun` or Android VPN slot. Live audio requires `lfa adb pair` and
 Wireless debugging. See [docs/MICROPHONE.md](docs/MICROPHONE.md).
+
+### Low-latency audio
+
+`lfa audio` switches the default or selected instance's PulseAudio output to
+a low-latency Android sink and benchmarks it:
+
+```bash
+lfa audio status
+lfa audio doctor
+lfa audio enable -i ubuntu --latency-ms 10 --rate 48000 --pm 1
+lfa audio status -i ubuntu --json
+lfa audio benchmark --json
+lfa audio disable -i ubuntu
+```
+
+`enable` tries `module-aaudio-sink` (`sink_name=lfa_lowlat latency=... rate=...
+pm=...`) and falls back to `module-sles-sink` with the same `latency`/`rate`
+when AAudio is unavailable or `--backend sles` is chosen. It saves the
+previous default sink, switches to `lfa_lowlat`, and `disable` unloads only
+its recorded module while restoring that previous sink. Per-instance
+preferences are saved under `$PREFIX/var/lib/lfa/audio` and re-applied when
+the slot PulseAudio server starts; runtime state and logs stay under
+`$PREFIX/tmp/lfa-audio`. `benchmark` plays silent PCM through a temporary
+sink and reports the configured fixed latency and measured playback wall
+time; it is a software-path benchmark, not an acoustic measurement. No
+package is installed, no native helper is compiled and no kernel/ALSA device
+or PipeWire dependency is needed (PipeWire is reported if present). See
+[docs/AUDIO-LATENCY.md](docs/AUDIO-LATENCY.md).
 
 ### USB devices
 
@@ -2446,7 +2488,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=2505 FAIL=0
+./tests/test-all.sh   # expect: PASS=2695 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

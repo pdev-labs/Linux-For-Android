@@ -152,6 +152,19 @@ the live scrcpy capture and falls back to Termux:API
 Runtime files (FIFOs, state mode 0600, logs, PID, runner) stay in the 0700
 temp directory shared into guests as `/tmp/lfa-microphone`.
 
+`lib/lfa-audio.sh` implements low-latency Android audio output. It validates
+the target PulseAudio server (default or an instance slot), loads a dedicated
+`lfa_lowlat` sink with `module-aaudio-sink sink_name=... latency=... rate=...
+pm=...` and falls back to `module-sles-sink` with `latency=... rate=...` when
+AAudio is missing or fails, switches the server's default sink, and saves the
+previous default in runtime state under `$PREFIX/tmp/lfa-audio` (mode 0600,
+directory 0700). Persistent preferences live under
+`$PREFIX/var/lib/lfa/audio` and are re-applied by the slot PulseAudio start
+hook; `disable` unloads only the recorded module and restores the default
+sink. `benchmark` loads a temporary uniquely named sink, plays silent PCM
+via `paplay`, reads the configured fixed latency from `pactl list sinks`, and
+unloads it without changing the default sink.
+
 `lib/lfa-tailscale.sh` is a temporary userspace spike, not an installed
 service. All binaries, downloads, `HOME`/XDG dirs, `TMPDIR`, state, socket,
 logs, PID and `spike-report.json` live under `$PREFIX/tmp/lfa-tailscale-test`

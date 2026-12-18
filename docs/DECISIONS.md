@@ -730,3 +730,35 @@ fallback uses the Termux:API app and Android microphone permission. Host
 tests fake scrcpy/ffmpeg/pactl/adb/Termux:API and the real phone run verified
 the fallback and diagnostics; live scrcpy capture still needs a paired phone
 and a real guest audio consumer to test end to end.
+
+
+## D34: Low-latency audio uses PulseAudio's AAudio sink with OpenSL ES latency fallback
+
+Decision: `lfa audio` loads a dedicated PulseAudio sink
+`module-aaudio-sink sink_name=lfa_lowlat latency=<ms> rate=<hz> pm=<0|1|2>`
+on the default or selected instance slot PulseAudio server, switches that
+server's default sink, and restores the previous sink on disable. `auto`
+falls back to `module-sles-sink latency=<ms> rate=<hz>` when the AAudio
+module is missing or fails to load; explicit `--backend aaudio|sles` never
+silently falls back. Preferences are stored under
+`$PREFIX/var/lib/lfa/audio` (mode 0600) and re-applied when a slot
+PulseAudio server starts; active module/sink/default state stays under
+`$PREFIX/tmp/lfa-audio` (mode 0600). `benchmark` loads a temporary uniquely
+named sink, plays silent stereo s16le PCM through `paplay`, reads the
+configured fixed latency from `pactl list sinks`, and unloads it without
+changing the default sink.
+
+Why: Termux PulseAudio 17 already ships the Android AAudio and OpenSL ES sink
+modules with a `latency` argument and performance-mode control, so the real
+low-latency path needs no persistent package, native helper, bytecode or
+kernel device. Using the existing PulseAudio server keeps the guest's TCP
+PulseAudio fallback intact and isolates changes to one module and one default
+sink per server. Saving per-slot preferences gives the desktop the setting
+again after a restart.
+
+Cost: this is a userspace PulseAudio sink module, not a kernel/ALSA driver
+or a new audio server; PipeWire is not installed on the test phone, so it is
+only reported when present. `benchmark` measures the software buffer
+configuration and playback completion, not acoustic latency through the
+speaker or headset, and no 20-40 ms end-to-end promise is made. Applications
+that pin another sink keep it.

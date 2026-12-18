@@ -289,7 +289,7 @@ lfa_slots_remove() {  # $1 = instance; remove slot state and PulseAudio runtime 
 }
 
 lfa_slots_pulse_start() {  # $1 = instance; start its isolated PulseAudio server
-    local _inst="${1:-}" _run _port
+    local _inst="${1:-}" _run _port _rc=0
     if [ -z "${LFA_SLOT_INSTANCE:-}" ] || [ "$LFA_SLOT_INSTANCE" != "$_inst" ]; then
         lfa_slots_load "$_inst" || return 1
     fi
@@ -299,6 +299,9 @@ lfa_slots_pulse_start() {  # $1 = instance; start its isolated PulseAudio server
     mkdir -p "$_run" 2>/dev/null || return 1
     chmod 700 "$_run" 2>/dev/null || true
     if [ -s "$_run/pid" ] && PULSE_RUNTIME_PATH="$_run" pulseaudio --check >/dev/null 2>&1; then
+        if declare -F lfa_audio_autostart >/dev/null 2>&1; then
+            lfa_audio_autostart "$_inst" >/dev/null 2>&1 || true
+        fi
         return 0
     fi
     # Migrate from older LFA versions that used PulseAudio's default runtime
@@ -309,7 +312,11 @@ lfa_slots_pulse_start() {  # $1 = instance; start its isolated PulseAudio server
     fi
     PULSE_RUNTIME_PATH="$_run" pulseaudio --start \
         --load="module-native-protocol-tcp port=$_port auth-ip-acl=127.0.0.1 auth-anonymous=1" \
-        --exit-idle-time=-1
+        --exit-idle-time=-1 || _rc=$?
+    if [ "$_rc" -eq 0 ] && declare -F lfa_audio_autostart >/dev/null 2>&1; then
+        lfa_audio_autostart "$_inst" >/dev/null 2>&1 || true
+    fi
+    return "$_rc"
 }
 
 lfa_slots_pulse_stop() {  # $1 = instance; stop only this instance's PulseAudio server
@@ -335,6 +342,9 @@ lfa_slots_pulse_stop() {  # $1 = instance; stop only this instance's PulseAudio 
         fi
     fi
     rm -rf "$_run" 2>/dev/null || true
+    if declare -F lfa_audio_pulse_stopped >/dev/null 2>&1; then
+        lfa_audio_pulse_stopped "$_inst" >/dev/null 2>&1 || true
+    fi
     return 0
 }
 

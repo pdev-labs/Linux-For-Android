@@ -76,6 +76,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | SSH dies after a few minutes | [§9.4](#94-ssh-dies-randomly) |
 | `lfa tailscale` spike fails or serve is unreachable | [§9.6](#96-tailscale-userspace-spike-or-serve-fails) |
 | `lfa microphone` live source or recording fails | [§9.7](#97-microphone-source-or-recording-fails) |
+| `lfa audio` low-latency sink fails, reverts or benchmarks slowly | [§9.8](#98-low-latency-audio-sink-or-benchmark-fails) |
 | Install or desktop is very slow | [§10.1](#101-everything-is-slow) |
 | Android kills Termux (signal 9) | [§10.2](#102-android-kills-termux-signal-9) |
 | `lfa memguard` says low/critical, or why did memory not recover? | [§10.4](#104-memory-guardian-warnings-and-relief) |
@@ -1900,6 +1901,44 @@ use `lfa mic record` for a file: it prefers live
 Termux:API app and Android microphone permission; `.m4a`/`.aac` outputs skip
 `ffmpeg`, while `.wav` conversion needs `ffmpeg`. See
 [MICROPHONE.md](MICROPHONE.md).
+
+### 9.8 Low-latency audio sink or benchmark fails
+
+Symptom: `lfa audio enable` says a backend module is missing or fails to
+load, the default sink is not `lfa_lowlat`, audio still takes the old
+PulseAudio path, or `lfa audio benchmark` fails or reports unexpected
+numbers.
+
+Start with the read-only diagnostics and logs:
+
+```bash
+lfa audio doctor
+lfa audio status --json
+lfa audio status -i ubuntu --json
+tail -n 80 "$PREFIX/tmp/lfa-audio/default.log" 2>/dev/null
+tail -n 80 "$PREFIX/tmp/lfa-audio/instance-ubuntu.log" 2>/dev/null
+```
+
+Check `pactl info` on the target server: without `-i`, `lfa audio` uses the
+default PulseAudio server (or `PULSE_SERVER`); with `-i NAME`, it uses that
+instance's slot server (`127.0.0.1` or `127.0.0.1:<4712+N>`). An instance
+slot server that is not running saves the preference and reports it as not
+yet applied; start that desktop/instance or run the audio fixer.
+
+`lfa audio enable` needs `pactl` and `module-aaudio-sink` (AAudio) or
+`module-sles-sink` (OpenSL ES fallback) from the Termux `pulseaudio`
+package; update/preserve that package if the module file is missing. With
+`--backend auto`, a missing or failing AAudio module logs a fallback to
+OpenSL ES and still enables `lfa_lowlat`. With explicit `--backend aaudio`,
+failure removes the saved preference instead of pretending it worked.
+`lfa audio disable` unloads only the recorded module ID and restores the
+previous default sink; use `lfa audio clean` to unload tracked sinks and
+remove `$PREFIX/tmp/lfa-audio` while keeping preferences. `lfa audio
+benchmark` needs `paplay` and plays silent stereo s16le PCM through a
+temporary sink; its `wall_ms` and `configured_latency_us` describe the
+software buffer and playback path, not acoustic latency. PipeWire is
+reported for information when installed but is not required. See
+[AUDIO-LATENCY.md](AUDIO-LATENCY.md).
 
 ## 10. Performance and Android limits
 
