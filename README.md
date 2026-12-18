@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `2353` checks with 0 failures. The same suite runs on the
+> The test suite runs `2505` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -485,6 +485,15 @@ as experimental only.
   (`faccessat2`) in the CLI, hence the Android build; nothing is installed
   system-wide or uses `/dev/net/tun`. A live tailnet login/serve still needs
   your account. See [docs/TAILSCALE.md](docs/TAILSCALE.md).
+- `lfa microphone` (alias `lfa mic`) exposes the phone microphone to guests
+  as a live PulseAudio source `lfa_microphone` using
+  `scrcpy --audio-source=mic` over a paired adb connection, `ffmpeg` PCM
+  decode and `module-pipe-source`; `lfa mic record` prefers that live path
+  and falls back to Termux:API `termux-microphone-record` with `ffmpeg`
+  conversion. `start`, `stop`, `status`, `doctor`, `record` and `clean` keep
+  runtime files under `$PREFIX/tmp/lfa-microphone` (shared as
+  `/tmp/lfa-microphone`). No kernel/ALSA mic, root or VPN slot is used; live
+  audio needs `lfa adb pair`. See [docs/MICROPHONE.md](docs/MICROPHONE.md).
 
 ### Portability and convenience
 
@@ -604,6 +613,7 @@ is accepted.
 | `lfa adb` | wireless pairing, wired USB OTG through `termux-usb`, and real adb in Termux or the guest |
 | `lfa usb` | detect, identify (info/types), run, list, scan, attach, tty, flash, backup, and exec real USB devices through Termux:API |
 | `lfa camera` | Android camera as `/dev/video0` V4L2: live stream, guest shim, stills, and torch |
+| `lfa microphone` (`lfa mic`) | Android microphone as a live PulseAudio source via `scrcpy --audio-source=mic`; recording prefers live scrcpy and falls back to Termux:API |
 | `lfa display` | phone/desktop display profiles: DPI, panel scale, fonts, cursor, and geometry watcher |
 | `lfa scratch` | temporary home or rootfs clone sessions: `start`, `list`, `clean` |
 | `lfa slots` | per-instance display `:N`, VNC `5900+N`, Pulse `4712+N`, SSH `2200+N`; `list`, `show`, `clean` |
@@ -651,6 +661,9 @@ lfa usb exec 001/002 -- lfa-usb desc
 lfa camera info
 lfa camera start
 lfa camera enable -i ubuntu
+lfa mic status
+lfa mic start -i ubuntu
+lfa mic record ~/voice.wav --seconds 5
 lfa display status -i ubuntu
 lfa display profile desktop -i ubuntu
 lfa display profile auto -i ubuntu
@@ -992,6 +1005,36 @@ copied to `$PREFIX/bin` by these commands, no Android VPN slot or Termux sshd
 is touched, and a live tailnet login/inbound serve still needs your Tailscale
 account and verification from another device. See
 [docs/TAILSCALE.md](docs/TAILSCALE.md).
+
+### Android microphone
+
+`lfa microphone` (alias `lfa mic`) gives guests the phone microphone as a
+PulseAudio source and records clips:
+
+```bash
+lfa mic doctor                         # adb/scrcpy/ffmpeg/pactl and fallback
+lfa mic start -i ubuntu                # live source on that instance's Pulse
+lfa mic status --json
+lfa mic stop
+lfa mic record ~/voice.wav --seconds 5 # live scrcpy, Termux:API fallback
+lfa mic record --termux-api ~/voice.m4a --seconds 5
+lfa mic clean
+```
+
+The live path runs `scrcpy --no-video --audio-source=mic --no-playback
+--require-audio --record=<fifo> --record-format=mkv` over a paired adb
+device, decodes the stream with `ffmpeg` to raw `s16le` PCM, and loads
+PulseAudio `module-pipe-source` as source `lfa_microphone` on the default or
+selected instance's slot `PULSE_SERVER`. It switches that server's default
+source while running and restores it on stop; unloads its recorded module and
+kills only its own runner process group. `record` prefers the same live
+scrcpy capture and falls back to Termux:API `termux-microphone-record`
+(converted with `ffmpeg`, or direct `.m4a` output) when adb/scrcpy is
+unavailable; `--scrcpy` forces live and `--termux-api` forces the fallback.
+Runtime stays under `$PREFIX/tmp/lfa-microphone` (shared as
+`/tmp/lfa-microphone`), with no kernel/ALSA mic device, root, package,
+`/dev/net/tun` or Android VPN slot. Live audio requires `lfa adb pair` and
+Wireless debugging. See [docs/MICROPHONE.md](docs/MICROPHONE.md).
 
 ### USB devices
 
@@ -2403,7 +2446,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=2353 FAIL=0
+./tests/test-all.sh   # expect: PASS=2505 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

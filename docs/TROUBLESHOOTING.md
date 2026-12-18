@@ -75,6 +75,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | Headless server will not stay up or is not reachable | [§3.10b](#310b-headless-server-will-not-stay-up-or-is-not-reachable) |
 | SSH dies after a few minutes | [§9.4](#94-ssh-dies-randomly) |
 | `lfa tailscale` spike fails or serve is unreachable | [§9.6](#96-tailscale-userspace-spike-or-serve-fails) |
+| `lfa microphone` live source or recording fails | [§9.7](#97-microphone-source-or-recording-fails) |
 | Install or desktop is very slow | [§10.1](#101-everything-is-slow) |
 | Android kills Termux (signal 9) | [§10.2](#102-android-kills-termux-signal-9) |
 | `lfa memguard` says low/critical, or why did memory not recover? | [§10.4](#104-memory-guardian-warnings-and-relief) |
@@ -1867,6 +1868,38 @@ published URL from another device. If serve still fails, check
 persistent install or package is used; Termux's sshd and other instances are
 untouched. Use `lfa tailscale clean` to remove the temp root. See
 [TAILSCALE.md](TAILSCALE.md).
+
+### 9.7 Microphone source or recording fails
+
+Symptom: `lfa mic start` says no paired adb device, PulseAudio is not
+reachable, or the pipeline did not start; `lfa mic record` uses the
+Termux:API fallback unexpectedly or fails.
+
+Run the diagnostics and logs first:
+
+```bash
+lfa mic doctor
+lfa mic status --json
+tail -n 80 "$PREFIX/tmp/lfa-microphone/source.log" 2>/dev/null
+tail -n 80 "$PREFIX/tmp/lfa-microphone/record.log" 2>/dev/null
+tail -n 80 "$PREFIX/tmp/lfa-microphone/record-api.log" 2>/dev/null
+```
+
+For the live source, `lfa microphone` requires `scrcpy`, `ffmpeg`, `pactl`
+and a paired adb device from `lfa adb pair` (enable Developer options >
+Wireless debugging; this phone needs to pair to itself over loopback).
+`start -i NAME` uses that instance's slot `PULSE_SERVER`; if PulseAudio is
+not running there, start the desktop/instance audio server first (the audio
+fixer can repair host PulseAudio). `module-pipe-source` creates the PCM FIFO
+itself; stale FIFOs and state are cleaned by `lfa mic stop`/`clean`. The live
+source is a userspace PulseAudio source, not an ALSA/kernel mic; restart
+guest applications after changing the default source. Before login/pairing,
+use `lfa mic record` for a file: it prefers live
+`scrcpy --audio-source=mic` and falls back to Termux:API
+`termux-microphone-record`. If fallback fails, check `termux-api`/the
+Termux:API app and Android microphone permission; `.m4a`/`.aac` outputs skip
+`ffmpeg`, while `.wav` conversion needs `ffmpeg`. See
+[MICROPHONE.md](MICROPHONE.md).
 
 ## 10. Performance and Android limits
 

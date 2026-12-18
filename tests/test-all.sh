@@ -6598,6 +6598,391 @@ check "Y33b decisions faccessat2" 'faccessat2' "$REPO/docs/DECISIONS.md"
 check "Y33b troubleshooting SIGSYS" 'SIGSYS' "$REPO/docs/TROUBLESHOOTING.md"
 check "Y33b test report" 'Tailscale' "$REPO/docs/TEST-REPORT.md"
 
+echo "===== Y34: lfa microphone (live scrcpy source + Termux:API fallback) ====="
+fresh_env
+unset PULSE_SERVER
+Y34="$T/y34"
+mkdir -p "$Y34" "$T/y34bin"
+export MIC_CALLS="$Y34/calls.log"
+export MIC_PACTL_STATE="$Y34/pactl-default"
+: > "$MIC_CALLS"
+rm -f "$MIC_PACTL_STATE"
+cat > "$T/y34bin/scrcpy" <<'FAKESCRCPY34'
+#!/bin/sh
+printf 'SCRCPY %s\n' "$*" >> "${MIC_CALLS:-/dev/null}"
+rec=""
+for a in "$@"; do
+    case "$a" in
+        --record=*) rec="${a#--record=}" ;;
+    esac
+done
+[ -n "$rec" ] || { echo "fake scrcpy: no --record" >&2; exit 2; }
+if [ "${MIC_SCRCPY_FAIL:-0}" = "1" ]; then
+    echo "fake scrcpy failure" >&2
+    exit 1
+fi
+if [ -p "$rec" ]; then
+    ( while :; do printf 'FIFOCHUNK' 2>/dev/null || break; sleep 0.05; done ) > "$rec" 2>/dev/null
+    exit 0
+fi
+printf 'FAKE-MKV-AUDIO' > "$rec"
+exit 0
+FAKESCRCPY34
+cat > "$T/y34bin/ffmpeg" <<'FAKEFFMPEG34'
+#!/bin/sh
+printf 'FFMPEG %s\n' "$*" >> "${MIC_CALLS:-/dev/null}"
+prev=""
+input=""
+out=""
+for a in "$@"; do
+    if [ "$prev" = "-i" ]; then input="$a"; fi
+    prev="$a"
+    out="$a"
+done
+[ -n "$input" ] || { echo "fake ffmpeg: no input" >&2; exit 2; }
+case "$out" in
+    *.fifo)
+        trap 'exit 0' TERM INT
+        while :; do sleep 0.1; done
+        ;;
+esac
+printf 'FAKE-AUDIO-CONVERTED' > "$out"
+exit 0
+FAKEFFMPEG34
+cat > "$T/y34bin/pactl" <<'FAKEPACTL34'
+#!/bin/sh
+printf 'PACTL PULSE_SERVER=%s %s\n' "${PULSE_SERVER:-unset}" "$*" >> "${MIC_CALLS:-/dev/null}"
+case "$1" in
+    info)
+        [ "${MIC_PULSE_FAIL:-0}" = "1" ] && exit 1
+        echo "Server Name: fake-pulse"
+        exit 0
+        ;;
+    load-module)
+        shift
+        [ "${1:-}" = "module-pipe-source" ] || exit 1
+        fifo=""
+        for a in "$@"; do
+            case "$a" in file=*) fifo="${a#file=}" ;; esac
+        done
+        [ -n "$fifo" ] || exit 1
+        rm -f "$fifo" 2>/dev/null || true
+        mkfifo "$fifo" 2>/dev/null || exit 1
+        echo "42"
+        exit 0
+        ;;
+    get-default-source)
+        if [ -n "${MIC_PACTL_STATE:-}" ] && [ -s "$MIC_PACTL_STATE" ]; then
+            cat "$MIC_PACTL_STATE"
+        else
+            echo "OpenSL_ES_sink.monitor"
+        fi
+        exit 0
+        ;;
+    set-default-source)
+        [ -n "${MIC_PACTL_STATE:-}" ] && printf '%s\n' "$2" > "$MIC_PACTL_STATE"
+        exit 0
+        ;;
+    unload-module) exit 0 ;;
+    *) exit 0 ;;
+esac
+FAKEPACTL34
+chmod +x "$T/y34bin/scrcpy" "$T/y34bin/ffmpeg" "$T/y34bin/pactl"
+cat > "$T/fakebin/termux-microphone-record" <<'FAKEMICAPI34'
+#!/bin/sh
+printf 'TERMUX-MIC %s\n' "$*" >> "${MIC_CALLS:-/dev/null}"
+if [ "${1:-}" = "-i" ]; then
+    echo '{"isRecording": false}'
+    exit 0
+fi
+if [ "${MIC_TERMUX_FAIL:-0}" = "1" ]; then
+    echo "termux mic failed" >&2
+    exit 1
+fi
+out=""
+prev=""
+for a in "$@"; do
+    if [ "$prev" = "-f" ]; then out="$a"; fi
+    prev="$a"
+done
+[ -n "$out" ] || exit 2
+printf 'FAKEM4A-DATA' > "$out"
+exit 0
+FAKEMICAPI34
+chmod +x "$T/fakebin/termux-microphone-record"
+cat > "$PREFIX/bin/adb" <<'FAKEADB34'
+#!/bin/sh
+printf 'ADB %s\n' "$*" >> "${MIC_CALLS:-/dev/null}"
+case "$1" in
+    start-server|connect) exit 0 ;;
+    devices)
+        echo "List of devices attached"
+        if [ "${MIC_ADB_NONE:-0}" != "1" ]; then
+            printf '127.0.0.1:5555\tdevice\n'
+        fi
+        ;;
+    *) exit 0 ;;
+esac
+FAKEADB34
+chmod +x "$PREFIX/bin/adb"
+export PATH="$T/y34bin:$PATH"
+mkdir -p "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu/etc"
+M34() { timeout 45 bash "$REPO/install_linux.sh" --cli mic "$@"; }
+
+# Help and initial diagnostics/status.
+M34 help > "$Y34/help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 help exit $rc"; }
+check "Y34 help usage" 'Usage: lfa microphone' "$Y34/help.log"
+check "Y34 help alias" '(alias: lfa mic)' "$Y34/help.log"
+check "Y34 help live source" 'scrcpy --no-video --audio-source=mic --no-playback --require-audio' "$Y34/help.log"
+check "Y34 help module" 'module-pipe-source' "$Y34/help.log"
+check "Y34 help fallback" 'termux-microphone-record' "$Y34/help.log"
+check "Y34 help pair" 'lfa adb pair' "$Y34/help.log"
+check "Y34 help no kernel" 'no kernel microphone' "$Y34/help.log"
+bash "$REPO/install_linux.sh" --cli help > "$Y34/clihelp.log" 2>&1
+check "Y34 CLI help row" 'mic, microphone          Android microphone: live scrcpy source, recording fallback' "$Y34/clihelp.log"
+check "Y34 CLI example record" 'lfa mic record ~/voice.wav --seconds 5' "$Y34/clihelp.log"
+bash "$REPO/install_linux.sh" --cli microphone help > "$Y34/aliashelp.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 alias help exit $rc"; }
+check "Y34 alias works" 'Usage: lfa microphone' "$Y34/aliashelp.log"
+M34 status > "$Y34/status0.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 status0 exit $rc"; }
+check "Y34 status stopped" 'live source:      stopped' "$Y34/status0.log"
+check "Y34 status adb" 'adb device:       127.0.0.1:5555' "$Y34/status0.log"
+check "Y34 status termux api" 'Termux:API:       available' "$Y34/status0.log"
+check "Y34 status honest limit" 'no kernel/ALSA mic device' "$Y34/status0.log"
+M34 status --json > "$Y34/status0.json" 2>/dev/null; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 status0 json exit $rc"; }
+if python3 - "$Y34/status0.json" "$PREFIX/tmp/lfa-microphone" <<'PY34S0'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["running"] is False and d["pid"] == 0, d
+assert d["scrcpy"] is True and d["ffmpeg"] is True and d["pactl"] is True, d
+assert d["termux_api"] is True, d
+assert d["adb_device"] == "127.0.0.1:5555", d
+assert d["dir"] == sys.argv[2], d
+assert d["source_name"] == "lfa_microphone", d
+PY34S0
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y34 status0 JSON"; fi
+M34 doctor > "$Y34/doctor0.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 doctor0 exit $rc"; cat "$Y34/doctor0.log" >&2; }
+check "Y34 doctor scrcpy" '[ok] scrcpy:' "$Y34/doctor0.log"
+check "Y34 doctor ffmpeg" '[ok] ffmpeg:' "$Y34/doctor0.log"
+check "Y34 doctor pactl" '[ok] pactl:' "$Y34/doctor0.log"
+check "Y34 doctor pulse" '[ok] PulseAudio: reachable on default PulseAudio' "$Y34/doctor0.log"
+check "Y34 doctor adb" '[ok] adb device: 127.0.0.1:5555' "$Y34/doctor0.log"
+check "Y34 doctor fallback" '[ok] Termux:API fallback:' "$Y34/doctor0.log"
+MIC_ADB_NONE=1 M34 doctor > "$Y34/doctor-noadb.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 doctor noadb exit $rc"; }
+check "Y34 doctor noadb message" 'no paired adb device' "$Y34/doctor-noadb.log"
+MIC_PULSE_FAIL=1 M34 doctor > "$Y34/doctor-nopulse.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 doctor nopulse exit $rc"; }
+check "Y34 doctor nopulse message" 'PulseAudio not reachable' "$Y34/doctor-nopulse.log"
+
+# Live source start on a slot PulseAudio server, status, idempotence and stop.
+: > "$MIC_CALLS"
+M34 start -i ubuntu --source mic --rate 48000 --channels 1 --bit-rate 128000 --buffer-ms 50 > "$Y34/start.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 start exit $rc"; cat "$Y34/start.log" >&2; tail -20 "$PREFIX/tmp/lfa-microphone/source.log" >&2 2>/dev/null || true; }
+check "Y34 start message" 'Microphone source started' "$Y34/start.log"
+check "Y34 start module" 'module 42, source lfa_microphone on instance ubuntu' "$Y34/start.log"
+check "Y34 start stream" 'Stream: mic, 48000 Hz, 1 channel(s), bit rate 128000, buffer 50 ms.' "$Y34/start.log"
+check "Y34 start guest source" "PulseAudio source 'lfa_microphone'" "$Y34/start.log"
+M34PID="$(awk '{print $1}' "$PREFIX/tmp/lfa-microphone/source.pid" 2>/dev/null)"
+[ -n "$M34PID" ] && kill -0 "$M34PID" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 live runner pid not alive"; }
+[ "$(stat -c %a "$PREFIX/tmp/lfa-microphone")" = "700" ] && [ "$(stat -c %a "$PREFIX/tmp/lfa-microphone/state.conf")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 microphone dir/state perms"; }
+check "Y34 state target" 'TARGET=ubuntu' "$PREFIX/tmp/lfa-microphone/state.conf"
+check "Y34 state module" 'MODULE_ID=42' "$PREFIX/tmp/lfa-microphone/state.conf"
+check "Y34 state server" 'SERVER=127.0.0.1' "$PREFIX/tmp/lfa-microphone/state.conf"
+check "Y34 state prev default" 'PREV_DEFAULT=OpenSL_ES_sink.monitor' "$PREFIX/tmp/lfa-microphone/state.conf"
+check "Y34 scrcpy audio source mic" '--audio-source=mic' "$MIC_CALLS"
+check "Y34 scrcpy no-video" '--no-video' "$MIC_CALLS"
+check "Y34 scrcpy no-playback" '--no-playback' "$MIC_CALLS"
+check "Y34 scrcpy require-audio" '--require-audio' "$MIC_CALLS"
+check "Y34 scrcpy serial" '--serial 127.0.0.1:5555' "$MIC_CALLS"
+check "Y34 scrcpy buffer" '--audio-buffer=50' "$MIC_CALLS"
+check "Y34 scrcpy record fifo" "$PREFIX/tmp/lfa-microphone/mic.fifo" "$MIC_CALLS"
+check "Y34 ffmpeg matroska input" '-f matroska -i' "$MIC_CALLS"
+check "Y34 ffmpeg s16le" '-f s16le -ar 48000 -ac 1' "$MIC_CALLS"
+check "Y34 pactl load module" "PACTL PULSE_SERVER=127.0.0.1 load-module module-pipe-source source_name=lfa_microphone file=$PREFIX/tmp/lfa-microphone/pcm.fifo format=s16le rate=48000 channels=1" "$MIC_CALLS"
+check "Y34 pactl set default" 'PACTL PULSE_SERVER=127.0.0.1 set-default-source lfa_microphone' "$MIC_CALLS"
+[ -p "$PREFIX/tmp/lfa-microphone/mic.fifo" ] && [ -p "$PREFIX/tmp/lfa-microphone/pcm.fifo" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 microphone FIFOs missing"; }
+M34 status > "$Y34/status1.log" 2>&1
+check "Y34 status running" "live source:      running (pid $M34PID)" "$Y34/status1.log"
+check "Y34 status target" 'target:           ubuntu (instance ubuntu)' "$Y34/status1.log"
+check "Y34 status module" 'module:           42' "$Y34/status1.log"
+check "Y34 status stream" 'stream:           mic, 48000 Hz, 1 channel(s)' "$Y34/status1.log"
+M34 status --json > "$Y34/status1.json" 2>/dev/null
+if python3 - "$Y34/status1.json" "$M34PID" <<'PY34S1'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["running"] is True and d["pid"] == int(sys.argv[2]), d
+assert d["target"] == "ubuntu" and d["pulse_server"] == "127.0.0.1", d
+assert d["module_id"] == "42" and d["source_name"] == "lfa_microphone", d
+assert d["rate"] == 48000 and d["channels"] == 1 and d["audio_source"] == "mic", d
+assert d["scrcpy"] is True and d["ffmpeg"] is True and d["pactl"] is True, d
+assert d["termux_api"] is True, d
+assert d["adb_device"] == "127.0.0.1:5555", d
+PY34S1
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y34 status1 JSON"; fi
+M34 start > "$Y34/start2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 start2 exit $rc"; }
+check "Y34 start idempotent" "Microphone source already running (pid $M34PID)." "$Y34/start2.log"
+: > "$MIC_CALLS"
+M34 stop > "$Y34/stop.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 stop exit $rc"; }
+check "Y34 stop message" "Microphone source stopped (pid $M34PID, module 42, target ubuntu)." "$Y34/stop.log"
+! kill -0 "$M34PID" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 stop left runner alive"; }
+[ ! -e "$PREFIX/tmp/lfa-microphone/state.conf" ] && [ ! -e "$PREFIX/tmp/lfa-microphone/source.pid" ] && [ ! -e "$PREFIX/tmp/lfa-microphone/mic.fifo" ] && [ ! -e "$PREFIX/tmp/lfa-microphone/pcm.fifo" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 stop left state/FIFOs"; }
+check "Y34 stop unloads module" 'PACTL PULSE_SERVER=127.0.0.1 unload-module 42' "$MIC_CALLS"
+check "Y34 stop restores default" 'PACTL PULSE_SERVER=127.0.0.1 set-default-source OpenSL_ES_sink.monitor' "$MIC_CALLS"
+M34 status > "$Y34/status2.log" 2>&1
+check "Y34 status stopped after stop" 'live source:      stopped' "$Y34/status2.log"
+M34 stop > "$Y34/stop2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 stop2 exit $rc"; }
+check "Y34 stop idempotent" 'Microphone source is not running.' "$Y34/stop2.log"
+ps -eo pid,args | grep -F "$Y34" | grep -v grep > "$Y34/left-procs.log" || true
+[ ! -s "$Y34/left-procs.log" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 left test processes"; cat "$Y34/left-procs.log" >&2; }
+
+# Custom PULSE_SERVER from the environment (no instance) and start errors.
+: > "$MIC_CALLS"
+PULSE_SERVER=127.0.0.1:4799 M34 start > "$Y34/start-server.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 start custom server exit $rc"; cat "$Y34/start-server.log" >&2; }
+check "Y34 custom server load" 'PACTL PULSE_SERVER=127.0.0.1:4799 load-module module-pipe-source' "$MIC_CALLS"
+check "Y34 custom server target" 'on default PulseAudio' "$Y34/start-server.log"
+PULSE_SERVER=127.0.0.1:4799 M34 stop >/dev/null 2>&1
+MIC_ADB_NONE=1 M34 start > "$Y34/start-noadb.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 start noadb exit $rc"; }
+check "Y34 start noadb hint" 'No paired adb device' "$Y34/start-noadb.log"
+check "Y34 start noadb pair hint" 'lfa adb pair' "$Y34/start-noadb.log"
+check "Y34 start noadb record hint" 'lfa microphone record' "$Y34/start-noadb.log"
+MIC_PULSE_FAIL=1 M34 start > "$Y34/start-nopulse.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 start nopulse exit $rc"; }
+check "Y34 start nopulse" 'PulseAudio is not reachable' "$Y34/start-nopulse.log"
+M34 start -i nope > "$Y34/start-noinst.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 start noinst exit $rc"; }
+check "Y34 start noinst" "No installed instance named 'nope'." "$Y34/start-noinst.log"
+M34 start --rate 1 > "$Y34/start-badrate.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 start bad rate exit $rc"; }
+M34 start --channels 3 > "$Y34/start-badch.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 start bad channels exit $rc"; }
+M34 start --source bogus > "$Y34/start-badsrc.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 start bad source exit $rc"; }
+M34 start --buffer-ms 1 > "$Y34/start-badbuf.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 start bad buffer exit $rc"; }
+M34 bogus > "$Y34/bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 bogus exit $rc"; }
+
+# Pipeline start failure cleans up the loaded module and state.
+: > "$MIC_CALLS"
+MIC_SCRCPY_FAIL=1 M34 start > "$Y34/start-pipefail.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 pipeline fail exit $rc"; }
+check "Y34 pipeline fail message" 'Microphone pipeline did not start' "$Y34/start-pipefail.log"
+check "Y34 pipeline fail logs scrcpy" 'scrcpy exited before opening the audio FIFO' "$PREFIX/tmp/lfa-microphone/source.log"
+check "Y34 pipeline fail unloads" 'PACTL PULSE_SERVER=unset unload-module 42' "$MIC_CALLS"
+check "Y34 pipeline fail restores default" 'PACTL PULSE_SERVER=unset set-default-source OpenSL_ES_sink.monitor' "$MIC_CALLS"
+[ ! -e "$PREFIX/tmp/lfa-microphone/state.conf" ] && [ ! -e "$PREFIX/tmp/lfa-microphone/source.pid" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 pipeline fail left state/pid"; }
+
+# Record: live scrcpy preferred, Termux:API fallback, JSON receipts, errors.
+: > "$MIC_CALLS"
+M34 record --seconds 1 "$Y34/live.wav" > "$Y34/rec-live.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 rec live exit $rc"; cat "$Y34/rec-live.log" >&2; }
+check "Y34 rec live saved" "Saved: $Y34/live.wav" "$Y34/rec-live.log"
+check "Y34 rec live method" 'method scrcpy, source mic, 1s' "$Y34/rec-live.log"
+[ -s "$Y34/live.wav" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 rec live file missing"; }
+check "Y34 rec live scrcpy uses mic" '--audio-source=mic' "$MIC_CALLS"
+check "Y34 rec live scrcpy no-video" '--no-video' "$MIC_CALLS"
+check "Y34 rec live scrcpy no-playback" '--no-playback' "$MIC_CALLS"
+check "Y34 rec live scrcpy require-audio" '--require-audio' "$MIC_CALLS"
+check "Y34 rec live scrcpy mkv" '--record-format=mkv' "$MIC_CALLS"
+check_absent "Y34 rec live did not call termux api" 'TERMUX-MIC ' "$MIC_CALLS"
+[ ! -e "$PREFIX/tmp/lfa-microphone/record-live-"* ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 rec live left temp mkv"; }
+: > "$MIC_CALLS"
+M34 record --json --seconds 1 "$Y34/live.json.wav" > "$Y34/rec-live.json" 2>/dev/null; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 rec live json exit $rc"; }
+if python3 - "$Y34/rec-live.json" "$Y34/live.json.wav" <<'PY34RL'
+import hashlib, json, os, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["path"] == sys.argv[2], d
+assert d["method"] == "scrcpy" and d["audio_source"] == "mic", d
+assert d["seconds"] == 1 and d["rate"] == 48000 and d["channels"] == 1, d
+data = open(sys.argv[2], "rb").read()
+assert d["bytes"] == len(data) and d["bytes"] > 0, d
+assert d["sha256"] == hashlib.sha256(data).hexdigest(), d
+PY34RL
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y34 rec live JSON receipt"; fi
+: > "$MIC_CALLS"
+MIC_ADB_NONE=1 M34 record --seconds 1 "$Y34/fallback.wav" > "$Y34/rec-fb.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 rec fallback exit $rc"; cat "$Y34/rec-fb.log" >&2; }
+check "Y34 rec fallback saved" "Saved: $Y34/fallback.wav" "$Y34/rec-fb.log"
+check "Y34 rec fallback method" 'method termux-api, source mic, 1s' "$Y34/rec-fb.log"
+[ -s "$Y34/fallback.wav" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 rec fallback file missing"; }
+check "Y34 rec fallback calls termux api" "TERMUX-MIC -f $PREFIX/tmp/lfa-microphone/record-api-" "$MIC_CALLS"
+check "Y34 rec fallback args" '-l 1 -e aac -b 128 -r 48000 -c 1' "$MIC_CALLS"
+check "Y34 rec fallback polls info" 'TERMUX-MIC -i' "$MIC_CALLS"
+check "Y34 rec fallback converts" '-i' "$MIC_CALLS"
+check "Y34 rec fallback ffmpeg output" "$Y34/fallback.wav" "$MIC_CALLS"
+: > "$MIC_CALLS"
+M34 record --termux-api --json --seconds 1 "$Y34/forced.json.wav" > "$Y34/rec-forced.json" 2>/dev/null; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 rec forced fallback exit $rc"; }
+if python3 - "$Y34/rec-forced.json" "$Y34/forced.json.wav" <<'PY34RF'
+import hashlib, json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["method"] == "termux-api", d
+assert d["seconds"] == 1 and d["rate"] == 48000 and d["channels"] == 1, d
+data = open(sys.argv[2], "rb").read()
+assert d["bytes"] == len(data) > 0, d
+assert d["sha256"] == hashlib.sha256(data).hexdigest(), d
+PY34RF
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y34 rec forced JSON receipt"; fi
+: > "$MIC_CALLS"
+M34 record --termux-api --seconds 1 "$Y34/direct.m4a" > "$Y34/rec-m4a.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 rec m4a exit $rc"; }
+check "Y34 rec m4a content" 'FAKEM4A-DATA' "$Y34/direct.m4a"
+check_absent "Y34 rec m4a skips ffmpeg" 'FFMPEG ' "$MIC_CALLS"
+MIC_ADB_NONE=1 M34 record --scrcpy --seconds 1 "$Y34/no-live.wav" > "$Y34/rec-nolive.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 rec forced scrcpy exit $rc"; }
+check "Y34 rec forced scrcpy message" 'Live scrcpy microphone recording failed or is unavailable.' "$Y34/rec-nolive.log"
+M34 record --termux-api --scrcpy > "$Y34/rec-conflict.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 rec conflict exit $rc"; }
+check "Y34 rec conflict message" 'cannot be combined' "$Y34/rec-conflict.log"
+M34 record --seconds 0 > "$Y34/rec-badsec.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 rec bad seconds exit $rc"; }
+MIC_TERMUX_FAIL=1 M34 record --termux-api --seconds 1 "$Y34/api-fail.wav" > "$Y34/rec-apifail.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 rec api fail exit $rc"; }
+check "Y34 rec api fail message" 'Termux:API microphone recording failed.' "$Y34/rec-apifail.log"
+[ ! -e "$Y34/api-fail.wav" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 rec api fail left output"; }
+
+# Clean removes the temp dir; wiring/docs below.
+M34 start >/dev/null 2>&1
+M34 clean > "$Y34/clean.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 clean exit $rc"; }
+check "Y34 clean message" "Microphone temp dir removed: $PREFIX/tmp/lfa-microphone" "$Y34/clean.log"
+[ ! -e "$PREFIX/tmp/lfa-microphone" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 clean left temp dir"; }
+check "Y34 source module wired" 'if [ -f "$LFA_DIR/lib/lfa-microphone.sh" ]; then' "$REPO/install_linux.sh"
+check "Y34 runtime copy" 'cp -f "$LFA_DIR/lib/lfa-microphone.sh" "$PREFIX/bin/lfa-microphone.sh"' "$REPO/install_linux.sh"
+check "Y34 CLI dispatch" 'mic|microphone) lfa_microphone_cmd "$@"' "$REPO/install_linux.sh"
+bash -n "$REPO/lib/lfa-microphone.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34 microphone syntax"; }
+
+echo "===== Y34b: microphone documentation ====="
+[ -s "$REPO/docs/MICROPHONE.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y34b microphone guide missing"; }
+check "Y34b guide command" 'lfa microphone' "$REPO/docs/MICROPHONE.md"
+check "Y34b guide mic source" '--audio-source=mic' "$REPO/docs/MICROPHONE.md"
+check "Y34b guide scrcpy" 'scrcpy' "$REPO/docs/MICROPHONE.md"
+check "Y34b guide fallback" 'termux-microphone-record' "$REPO/docs/MICROPHONE.md"
+check "Y34b guide pulse module" 'module-pipe-source' "$REPO/docs/MICROPHONE.md"
+check "Y34b guide source name" 'lfa_microphone' "$REPO/docs/MICROPHONE.md"
+check "Y34b guide adb pair" 'lfa adb pair' "$REPO/docs/MICROPHONE.md"
+check "Y34b guide temp dir" '/tmp/lfa-microphone' "$REPO/docs/MICROPHONE.md"
+check "Y34b guide honest limits" 'Honest limits' "$REPO/docs/MICROPHONE.md"
+check "Y34b README link" 'docs/MICROPHONE.md' "$REPO/README.md"
+check "Y34b README command" 'lfa microphone' "$REPO/README.md"
+check "Y34b docs index" 'MICROPHONE.md' "$REPO/docs/README.md"
+check "Y34b architecture module" 'lfa-microphone.sh' "$REPO/docs/ARCHITECTURE.md"
+check "Y34b troubleshooting mic" 'lfa microphone' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y34b decisions mic" 'Microphone' "$REPO/docs/DECISIONS.md"
+check "Y34b changelog mic" 'lfa microphone' "$REPO/CHANGELOG.md"
+check "Y34b test report mic" 'microphone' "$REPO/docs/TEST-REPORT.md"
+
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
 grep -qF 'docs/TROUBLESHOOTING.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z README does not link the troubleshooting guide"; }

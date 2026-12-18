@@ -139,6 +139,19 @@ uses an old-container move-aside/rollback path for `--force`, and copies host
 preferences only under the target name. Slots and live SSH/boot/PID state are
 deliberately not part of the bundle.
 
+`lib/lfa-microphone.sh` is the Android microphone bridge. The live path
+runs `scrcpy --no-video --audio-source=mic --no-playback --require-audio`
+over a paired adb serial, records Matroska audio to a FIFO under
+`$PREFIX/tmp/lfa-microphone`, decodes it with `ffmpeg` to raw `s16le` PCM and
+loads PulseAudio `module-pipe-source` as source `lfa_microphone` on the
+default or selected instance slot server. The runner records its PID/start
+time and process-group marker; `stop` kills only that group, unloads the
+recorded module ID and restores the saved default source. `record` prefers
+the live scrcpy capture and falls back to Termux:API
+`termux-microphone-record` plus `ffmpeg` when adb/scrcpy is unavailable.
+Runtime files (FIFOs, state mode 0600, logs, PID, runner) stay in the 0700
+temp directory shared into guests as `/tmp/lfa-microphone`.
+
 `lib/lfa-tailscale.sh` is a temporary userspace spike, not an installed
 service. All binaries, downloads, `HOME`/XDG dirs, `TMPDIR`, state, socket,
 logs, PID and `spike-report.json` live under `$PREFIX/tmp/lfa-tailscale-test`

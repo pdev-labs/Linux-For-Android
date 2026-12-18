@@ -15,6 +15,17 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- `lfa microphone` (alias `lfa mic`, `lib/lfa-microphone.sh`) adds a live
+  Android microphone path: `scrcpy --no-video --audio-source=mic
+  --no-playback --require-audio --record-format=mkv` over paired adb, ffmpeg
+  decode to raw `s16le` PCM, and PulseAudio `module-pipe-source` source
+  `lfa_microphone` on the default or selected instance slot server, with
+  saved default-source restore and process-group-only stop. `record` prefers
+  live scrcpy and falls back to Termux:API `termux-microphone-record` +
+  ffmpeg (or direct `.m4a`), with JSON receipts and `--scrcpy`/`--termux-api`
+  forcing. `start`/`stop`/`status`/`doctor`/`clean` keep runtime files under
+  `$PREFIX/tmp/lfa-microphone`; no kernel/ALSA mic, root, VPN slot or
+  persistent install is used. See [docs/MICROPHONE.md](docs/MICROPHONE.md).
 - `lfa tailscale` (`lib/lfa-tailscale.sh`) adds a temporary-only Tailscale
   userspace spike under `$PREFIX/tmp/lfa-tailscale-test` (override
   `LFA_TAILSCALE_ROOT`), including isolated `HOME`/XDG/`TMPDIR`. `spike`

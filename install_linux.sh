@@ -125,6 +125,14 @@ if [ -f "$LFA_DIR/lib/lfa-tailscale.sh" ]; then
     . "$LFA_DIR/lib/lfa-tailscale.sh"
 fi
 
+# Android microphone bridge (`lfa microphone` / `lfa mic`): live scrcpy
+# audio source into PulseAudio with a Termux:API recording fallback.
+# Runtime files stay under $PREFIX/tmp/lfa-microphone.
+if [ -f "$LFA_DIR/lib/lfa-microphone.sh" ]; then
+    # shellcheck source=lib/lfa-microphone.sh
+    . "$LFA_DIR/lib/lfa-microphone.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1669,6 +1677,7 @@ Usage: lfa <command> [options]
   adb                      Wireless debugging, wired OTG (termux-usb), guest client
   usb                      real USB devices: list, scan, attach, tty, flash
   camera                   Android camera: /dev/video0 V4L2 bridge, stills, torch
+  mic, microphone          Android microphone: live scrcpy source, recording fallback
   display                  phone/desktop DPI, panel scale, fonts and geometry
   scratch                  temporary home or rootfs clone sessions
   slots                    per-instance display, VNC, Pulse and SSH slots
@@ -1755,6 +1764,9 @@ Examples:
   lfa camera info
   lfa camera start
   lfa camera enable -i ubuntu
+  lfa mic status
+  lfa mic start -i ubuntu
+  lfa mic record ~/voice.wav --seconds 5
   lfa display status -i ubuntu
   lfa display profile desktop -i ubuntu
   lfa display profile auto -i ubuntu
@@ -7719,6 +7731,7 @@ lfa_cli() {
         adb) lfa_adb_cmd "$@" ;;
         usb) lfa_cli_usb "$@" ;;
         camera) lfa_camera_cmd "$@" ;;
+        mic|microphone) lfa_microphone_cmd "$@" ;;
         display) lfa_display_cmd "$@" ;;
         scratch) lfa_scratch_cmd "$@" ;;
         slots) lfa_cli_slots "$@" ;;
@@ -10119,6 +10132,10 @@ EOF
     if [ -f "$LFA_DIR/lib/lfa-tailscale.sh" ]; then
         cp -f "$LFA_DIR/lib/lfa-tailscale.sh" "$PREFIX/bin/lfa-tailscale.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-tailscale.sh" 2>/dev/null || true
+    fi
+    if [ -f "$LFA_DIR/lib/lfa-microphone.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-microphone.sh" "$PREFIX/bin/lfa-microphone.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-microphone.sh" 2>/dev/null || true
     fi
     for _lfa_arch in aarch64 x86_64 arm; do
         for _lfa_kind in "copyup-$_lfa_arch-glibc.so" "clone-$_lfa_arch-bionic"; do

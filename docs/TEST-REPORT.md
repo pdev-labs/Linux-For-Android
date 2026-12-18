@@ -1,6 +1,6 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=2353 FAIL=0`.
+> Current development suite: `PASS=2505 FAIL=0`.
 
 ## Instance slots, 2026-12-17
 
@@ -63,6 +63,22 @@ Host verification of the temporary-only `lfa tailscale` spike (`feat/tailscale`)
 | Phone verification (`feat/tailscale`, `temp-test-wireless`) | **phone-verified**: deployed updated runtime, ran `lfa fix -i temp-test-wireless`; `lfa tailscale spike` downloaded the Termux/Android release `tailscale-aarch64`/`tailscaled-aarch64` plus `SHA256SUMS`, verified both SHA-256 entries, staged only under `$PREFIX/tmp/lfa-tailscale-test` (mode `0700`, report `0600`), and returned ready with version `1.106.7-dev20261124`, `binary_mode: temp-only`, `userspace_networking: true`, `daemon_started: true`, `api_ok: true`, `serve_help_ok: true`, `serve_status_reachable: true`, `api_output: "Logged out."`, `serve_status: "No serve config"`, `auth_required: true`, `live_serve_verified: false`. Temp root perms `0700` for root/bin/home/tmp/run/state; no `tailscale`/`tailscaled` in `$PREFIX/bin`; no state/log/cache in real `$HOME/.local/share/tailscale`, `$HOME/.cache/Tailscale`, `$HOME/.tailscale` or `$HOME/.config/tailscale`. `start` started the temp daemon, `status`/`doctor` showed it reachable with `Logged out.`, `serve --bg http://127.0.0.1:8080` reached the daemon and returned `Logged out.` (exit 1, no serve config), `serve status` returned `No serve config`, `login --help` forwarded to `tailscale up --help`, `stop` stopped only the temp daemon, and `clean` removed the temp root. End state: no temp root, no temp tailscaled process, no outside Tailscale artifacts; headless `temp-test-wireless` remained stopped and the active `ubuntu` proot remained untouched. |
 | Full host suite | `./tests/test-all.sh` passed all **2353** checks (`PASS=2353 FAIL=0`) after reconciling the README count; the only failures in the first full run were the three stale README count assertions before that update. |
 | Honest limit | Live tailnet login and inbound `tailscale serve` connectivity were **not** verified because they need the user's Tailscale account and a second device; the spike verifies userspace daemon, local API and serve CLI/passthrough only. The `bropines/tailscale-termux-cli` build is a third-party Android/Termux packaging of upstream Tailscale (verified against its release `SHA256SUMS`); no persistent install, package, boot hook, Android VPN slot, `/dev/net/tun` or Termux sshd change was made. This feature is deliberately temp-only |
+
+## Android microphone, 2026-12-18
+
+Host verification of `lfa microphone` (`feat/microphone`) and phone
+verification of its diagnostics, Termux:API fallback and real PulseAudio
+source lifecycle.
+
+| Check | Result |
+|---|---|
+| Host tests (Y34/Y34b, 152 checks) | **host-verified**: Y34/Y34b cover help/alias/status/doctor, live start FIFO/pipeline arguments, default and instance-slot PulseAudio servers, idempotence, stop/module unload/default restore, pipeline-failure cleanup, live scrcpy record, Termux:API fallback and forced `--termux-api`/`--scrcpy`, JSON SHA-256/byte receipts, direct `.m4a` copy, conflict/bad-option handling, API-failure cleanup, clean, wiring and documentation/links |
+| Runtime deployment on the phone | **phone-verified**: updated `install_linux.sh` and `lib/lfa-microphone.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-microphone.sh` to `$PREFIX/bin` |
+| Diagnostics on the phone | **phone-verified in `temp-test-wireless`**: `lfa mic help`/`status`/`status --json`/`doctor` ran with the real binaries; `scrcpy`, `ffmpeg`, `pactl`, PulseAudio and `termux-microphone-record` were found, adb reported no paired device with `lfa adb pair` next step, `doctor` returned non-zero for the unpaired live path, and `lfa mic start` refused honestly pointing to `lfa mic record` |
+| Termux:API fallback on the phone | **phone-verified**: `lfa mic record fallback.wav --seconds 1 --json` reported `method: "termux-api"`, 98382 bytes, SHA-256 and real ffprobe duration `1.024000` s (`wav`); direct `--termux-api` recording to `.m4a` produced a 19676-byte file; temporary output files were removed afterwards |
+| Real PulseAudio source lifecycle on the phone | **phone-verified with fake adb/scrcpy/ffmpeg and a temporary private PulseAudio server** (port 4799, removed afterwards): `lfa mic start` loaded real `module-pipe-source` (module 18), `pactl list short sources` showed `lfa_microphone` and `pactl get-default-source` returned it; 2 s of `parecord` from `lfa_microphone` produced 79680 bytes of PCM from the fake pipeline; `status`/`--json` reported the live PID/module/stream; `stop` unloaded the module and restored `OpenSL_ES_sink.monitor`; `clean` removed `$PREFIX/tmp/lfa-microphone`; no test processes remained |
+| Full host suite | `./tests/test-all.sh` passed all **2505** checks (`PASS=2505 FAIL=0`); the serial rerun had only the three stale README count assertions before updating `2353` to `2505` |
+| Honest limit | The phone's adb was not paired (`127.0.0.1:44567` closed, no Wireless debugging pairing), so real live scrcpy microphone capture was **not** device-verified; pipeline execution and real PulseAudio module/source/default/capture lifecycle were phone-verified with fake scrcpy/ffmpeg, while live scrcpy and fallback are host-verified with fakes. The live source is a userspace PulseAudio source, not a kernel/ALSA microphone. The active `ubuntu` proot (PID 5193) and Termux sshd on `8022` remained untouched |
 
 ## Scratch sessions, 2026-12-17
 

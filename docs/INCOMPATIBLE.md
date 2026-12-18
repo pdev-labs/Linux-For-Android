@@ -150,7 +150,7 @@ It is not a kernel or root bridge.
 | Location / GPS | yes | JSON bridge file |
 | Camera | yes | still photos and torch via `lfa camera`; live frames through a userspace `/dev/video0` V4L2 shim, not a kernel node |
 | Sensors | yes | readings, not `/dev/iio` |
-| Microphone / speaker | yes | recordings and Android playback, not ALSA/PulseAudio devices |
+| Microphone / speaker | yes | recordings and Android playback; `lfa microphone` adds a live userspace PulseAudio source via scrcpy (no kernel/ALSA device) and Termux:API recording fallback |
 | Clipboard, notifications, vibrate, torch, share | yes | Android-side actions |
 | Wi-Fi information | yes | connection/scan data, not full control |
 | Telephony / SMS / contacts | yes, with permissions | Android APIs |

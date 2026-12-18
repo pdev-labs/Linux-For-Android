@@ -698,3 +698,35 @@ serve command availability, not live tailnet connectivity;
 in and tests `serve` from another device. Host tests use fake
 binaries/tarballs and a `file://` release mirror; real downloads depend on
 network and architecture.
+
+
+## D33: Microphone prefers live scrcpy audio into PulseAudio, with Termux:API recording fallback
+
+Decision: `lfa microphone` (alias `lfa mic`) uses
+`scrcpy --no-video --audio-source=mic --no-playback --require-audio
+--record-format=mkv` over a paired adb serial for the live path. A generated
+runner pipes scrcpy's Matroska FIFO through `ffmpeg` to raw `s16le` PCM and
+loads PulseAudio `module-pipe-source` as `lfa_microphone` on the default or
+selected instance slot `PULSE_SERVER`; it saves/switches/restores the default
+source and only kills its recorded process group on stop. `lfa microphone
+record` prefers the same live scrcpy path and falls back to Termux:API
+`termux-microphone-record` plus `ffmpeg` (or direct `.m4a`) when adb/scrcpy
+is unavailable, with `--scrcpy`/`--termux-api` to force either side.
+Everything runtime stays under `$PREFIX/tmp/lfa-microphone` (override
+`LFA_MICROPHONE_DIR`), shared into guests as `/tmp/lfa-microphone`.
+
+Why: Android does not expose its microphone as an ALSA/Pulse kernel device
+to proot, and Termux:API recording is file-based, not a live source. scrcpy
+over paired adb captures the real microphone in userspace, and a PulseAudio
+`module-pipe-source` gives ordinary guest audio clients a normal source to
+choose. Keeping a Termux:API fallback means recording still works on an
+unpaired device or when scrcpy is unavailable, while explaining the pairing
+requirement for live audio instead of silently faking it.
+
+Cost: live audio needs a paired adb device, scrcpy, ffmpeg, pactl and a
+running PulseAudio server for the target; it is a userspace source, not a
+kernel/ALSA device, and the PCM FIFO source is consumed on demand. Recording
+fallback uses the Termux:API app and Android microphone permission. Host
+tests fake scrcpy/ffmpeg/pactl/adb/Termux:API and the real phone run verified
+the fallback and diagnostics; live scrcpy capture still needs a paired phone
+and a real guest audio consumer to test end to end.
