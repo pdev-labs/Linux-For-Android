@@ -49,6 +49,7 @@ systemd, storage, security, and what cannot run.
 - [GNOME (experimental)](#gnome-experimental)
 - [Key features](#key-features)
 - [Installation](#installation)
+- [Wayland sessions](#wayland-sessions)
 - [Older and custom distro versions](#older-and-custom-distro-versions)
 - [First-run setup](#first-run-setup)
 - [Older devices (Android 5/6)](#older-devices-android-56-eg-oppo-a37fw)
@@ -763,6 +764,7 @@ repair action keep the original apt/dpkg repair behavior.
 | `lfa codec` | hardware video decode through Android MediaCodec; `enable`, `disable`, `status`, `start`, `stop`, `doctor`, `test`, `play`, `env`, `run` |
 | `lfa gpu` | VirGL GPU rendering for the desktop; `status`, `on`, `off`, `test` |
 | `lfa gpu compute` | experimental Vulkan compute over Venus; `status`, `test` (`--install`) |
+| `lfa wayland` / `lfa wl` | nested Wayland session: install, start, stop, status, doctor, and compositor choice |
 | `lfa diagnostics` (`diag`, `support-bundle`) | write a redacted support bundle |
 | `lfa notice` | `on`, `off`, or `status` for the `start-linux` change notice |
 | `lfa version` (`ver`) / `lfa help` | version and command list |
@@ -861,6 +863,9 @@ lfa codec enable -i ubuntu
 lfa codec play ~/Videos/sample.mp4
 lfa gpu status
 lfa gpu on -i ubuntu
+lfa wayland install -i arch --resolution 2408x1080
+lfa wayland start -i arch
+lfa wayland status -i arch
 lfa notice off
 ```
 
@@ -1860,6 +1865,73 @@ Then `lfa storage data status` connects to `127.0.0.1:5555`. The connection
 lasts until the phone reboots. After a reboot, run `adb tcpip 5555` again, or
 enable Wireless debugging and pair Termux's adb once.
 
+## Wayland sessions
+
+Termux:X11 is an X11 server, so a Wayland compositor has to run nested inside
+it. `lfa wayland` installs Sway with a profile that copies the Hyprland look,
+starts it, and stops it. Hyprland is installed too, and started instead when
+the phone has a DRM render node that an app can open.
+
+The stock phone does not have one. `/dev/dri/card0` is owned by
+`system:system` with mode `660`, and there is no `/dev/dri/renderD128`.
+Hyprland's Aquamarine back end needs a render node for dmabuf, so it exits with
+`CBackend::create() failed!`. Sway with the pixman renderer does run nested on
+X11. The profile keeps the host keybinds, gaps, borders, colours, Waybar,
+SwayNC, wallpaper, and the Android battery reading.
+
+```bash
+lfa wayland install -i arch --resolution 2408x1080
+lfa wayland install -i arch --config ~/hypr-config.tar.gz
+lfa wayland start -i arch
+lfa wayland status -i arch
+lfa wayland doctor -i arch
+lfa wayland stop -i arch
+```
+
+`--config` imports `hypr`, `waybar`, `kitty`, `wofi`, `swaync`, and `fastfetch`
+directories plus `starship.toml` from a folder or a tarball. `--resolution` sets the nested output size, which
+is useful because the phone panel is portrait. `lfa wayland session` chooses
+`auto`, `hyprland`, `sway`, or `xfce`.
+
+The Vivo V2437 was tested at 2408x1080 with Waybar, SwayNC, SwayBG, the
+launcher, the battery bridge, and a working `grim` screenshot. Hyprland
+0.57.1 parses the host config but cannot start on that device. Full detail,
+logs, and the DRM explanation are in [docs/WAYLAND.md](docs/WAYLAND.md).
+
+![Sway session on the Vivo V2437](docs/screenshots/wayland-sway.png)
+
+### Dedicated display app
+
+Nesting inside an X11 server costs a full X round trip per frame. The display
+app runs a small shm Wayland compositor itself and shows the guest desktop on
+an Android Surface, the way Termux:X11 shows X11. It is built by GitHub
+Actions, and `lfa wd` installs and drives it.
+
+```bash
+lfa wd install                 # download the APK and open the installer
+lfa wd start -i arch           # start the bridge and the app
+lfa wd session -i arch         # start Sway on the app display
+lfa wd status -i arch
+lfa wd doctor
+lfa wd stop
+```
+
+The guest connects to `/tmp/lfa-wayland/wayland-0`. A Termux-side bridge binds
+that socket, accepts each connection, and passes the connected fd to the app
+over Binder. Android's SELinux policy lets the app use that fd but not accept
+on a socket owned by Termux, which is why the bridge does the accept. The
+shared-UID build creates the socket directly and is the faster option when the
+signatures match. Hyprland needs the Aquamarine shm patch series in
+`wayland-display/scripts/`; Sway works as-is with `WLR_BACKENDS=wayland`.
+
+On a Vivo T4x 5G running Android 16, Sway 1.12 and kitty render at the native
+1080x2408. The same APK may be rejected by an OEM package installer with
+"problem parsing the package" even though `apksigner` verifies it; `adb
+install` works.
+
+Sources, build instructions, and the patch series are in
+[wayland-display/README.md](wayland-display/README.md).
+
 ## Older and custom distro versions
 
 The installer defaults to one image per distro. On proot-distro builds that
@@ -2477,7 +2549,8 @@ short list is:
 - kernel modules, real `mount`/`chroot`/`unshare`, real root/SELinux control
 - Bluetooth/BlueZ, NFC, a real kernel camera node, sensors, USB host as
   device nodes (`lfa usb` and `lfa camera` provide userspace access instead)
-- Wayland compositors, simultaneous X11 + VNC, foreign-architecture binaries
+- Hyprland on a phone without a writable DRM render node, simultaneous X11 + VNC,
+  foreign-architecture binaries
 
 Full reasons, the "works with caveats" list, Android 5/6/7 differences, and
 what Termux:API can actually expose are in
@@ -2792,8 +2865,8 @@ test procedure, and how to add a distro or desktop.
 - Bug reports: use the issue form. It asks for version, device, distro, and
   logs.
 - Security problems: use [SECURITY.md](SECURITY.md). Never a public issue.
-- Design questions: `docs/DECISIONS.md` explains why Wayland, real `sudo`, and
-  systemd are out of scope.
+- Design questions: `docs/DECISIONS.md` explains why real `sudo` and systemd are
+  out of scope, and what a nested Wayland session can and cannot do.
 
 ### Running the test suite
 

@@ -15,6 +15,15 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- `lfa wayland` (alias `lfa wl`) adds a nested Wayland session. It installs
+  Sway with a profile that copies the Hyprland keybinds, gaps, borders,
+  colours, Waybar bar, notification centre, and wallpaper; starts it on
+  Termux:X11; and stops it cleanly. `--config` imports hypr, waybar, kitty,
+  wofi, swaync, fastfetch, and starship configs, `--resolution` sets the
+  nested output size, and `--wallpaper` replaces the background. Hyprland is installed and used when a
+  writable `/dev/dri/renderD*` exists. A stock phone has no such node, so
+  Hyprland aborts with `CBackend::create() failed!` and the Sway profile runs
+  instead. `status`, `doctor`, and `session` report which compositor is live.
 - Downloadable release assets for every channel. A stable tag, the rolling
   build and the alpha snapshot now publish a minimal install archive, a full
   source tar.gz, a full zip and `SHA256SUMS`, built inside GitHub Actions by

@@ -12,6 +12,8 @@
 #   * sudo shim: syntax + real password ritual over a pty
 #   * manager menu smoke test: options 2-11 run clean with stubs
 #   * lfa adb: pairing, saved port, reconnect, guest hook, version gate
+#   * Wayland session manager: profile install, config import, resolution,
+#     compositor preference, doctor, and start/stop guards
 #
 # How it works: fake HOME/PREFIX/PATH with stub commands (pkg, proot-distro,
 # sshd, pulseaudio, termux-setup-storage, getprop, free, proot, git). No
@@ -11123,6 +11125,158 @@ check_absent "Y22 off removes mounts" '--bind' "$T/y22-off2.txt"
 HOME="$T/home" PREFIX="$T/prefix" PD_BASE="$T/prefix/var/lib/proot-distro" \
     bash -c '. "$1/lib/lfa-share.sh"; lfa_share_path beta' _ "$REPO" > "$T/y22-path.txt" 2>&1
 check "Y22 path prints rootfs" "$T/prefix/var/lib/proot-distro/installed-rootfs/beta" "$T/y22-path.txt"
+
+echo "===== Y43: lfa wayland session manager ====="
+fresh_env
+printf '%s\n' 1 '' 13 | bash "$REPO/install_linux.sh" > "$T/y43-base.log" 2>&1
+LFA="$T/prefix/bin/lfa"
+"$LFA" help > "$T/y43-tophelp.log" 2>&1
+check "Y43 top-level help" 'Wayland session manager' "$T/y43-tophelp.log"
+"$LFA" wayland help > "$T/y43-help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y43 help exit $rc"; }
+check "Y43 help status" 'status' "$T/y43-help.log"
+check "Y43 help install" 'install the Wayland stack' "$T/y43-help.log"
+check "Y43 help doctor" 'doctor' "$T/y43-help.log"
+check "Y43 help resolution" '--resolution WxH' "$T/y43-help.log"
+check "Y43 help drm" 'DRM render node' "$T/y43-help.log"
+
+"$LFA" wl status -i debian > "$T/y43-status.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y43 status exit $rc"; }
+check "Y43 status instance" 'instance:    debian' "$T/y43-status.log"
+check "Y43 status distro" 'distro:      debian' "$T/y43-status.log"
+check "Y43 status session" 'session:     stopped' "$T/y43-status.log"
+check "Y43 status compositor" 'compositor:  auto' "$T/y43-status.log"
+
+"$LFA" wayland session > "$T/y43-session.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y43 session exit $rc"; }
+check "Y43 session choices" 'choices:    auto, hyprland, sway, xfce' "$T/y43-session.log"
+"$LFA" wayland session sway > "$T/y43-set.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y43 session set exit $rc"; }
+check "Y43 pref written" 'COMPOSITOR="sway"' "$T/home/.config/linux-for-android/wayland.conf"
+"$LFA" wayland session bogus > "$T/y43-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y43 bad compositor exit $rc"; }
+check "Y43 bad compositor" 'Unknown compositor: bogus' "$T/y43-bad.log"
+"$LFA" wayland session auto >/dev/null 2>&1
+
+mkdir -p "$T/y43-cfg/kitty" "$T/y43-cfg/waybar" "$T/y43-cfg/fastfetch"
+printf 'font_family JetBrainsMono\n' > "$T/y43-cfg/kitty/kitty.conf"
+printf '{"layer":"top"}\n' > "$T/y43-cfg/waybar/config.jsonc"
+printf '{"fastfetch":true}\n' > "$T/y43-cfg/fastfetch/config.jsonc"
+printf '[hostname]\nformat   = "[@$hostname ]($style)"\n' > "$T/y43-cfg/starship.toml"
+"$LFA" wayland install -i debian --config "$T/y43-cfg" --resolution 2408x1080 > "$T/y43-install.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y43 install exit $rc"; }
+check "Y43 install done" 'Wayland stack installed.' "$T/y43-install.log"
+check "Y43 install explains drm" 'writable /dev/dri/renderD*' "$T/y43-install.log"
+Y43ROOT="$T/prefix/var/lib/proot-distro/installed-rootfs/debian"
+[ -x "$Y43ROOT/usr/local/bin/start-lfa-wayland" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y43 helper not installed"; }
+[ -x "$T/prefix/bin/linux-wayland" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y43 launcher not installed"; }
+check "Y43 sway profile" 'gaps inner 3' "$Y43ROOT/home/user/.config/lfa-wayland/sway/config"
+check "Y43 sway keybind" 'bindsym $mod+Space exec $menu' "$Y43ROOT/home/user/.config/lfa-wayland/sway/config"
+check "Y43 waybar profile" 'sway/workspaces' "$Y43ROOT/home/user/.config/lfa-wayland/waybar/config.jsonc"
+check "Y43 resolution" 'output X11-1 resolution 2408x1080 position 0 0' "$Y43ROOT/home/user/.config/lfa-wayland/sway/config"
+check "Y43 imported kitty" 'font_family JetBrainsMono' "$Y43ROOT/home/user/.config/kitty/kitty.conf"
+check "Y43 imported waybar" '"layer":"top"' "$Y43ROOT/home/user/.config/waybar/config.jsonc"
+check "Y43 imported fastfetch" '"fastfetch":true' "$Y43ROOT/home/user/.config/fastfetch/config.jsonc"
+check "Y43 imported starship" '[hostname]' "$Y43ROOT/home/user/.config/starship.toml"
+check_absent "Y43 starship hostname pinned" '@$hostname' "$Y43ROOT/home/user/.config/starship.toml"
+check "Y43 gtk dark" 'gtk-theme-name=Adwaita-dark' "$Y43ROOT/home/user/.config/gtk-3.0/settings.ini"
+check "Y43 gtk font" 'gtk-font-name=Adwaita Sans 11' "$Y43ROOT/home/user/.config/gtk-3.0/settings.ini"
+
+"$LFA" wayland install -i debian --resolution 2408x1080 >/dev/null 2>&1
+_y43_lines="$(grep -c '^output X11-1 resolution' "$Y43ROOT/home/user/.config/lfa-wayland/sway/config" 2>/dev/null || true)"
+[ "$_y43_lines" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y43 resolution duplicated ($_y43_lines lines)"; }
+"$LFA" wayland install -i debian --resolution huge > "$T/y43-res-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y43 bad resolution exit $rc"; }
+check "Y43 resolution validation" 'Resolution must look like 2408x1080.' "$T/y43-res-bad.log"
+"$LFA" wayland install -i debian --compositor bogus > "$T/y43-comp-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y43 bad install compositor exit $rc"; }
+check "Y43 install compositor validation" 'Unknown compositor: bogus' "$T/y43-comp-bad.log"
+
+"$LFA" wayland doctor -i debian > "$T/y43-doctor.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y43 doctor exit $rc"; }
+check "Y43 doctor launcher" 'launcher:   present' "$T/y43-doctor.log"
+check "Y43 doctor explains backend" 'CBackend::create()' "$T/y43-doctor.log"
+check "Y43 doctor x server" 'X server:' "$T/y43-doctor.log"
+
+"$LFA" wayland start -i debian > "$T/y43-start.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y43 start without X11 exit $rc"; }
+check "Y43 start needs x11" 'Termux:X11 is not installed' "$T/y43-start.log"
+"$LFA" wayland stop -i debian > "$T/y43-stop.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y43 stop exit $rc"; }
+check "Y43 stop idle" 'No Wayland session is running for debian.' "$T/y43-stop.log"
+
+check "Y43 battery refresher" 'lfa-wayland-battery.pid' "$T/prefix/lib/linux-for-android/install_linux.sh"
+check "Y43 battery env" 'lfa-android-battery.env' "$T/prefix/lib/linux-for-android/install_linux.sh"
+check "Y43 battery refresh interval" 'sleep 60' "$T/prefix/lib/linux-for-android/install_linux.sh"
+"$LFA" wayland bogus > "$T/y43-bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y43 bogus command exit $rc"; }
+check "Y43 bogus message" 'Unknown wayland command: bogus' "$T/y43-bogus.log"
+
+[ -s "$REPO/docs/WAYLAND.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y43 wayland guide missing"; }
+grep -qF 'docs/WAYLAND.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y43 README does not link the wayland guide"; }
+grep -qF 'WAYLAND.md' "$REPO/docs/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y43 docs index does not link the wayland guide"; }
+
+echo "===== Y44: lfa wd display app ====="
+"$LFA" help > "$T/y44-tophelp.log" 2>&1
+check "Y44 top-level help" 'dedicated Wayland display app' "$T/y44-tophelp.log"
+"$LFA" wd help > "$T/y44-help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y44 help exit $rc"; }
+check "Y44 help install" 'install the display APK' "$T/y44-help.log"
+check "Y44 help session" 'start Sway or Hyprland on the app display' "$T/y44-help.log"
+check "Y44 help socket" '/tmp/lfa-wayland/wayland-0' "$T/y44-help.log"
+check "Y44 help apk" '--apk PATH' "$T/y44-help.log"
+
+"$LFA" wd status -i debian > "$T/y44-status.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y44 status exit $rc"; }
+check "Y44 status package" 'package:     io.github.pdevlabs.lfadisplay' "$T/y44-status.log"
+check "Y44 status installed" 'installed:   no' "$T/y44-status.log"
+check "Y44 status bridge" 'bridge:      stopped' "$T/y44-status.log"
+check "Y44 status socket" 'socket:      missing' "$T/y44-status.log"
+check "Y44 status session" 'session:     stopped' "$T/y44-status.log"
+
+"$LFA" wd stop > "$T/y44-stop.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y44 stop idle exit $rc"; }
+check "Y44 stop idle" 'Display stopped.' "$T/y44-stop.log"
+
+"$LFA" wd start -i debian > "$T/y44-start.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y44 start without app exit $rc"; }
+check "Y44 start needs app" 'The display app is not installed.' "$T/y44-start.log"
+
+printf 'fake apk\n' > "$T/y44-fake.apk"
+"$LFA" wd install --apk "$T/y44-fake.apk" > "$T/y44-install.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y44 install exit $rc"; }
+check "Y44 install opens installer" 'Opening the Android installer' "$T/y44-install.log"
+check "Y44 install hint" 'Confirm the install on the device' "$T/y44-install.log"
+[ -x "$T/prefix/bin/lfa-wd-bridge" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y44 bridge script not installed"; }
+check "Y44 bridge runs app_process" 'app_process' "$T/prefix/bin/lfa-wd-bridge"
+check "Y44 bridge uses absolute app_process" 'app_process64' "$T/prefix/bin/lfa-wd-bridge"
+
+"$LFA" wd doctor > "$T/y44-doctor.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y44 doctor exit $rc"; }
+check "Y44 doctor selinux" 'selinux:' "$T/y44-doctor.log"
+
+"$LFA" wd session --compositor bogus > "$T/y44-session-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y44 bad compositor exit $rc"; }
+check "Y44 session compositor validation" 'Unknown compositor: bogus' "$T/y44-session-bad.log"
+
+check "Y44 help hyprland" 'build patched Aquamarine' "$T/y44-help.log"
+"$LFA" wd hyprland -i debian > "$T/y44-hypr.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y44 hyprland exit $rc"; }
+check "Y44 hyprland builds" 'Building patched Aquamarine and Hyprland inside debian' "$T/y44-hypr.log"
+check "Y44 hyprland session hint" 'lfa wd session -i debian --compositor hyprland' "$T/y44-hypr.log"
+[ -f "$T/prefix/tmp/lfa-wd/apply-shm-patches.py" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y44 hyprland patch not staged"; }
+check "Y44 hyprland patch content" 'AQ_ALLOCATOR_TYPE_SHM' "$T/prefix/tmp/lfa-wd/apply-shm-patches.py"
+check "Y44 hyprland build flags" 'NO_XWAYLAND' "$T/prefix/tmp/lfa-wd/build-hyprland.sh"
+
+"$LFA" wd bogus > "$T/y44-bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y44 bogus exit $rc"; }
+check "Y44 bogus message" 'Unknown display command: bogus' "$T/y44-bogus.log"
+
+[ -s "$REPO/wayland-display/README.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y44 display README missing"; }
+grep -qF 'wayland-display/README.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y44 README does not link the display docs"; }
+[ -s "$REPO/.github/workflows/wayland-display.yml" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y44 display workflow missing"; }
+[ -x "$REPO/wayland-display/scripts/build-native.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y44 native build script missing"; }
 
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }

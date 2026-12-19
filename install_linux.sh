@@ -1727,6 +1727,939 @@ lfa_diagnostics() {
     return 1
 }
 
+# ============================================================
+# Wayland session manager.
+#
+# The phone's X server is Termux:X11, which is an X11 display. A Wayland
+# compositor therefore has to run nested inside it. Sway can do that with
+# its X11 backend. Hyprland can only do it when Aquamarine can open a DRM
+# render node, which an unrooted Android app cannot do. The manager starts
+# Hyprland when that node is usable and falls back to Sway with the
+# Hyprland-style profile otherwise.
+# ============================================================
+LFA_WAYLAND_ASSET_SUBDIR="assets/wayland"
+
+lfa_wayland_usage() {
+    cat <<'WLHELP'
+Usage: lfa wayland <command> [options]
+
+  status                   show compositor availability and session state
+  install                  install the Wayland stack in a distro
+  start                    start the Wayland session
+  stop                     stop the Wayland session
+  doctor                   diagnose packages, DRM, configs, and logs
+  session [NAME]           choose auto, hyprland, sway, or xfce
+  help                     show this help
+
+Options:
+  -i, --instance NAME      distribution to use
+  --compositor NAME        start this session with auto, hyprland, sway, xfce
+  --restart                stop a running session first
+  --config DIR             import a config bundle (hypr, waybar, kitty, ...)
+  --resolution WxH         set the X11 output size (for example 2408x1080)
+  --wallpaper FILE         copy FILE to the session wallpaper
+
+Hyprland needs a DRM render node that the app can open. On an unrooted
+Android device there is usually no usable /dev/dri/renderD*, so LFA starts
+Sway with the same keybinds, gaps, borders, wallpaper, and bar instead.
+The Hyprland profile is installed and used automatically when the device
+can provide that node.
+WLHELP
+}
+
+lfa_wayland_asset_dir() {
+    local _d="$LFA_DIR/$LFA_WAYLAND_ASSET_SUBDIR"
+    [ -d "$_d" ] || _d="$PREFIX/lib/linux-for-android/$LFA_WAYLAND_ASSET_SUBDIR"
+    [ -d "$_d" ] || return 1
+    printf '%s' "$_d"
+}
+
+lfa_wayland_pref_file() {
+    printf '%s' "$HOME/.config/linux-for-android/wayland.conf"
+}
+
+lfa_wayland_pref() {
+    local _f _v="auto"
+    _f="$(lfa_wayland_pref_file)"
+    if [ -r "$_f" ]; then
+        # shellcheck disable=SC1090
+        _v="$( . "$_f" 2>/dev/null; printf '%s' "${COMPOSITOR:-auto}" )"
+    fi
+    printf '%s' "$_v"
+}
+
+lfa_wayland_set_pref() {  # $1 = auto|hyprland|sway|xfce
+    local _v="${1:-auto}" _f
+    case "$_v" in auto|hyprland|sway|xfce) ;; *) echo "Unknown compositor: $_v" >&2; return 2 ;; esac
+    _f="$(lfa_wayland_pref_file)"
+    mkdir -p "$(dirname "$_f")" 2>/dev/null || true
+    printf 'COMPOSITOR="%s"\n' "$_v" > "$_f"
+}
+
+lfa_wayland_pidfile() {
+    printf '%s' "$PREFIX/tmp/lfa-wayland-$1.pid"
+}
+
+lfa_wayland_running() {  # $1 = instance
+    local _p _f
+    _f="$(lfa_wayland_pidfile "$1")"
+    if [ -f "$_f" ]; then
+        _p="$(tr -dc '0-9' < "$_f" 2>/dev/null)"
+        if [ -n "$_p" ] && lfa_pid_matches "$_p" "start-lfa-wayland" "sway" "Hyprland"; then
+            return 0
+        fi
+    fi
+    # A killed proot parent can leave the compositor behind; the config path
+    # is unique to this manager.
+    pgrep -f 'lfa-wayland/sway/config' >/dev/null 2>&1 && return 0
+    return 1
+}
+
+lfa_wayland_active() {
+    if pgrep -x Hyprland >/dev/null 2>&1; then
+        printf 'Hyprland'
+    elif pgrep -f 'lfa-wayland/sway/config' >/dev/null 2>&1; then
+        printf 'Sway'
+    else
+        printf 'none'
+    fi
+}
+
+lfa_wayland_battery_start() {
+    local _pidfile="$PREFIX/tmp/lfa-wayland-battery.pid" _p _j _pct _st
+    command -v termux-battery-status >/dev/null 2>&1 || return 0
+    _p=""
+    [ -f "$_pidfile" ] && _p="$(tr -dc '0-9' < "$_pidfile" 2>/dev/null || true)"
+    if [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null; then
+        return 0
+    fi
+    (
+        while :; do
+            _j="$(lfa_android_battery_json 2>/dev/null || true)"
+            if [ -n "$_j" ]; then
+                _pct="$(printf '%s' "$_j" | sed -n 's/.*"percentage"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n1)"
+                _st="$(printf '%s' "$_j" | sed -n 's/.*"status"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
+                {
+                    printf 'BATTERY_PERCENT=%s\n' "${_pct:-unknown}"
+                    printf 'BATTERY_STATE=%s\n' "${_st:-unknown}"
+                    printf 'BATTERY_TIME_EMPTY=unknown\nBATTERY_TIME_FULL=unknown\n'
+                } > "$PREFIX/tmp/lfa-android-battery.env.new" 2>/dev/null && \
+                    mv -f "$PREFIX/tmp/lfa-android-battery.env.new" \
+                        "$PREFIX/tmp/lfa-android-battery.env" 2>/dev/null || true
+            fi
+            sleep 60
+        done
+    ) >/dev/null 2>&1 &
+    printf '%s\n' "$!" > "$_pidfile"
+}
+
+lfa_wayland_battery_stop() {
+    local _pidfile="$PREFIX/tmp/lfa-wayland-battery.pid" _p=""
+    [ -f "$_pidfile" ] && _p="$(tr -dc '0-9' < "$_pidfile" 2>/dev/null || true)"
+    [ -n "$_p" ] && kill "$_p" 2>/dev/null || true
+    rm -f "$_pidfile" 2>/dev/null || true
+}
+
+lfa_wayland_guest() {  # $1 = instance, $2 = user, $3 = shell command
+    # shellcheck disable=SC2046  # flag list, not one argument
+    proot-distro login $(pd_login_flags) "$1" --user "$2" --shared-tmp -- bash -c "$3"
+}
+
+lfa_wayland_guest_root() {  # $1 = instance, $2 = shell command
+    # shellcheck disable=SC2046  # flag list, not one argument
+    proot-distro login $(pd_login_flags) "$1" --shared-tmp -- bash -c "$2"
+}
+
+lfa_wayland_status() {
+    local _inst=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            *) echo "Unknown option: $1" >&2; return 2 ;;
+        esac
+    done
+    require_proot_distro || return 1
+    [ -n "$_inst" ] && CLI_INSTANCE="$_inst"
+    select_installed_instance || return 1
+    local _id="$INSTANCE_NAME" _user _conf _distro="" _out _drm
+    _user="$(lfa_appimage_user "$_id")"
+    _conf="$(pd_conf "$_id")"
+    if [ -f "$_conf" ]; then
+        # shellcheck disable=SC1090
+        _distro="$( . "$_conf" 2>/dev/null; printf '%s' "${DISTRO:-}" )"
+    fi
+    echo "instance:    $_id"
+    echo "distro:      ${_distro:-unknown}"
+    echo "user:        $_user"
+    echo "compositor:  $(lfa_wayland_pref)"
+    if lfa_wayland_running "$_id"; then
+        echo "session:     running ($(lfa_wayland_active))"
+    else
+        echo "session:     stopped"
+    fi
+
+    _out="$(lfa_wayland_guest "$_id" "$_user" '
+        for p in Hyprland sway waybar wofi kitty; do
+            if command -v "$p" >/dev/null 2>&1; then printf "%s=yes\n" "$p"; else printf "%s=no\n" "$p"; fi
+        done
+        if [ -x /usr/local/bin/start-lfa-wayland ]; then echo helper=yes; else echo helper=no; fi
+        if [ -d "$HOME/.config/lfa-wayland" ]; then echo config=yes; else echo config=no; fi
+    ' 2>/dev/null)" || true
+    printf '%s\n' "$_out" | sed 's/^/package:     /'
+    _drm="$(lfa_wayland_guest "$_id" "$_user" '
+        found=no
+        for n in /dev/dri/renderD*; do
+            [ -r "$n" ] && [ -w "$n" ] && { printf "render=%s\n" "$n"; found=yes; }
+        done
+        [ "$found" = no ] && echo render=none
+        for n in /dev/dri/card*; do [ -e "$n" ] && ls -l "$n"; done
+    ' 2>/dev/null)" || true
+    printf '%s\n' "$_drm" | sed 's/^/drm:         /'
+    case "$_out" in
+        *"Hyprland=yes"*)
+            case "$_drm" in
+                *"render=none"*) echo "note:        Hyprland is installed but cannot start without a writable DRM render node." ;;
+                *) echo "note:        Hyprland can start on this device." ;;
+            esac ;;
+    esac
+}
+
+lfa_wayland_install() {
+    local _inst="" _config="" _comp="" _res="" _wall=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            --config) _config="${2:-}"; shift 2 ;;
+            --compositor) _comp="${2:-}"; shift 2 ;;
+            --resolution) _res="${2:-}"; shift 2 ;;
+            --wallpaper) _wall="${2:-}"; shift 2 ;;
+            *) echo "Unknown option: $1" >&2; return 2 ;;
+        esac
+    done
+    if [ -n "$_comp" ]; then
+        case "$_comp" in
+            auto|hyprland|sway|xfce) ;;
+            *) echo "Unknown compositor: $_comp" >&2; return 2 ;;
+        esac
+    fi
+    if [ -n "$_res" ] && ! printf '%s' "$_res" | grep -qE '^[0-9]+x[0-9]+$'; then
+        echo "Resolution must look like 2408x1080." >&2
+        return 2
+    fi
+    require_proot_distro || return 1
+    [ -n "$_inst" ] && CLI_INSTANCE="$_inst"
+    select_installed_instance || return 1
+    local _id="$INSTANCE_NAME" _user _conf _distro="" _rf _assets _stage=""
+    _user="$(lfa_appimage_user "$_id")"
+    _conf="$(pd_conf "$_id")"
+    _rf="$(pd_rootfs "$_id")"
+    if [ -f "$_conf" ]; then
+        # shellcheck disable=SC1090
+        _distro="$( . "$_conf" 2>/dev/null; printf '%s' "${DISTRO:-}" )"
+    fi
+    _assets="$(lfa_wayland_asset_dir)" || {
+        echo "Wayland assets are missing from this LFA build." >&2
+        return 1
+    }
+
+    echo "[*] Installing the Wayland stack in $_id..."
+    case "$_distro" in
+        archlinux)
+            lfa_wayland_guest_root "$_id" '
+                pacman -S --noconfirm --needed \
+                    sway swaybg swaylock waybar swaync kitty wofi thunar \
+                    ttf-jetbrains-mono-nerd adwaita-fonts gnome-themes-extra \
+                    adwaita-icon-theme starship fastfetch lsd bat playerctl pamixer \
+                    grim slurp wl-clipboard xorg-xwayland
+                pacman -S --noconfirm --needed hyprland hyprpaper hyprlock hypridle || \
+                    echo "[!] Hyprland packages are not available; Sway will be used."
+            ' || { echo "Package installation failed." >&2; return 1; } ;;
+        ubuntu|debian)
+            lfa_wayland_guest_root "$_id" '
+                apt-get update
+                DEBIAN_FRONTEND=noninteractive apt-get install -y \
+                    sway swaybg swaylock waybar wofi kitty thunar \
+                    fonts-jetbrains-mono grim slurp wl-clipboard \
+                    playerctl pamixer xwayland dbus-x11 || true
+                # SwayNC is not in every Debian/Ubuntu release. Install it
+                # separately so one missing name does not sink the set above.
+                DEBIAN_FRONTEND=noninteractive apt-get install -y \
+                    sway-notification-center || \
+                    echo "[i] sway-notification-center is not packaged here; notifications use the default daemon."
+                echo "[i] Hyprland is not packaged for this distro; Sway will be used."
+            ' || { echo "Package installation failed." >&2; return 1; } ;;
+        *)
+            echo "Wayland install is not implemented for $_distro yet." >&2
+            echo "Supported: archlinux, ubuntu, debian." >&2
+            return 1 ;;
+    esac
+
+    if [ -n "$_config" ]; then
+        if [ -d "$_config" ]; then
+            _stage="$_config"
+        elif [ -f "$_config" ]; then
+            _stage="$PREFIX/tmp/lfa-wayland-config-$$"
+            mkdir -p "$_stage" 2>/dev/null || true
+            tar -xzf "$_config" -C "$_stage" 2>/dev/null || {
+                echo "Could not extract $_config" >&2
+                rm -rf "$_stage" 2>/dev/null || true
+                return 1
+            }
+        else
+            echo "No such config path: $_config" >&2
+            return 1
+        fi
+        echo "[*] Importing desktop configs from $_config..."
+        for _d in hypr waybar kitty wofi swaync fastfetch; do
+            [ -d "$_stage/$_d" ] || continue
+            mkdir -p "$_rf/home/$_user/.config/$_d" 2>/dev/null || true
+            cp -a "$_stage/$_d/." "$_rf/home/$_user/.config/$_d/" 2>/dev/null || true
+        done
+        if [ -f "$_stage/starship.toml" ]; then
+            install -m 644 "$_stage/starship.toml" \
+                "$_rf/home/$_user/.config/starship.toml" 2>/dev/null || true
+            # proot reports the Android kernel hostname, so Starship would
+            # print "localhost". Pin the instance hostname in the prompt.
+            _hostname="$( . "$_conf" 2>/dev/null; printf '%s' "${HOSTNAME:-arch}" )"
+            [ -n "$_hostname" ] || _hostname="arch"
+            sed -i "s|^format *= *\"\[@\$hostname *\](\$style)\"|format = \"[@${_hostname} ](\$style)\"|" \
+                "$_rf/home/$_user/.config/starship.toml" 2>/dev/null || true
+        fi
+        [ "$_stage" != "$_config" ] && rm -rf "$_stage" 2>/dev/null || true
+    fi
+
+    echo "[*] Installing the session profile..."
+    install -d "$_rf/home/$_user/.config/lfa-wayland/sway" \
+        "$_rf/home/$_user/.config/lfa-wayland/sway-nest" \
+        "$_rf/home/$_user/.config/lfa-wayland/waybar/scripts" 2>/dev/null || true
+    install -m 644 "$_assets/sway/config" "$_rf/home/$_user/.config/lfa-wayland/sway/config" 2>/dev/null || true
+    install -m 644 "$_assets/sway-nest/config" "$_rf/home/$_user/.config/lfa-wayland/sway-nest/config" 2>/dev/null || true
+    install -m 644 "$_assets/waybar/config.jsonc" "$_rf/home/$_user/.config/lfa-wayland/waybar/config.jsonc" 2>/dev/null || true
+    install -m 644 "$_assets/waybar/style.css" "$_rf/home/$_user/.config/lfa-wayland/waybar/style.css" 2>/dev/null || true
+    install -m 755 "$_assets/waybar/scripts/battery.sh" "$_rf/home/$_user/.config/lfa-wayland/waybar/scripts/battery.sh" 2>/dev/null || true
+    install -m 755 "$_assets/start-lfa-wayland" "$_rf/usr/local/bin/start-lfa-wayland" 2>/dev/null || true
+
+    if [ -n "$_res" ]; then
+        _swaycfg="$_rf/home/$_user/.config/lfa-wayland/sway/config"
+        sed -i '/^output X11-1 resolution /d' "$_swaycfg" 2>/dev/null || true
+        printf '\noutput X11-1 resolution %s position 0 0\n' "$_res" \
+            >> "$_swaycfg" 2>/dev/null || true
+    fi
+    if [ -n "$_wall" ] && [ -f "$_wall" ]; then
+        install -d "$_rf/usr/share/backgrounds" 2>/dev/null || true
+        install -m 644 "$_wall" "$_rf/usr/share/backgrounds/lfa-wayland.jpg" 2>/dev/null || true
+    elif [ -f "$LFA_DIR/assets/wallpapers/archlinux-dark.jpg" ]; then
+        install -d "$_rf/usr/share/backgrounds" 2>/dev/null || true
+        install -m 644 "$LFA_DIR/assets/wallpapers/archlinux-dark.jpg" "$_rf/usr/share/backgrounds/lfa-wayland.jpg" 2>/dev/null || true
+    elif [ -f "$_rf/usr/share/backgrounds/lfa-default.jpg" ]; then
+        cp -f "$_rf/usr/share/backgrounds/lfa-default.jpg" "$_rf/usr/share/backgrounds/lfa-wayland.jpg" 2>/dev/null || true
+    fi
+
+    for _gtk in gtk-3.0 gtk-4.0; do
+        _gsettings="$_rf/home/$_user/.config/$_gtk/settings.ini"
+        mkdir -p "$(dirname "$_gsettings")" 2>/dev/null || true
+        {
+            printf '[Settings]\n'
+            printf 'gtk-theme-name=Adwaita-dark\n'
+            printf 'gtk-icon-theme-name=Adwaita\n'
+            printf 'gtk-cursor-theme-name=Adwaita-Tiny\n'
+            printf 'gtk-cursor-theme-size=16\n'
+            printf 'gtk-font-name=Adwaita Sans 11\n'
+        } > "$_gsettings" 2>/dev/null || true
+    done
+
+    _bashrc="$_rf/home/$_user/.bashrc"
+    if [ -f "$_bashrc" ] && ! grep -q 'starship init bash' "$_bashrc" 2>/dev/null; then
+        {
+            printf '\n# Linux for Android: starship prompt\n'
+            printf 'if command -v starship >/dev/null 2>&1; then\n'
+            printf '    eval "$(starship init bash)"\n'
+            printf 'fi\n'
+        } >> "$_bashrc" 2>/dev/null || true
+    fi
+
+    if [ -n "$_comp" ]; then
+        lfa_wayland_set_pref "$_comp" || true
+    fi
+
+    cat > "$PREFIX/bin/linux-wayland" <<'LWL'
+#!/bin/bash
+exec "$PREFIX/bin/lfa" wayland start "$@"
+LWL
+    chmod +x "$PREFIX/bin/linux-wayland" 2>/dev/null || true
+
+    echo "[*] Wayland stack installed."
+    echo "    start:  lfa wayland start -i $_id"
+    echo "    stop:   lfa wayland stop -i $_id"
+    echo "    status: lfa wayland status -i $_id"
+    echo "    Hyprland is used when a writable /dev/dri/renderD* exists;"
+    echo "    otherwise the Sway profile mirrors the Hyprland keybinds and look."
+}
+
+lfa_wayland_start() {
+    local _inst="" _comp="" _restart=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            --compositor) _comp="${2:-}"; shift 2 ;;
+            --restart) _restart=1; shift ;;
+            *) echo "Unknown option: $1" >&2; return 2 ;;
+        esac
+    done
+    require_proot_distro || return 1
+    [ -n "$_inst" ] && CLI_INSTANCE="$_inst"
+    select_installed_instance || return 1
+    local _id="$INSTANCE_NAME" _user _conf _runtime _need_virgl=1
+    _user="$(lfa_appimage_user "$_id")"
+    _conf="$(pd_conf "$_id")"
+    if [ -f "$_conf" ]; then
+        # shellcheck disable=SC1090
+        _need_virgl="$( . "$_conf" 2>/dev/null; printf '%s' "${NEED_VIRGL:-1}" )"
+    fi
+    if [ -n "$_comp" ]; then
+        lfa_wayland_set_pref "$_comp" || return 2
+    fi
+    _comp="$(lfa_wayland_pref)"
+
+    if lfa_wayland_running "$_id"; then
+        if [ "$_restart" = "1" ]; then
+            lfa_wayland_stop -i "$_id" >/dev/null 2>&1 || true
+        else
+            echo "A Wayland session for $_id is already running."
+            echo "  restart: lfa wayland start -i $_id --restart"
+            return 0
+        fi
+    fi
+
+    if lfa_instance_session_running "$_id"; then
+        if [ "$_restart" = "1" ]; then
+            "$PREFIX/bin/stop-linux" -i "$_id" >/dev/null 2>&1 || true
+        else
+            echo "A desktop is already running for $_id."
+            echo "  stop it first: lfa stop -i $_id"
+            return 1
+        fi
+    fi
+
+    if ! command -v termux-x11 >/dev/null 2>&1; then
+        echo "[*] Installing Termux:X11..."
+        pkg install -y x11-repo termux-x11-nightly > "$PREFIX/tmp/lfa-wayland-x11-install.log" 2>&1 || true
+    fi
+    if ! command -v termux-x11 >/dev/null 2>&1; then
+        echo "Termux:X11 is not installed. Run: pkg install x11-repo termux-x11-nightly" >&2
+        return 1
+    fi
+    if ! pgrep -f '^termux-x11 .* :1( |$)' >/dev/null 2>&1; then
+        echo "[*] Starting Termux:X11 on :1..."
+        nohup termux-x11 :1 > "$PREFIX/tmp/lfa-wayland-x11.log" 2>&1 &
+        sleep 2
+    fi
+    if command -v pulseaudio >/dev/null 2>&1; then
+        pulseaudio --start --load="module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1" --exit-idle-time=-1 2>/dev/null || true
+    fi
+    if [ "$_need_virgl" = "1" ] && command -v virgl_test_server_android >/dev/null 2>&1; then
+        nohup virgl_test_server_android >/dev/null 2>&1 &
+    fi
+
+    _runtime="/tmp/xdg-$_user-$_id"
+    echo "[*] Starting the Wayland session ($_comp) as $_user..."
+    # shellcheck disable=SC2046  # flag list, not one argument
+    nohup proot-distro login $(pd_login_flags) "$_id" --user "$_user" --shared-tmp -- \
+        env DISPLAY=:1 PULSE_SERVER=127.0.0.1 XDG_RUNTIME_DIR="$_runtime" \
+        LFA_WAYLAND_COMPOSITOR="$_comp" bash -c 'if command -v dbus-run-session >/dev/null 2>&1; then exec dbus-run-session -- start-lfa-wayland; else exec start-lfa-wayland; fi' \
+        > "$HOME/lfa-wayland.log" 2>&1 &
+    echo "$!" > "$(lfa_wayland_pidfile "$_id")"
+    sleep 4
+    if lfa_wayland_running "$_id"; then
+        echo "[*] Wayland session is running."
+        echo "    log: $HOME/lfa-wayland.log"
+        case "$(lfa_wayland_active)" in
+            Hyprland) echo "    compositor: Hyprland (nested)" ;;
+            Sway) echo "    compositor: Sway with the Hyprland profile" ;;
+            *) echo "    compositor: $_comp" ;;
+        esac
+        lfa_wayland_battery_start
+    else
+        echo "[!] The session did not stay up. Last log lines:" >&2
+        tail -n 20 "$HOME/lfa-wayland.log" 2>/dev/null >&2 || true
+        return 1
+    fi
+}
+
+lfa_wayland_stop() {
+    local _inst=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            *) echo "Unknown option: $1" >&2; return 2 ;;
+        esac
+    done
+    require_proot_distro || return 1
+    [ -n "$_inst" ] && CLI_INSTANCE="$_inst"
+    select_installed_instance || return 1
+    local _id="$INSTANCE_NAME" _p _f _user
+    _user="$(lfa_appimage_user "$_id")"
+    _f="$(lfa_wayland_pidfile "$_id")"
+    _p=""
+    [ -f "$_f" ] && _p="$(tr -dc '0-9' < "$_f" 2>/dev/null || true)"
+    if [ -n "$_p" ] && lfa_pid_matches "$_p" "start-lfa-wayland" "sway" "Hyprland"; then
+        echo "[*] Stopping the Wayland session for $_id..."
+        kill "$_p" 2>/dev/null || true
+        for _ in 1 2 3 4 5; do
+            kill -0 "$_p" 2>/dev/null || break
+            sleep 1
+        done
+        kill -9 "$_p" 2>/dev/null || true
+    else
+        echo "No Wayland session is running for $_id."
+    fi
+    lfa_wayland_battery_stop
+    # A killed proot parent can leave Sway or Hyprland orphaned.
+    lfa_wayland_guest "$_id" "$_user" '
+        pkill -f "[l]fa-wayland/sway" 2>/dev/null || true
+        pkill -f "[l]fa-wayland/waybar" 2>/dev/null || true
+        pkill -x Hyprland 2>/dev/null || true
+        true
+    ' >/dev/null 2>&1 || true
+    rm -f "$_f" 2>/dev/null || true
+}
+
+lfa_wayland_doctor() {
+    local _inst=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            *) echo "Unknown option: $1" >&2; return 2 ;;
+        esac
+    done
+    if [ -n "$_inst" ]; then lfa_wayland_status -i "$_inst" || true; else lfa_wayland_status || true; fi
+    echo ""
+    echo "Checks:"
+    if [ -x "$PREFIX/bin/linux-wayland" ]; then
+        echo "  launcher:   present"
+    else
+        echo "  launcher:   missing (lfa wayland install -i ${_inst:-NAME})"
+    fi
+    echo "  X server:   $(pgrep -f '^termux-x11 .* :1( |$)' >/dev/null 2>&1 && echo running || echo stopped)"
+    echo "  log:        $HOME/lfa-wayland.log"
+    [ -f "$HOME/lfa-wayland.log" ] && tail -n 8 "$HOME/lfa-wayland.log" | sed 's/^/    /'
+    echo ""
+    echo "Hyprland needs a writable DRM render node. Without one, Aquamarine"
+    echo "cannot allocate buffers and Hyprland exits with CBackend::create()."
+    echo "LFA then starts Sway with the same keybinds, gaps, borders, wallpaper,"
+    echo "and bar. Use: lfa wayland start -i ${_inst:-NAME}"
+}
+
+lfa_wayland_session() {
+    local _name="${1:-}"
+    [ $# -gt 0 ] && shift || true
+    if [ $# -gt 0 ]; then
+        echo "Unknown option: $1" >&2
+        return 2
+    fi
+    if [ -z "$_name" ]; then
+        echo "compositor: $(lfa_wayland_pref)"
+        echo "choices:    auto, hyprland, sway, xfce"
+        return 0
+    fi
+    lfa_wayland_set_pref "$_name" || return $?
+    echo "Wayland compositor set to: $_name"
+    if [ "$_name" = "hyprland" ]; then
+        echo "Hyprland will fall back to Sway if no writable DRM render node exists."
+    fi
+}
+
+lfa_wayland_cmd() {
+    local _cmd="${1:-}"
+    [ $# -gt 0 ] && shift || true
+    case "$_cmd" in
+        status) lfa_wayland_status "$@" ;;
+        install) lfa_wayland_install "$@" ;;
+        start) lfa_wayland_start "$@" ;;
+        stop) lfa_wayland_stop "$@" ;;
+        doctor) lfa_wayland_doctor "$@" ;;
+        session) lfa_wayland_session "$@" ;;
+        help|-h|--help|"") lfa_wayland_usage ;;
+        *) echo "Unknown wayland command: $_cmd" >&2; lfa_wayland_usage >&2; return 2 ;;
+    esac
+}
+
+# ---------------------------------------------------------------------------
+# lfa wd / lfa display: the dedicated Wayland display app
+#
+# The app runs a shm Wayland compositor and shows the guest desktop on an
+# Android Surface. The listening socket lives in Termux's tmp directory, which
+# the guest sees as /tmp because proot-distro is entered with --shared-tmp.
+# ---------------------------------------------------------------------------
+
+LFA_WD_PKG="${LFA_WD_PKG:-io.github.pdevlabs.lfadisplay}"
+LFA_WD_SOCKET_NAME="wayland-0"
+
+lfa_wd_usage() {
+    cat <<'WDHELP'
+Usage: lfa wd <command> [options]
+
+  install                  install the display APK and the Termux bridge
+  start                    start the bridge and the app
+  stop                     stop the app and the bridge
+  status                   show app, bridge, socket and session state
+  session                  start Sway or Hyprland on the app display
+  hyprland                 build patched Aquamarine and Hyprland in a guest
+  doctor                   diagnose install, socket, SELinux and logs
+  help                     show this help
+
+Options:
+  -i, --instance NAME      distribution to use for session and status
+  --apk PATH               install this APK instead of downloading one
+  --compositor NAME        session compositor: sway (default) or hyprland
+  --restart                stop a running session first
+
+Environment:
+  LFA_WD_PKG               override the app package name
+  LFA_WD_APK               default APK path for install
+
+The guest sees the display socket as /tmp/lfa-wayland/wayland-0.
+WDHELP
+}
+
+lfa_wd_socket_dir() { printf '%s' "$PREFIX/tmp/lfa-wayland"; }
+lfa_wd_socket() { printf '%s/%s' "$(lfa_wd_socket_dir)" "$LFA_WD_SOCKET_NAME"; }
+lfa_wd_bridge_pidfile() { printf '%s' "$PREFIX/tmp/lfa-wd-bridge.pid"; }
+lfa_wd_session_pidfile() { printf '%s' "$PREFIX/tmp/lfa-wd-session.pid"; }
+lfa_wd_bridge_log() { printf '%s' "$PREFIX/tmp/lfa-wd-bridge.log"; }
+
+lfa_wd_bridge_script() {
+    local _s="$PREFIX/bin/lfa-wd-bridge"
+    [ -x "$_s" ] || _s="$LFA_DIR/assets/wayland-display/lfa-wd-bridge"
+    [ -x "$_s" ] || _s="$LFA_DIR/wayland-display/termux/lfa-wd-bridge"
+    [ -x "$_s" ] && printf '%s' "$_s"
+}
+
+lfa_wd_installed() {
+    command -v pm >/dev/null 2>&1 || return 1
+    [ -n "$(pm path "$LFA_WD_PKG" 2>/dev/null | head -n1)" ]
+}
+
+lfa_wd_bridge_running() {
+    local _p="" _c=""
+    if [ -f "$(lfa_wd_bridge_pidfile)" ]; then
+        _p="$(tr -dc '0-9' < "$(lfa_wd_bridge_pidfile)" 2>/dev/null || true)"
+        if [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null; then
+            _c="$(tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null || true)"
+            case "$_c" in *BridgeMain*) return 0 ;; esac
+        fi
+    fi
+    # A bridge started by hand has no pidfile; look for the app_process entry.
+    command -v pgrep >/dev/null 2>&1 || return 1
+    _p="$(pgrep -f 'io\.github\.pdevlabs\.lfadisplay\.BridgeMain' 2>/dev/null | head -n1)"
+    [ -n "$_p" ] || return 1
+    _c="$(tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null || true)"
+    case "$_c" in *BridgeMain*) return 0 ;; esac
+    return 1
+}
+
+lfa_wd_app_running() {
+    # Android 11+ hides other apps' processes from Termux (hidepid), so pidof
+    # and pgrep usually fail even while the display is up.
+    if command -v pidof >/dev/null 2>&1 && pidof "$LFA_WD_PKG" >/dev/null 2>&1; then
+        return 0
+    fi
+    command -v pgrep >/dev/null 2>&1 || return 1
+    pgrep -f '^io\.github\.pdevlabs\.lfadisplay$' >/dev/null 2>&1
+}
+
+lfa_wd_install() {
+    local _apk="${LFA_WD_APK:-}"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --apk) _apk="${2:-}"; shift 2 ;;
+            *) echo "Unknown option: $1" >&2; return 2 ;;
+        esac
+    done
+
+    if [ -z "$_apk" ] && [ -f "$LFA_DIR/wayland-display/out/lfa-display-compatible.apk" ]; then
+        _apk="$LFA_DIR/wayland-display/out/lfa-display-compatible.apk"
+    fi
+    if [ -z "$_apk" ]; then
+        _apk="$HOME/lfa-display-compatible.apk"
+        if [ ! -f "$_apk" ]; then
+            echo "[*] Downloading the display APK..."
+            curl -fsSL --max-time 120 -o "$_apk" \
+                "https://github.com/pdev-labs/Linux-For-Android/releases/latest/download/lfa-display-compatible.apk" \
+                || { echo "Download failed. Pass --apk PATH or set LFA_WD_APK." >&2; return 1; }
+        fi
+    fi
+    [ -f "$_apk" ] || { echo "APK not found: $_apk" >&2; return 1; }
+
+    local _bridge
+    _bridge="$(lfa_wd_bridge_script)" || { echo "Bridge script not found." >&2; return 1; }
+    if [ "$_bridge" != "$PREFIX/bin/lfa-wd-bridge" ]; then
+        install -m 755 "$_bridge" "$PREFIX/bin/lfa-wd-bridge" 2>/dev/null || true
+    fi
+
+    echo "[*] Opening the Android installer for $_apk"
+    if command -v termux-open >/dev/null 2>&1; then
+        termux-open --content-type application/vnd.android.package-archive "$_apk" >/dev/null 2>&1 || true
+    else
+        am start -a android.intent.action.VIEW -t application/vnd.android.package-archive \
+            -d "file://$_apk" >/dev/null 2>&1 || true
+    fi
+    echo "    Confirm the install on the device, then run: lfa wd start"
+}
+
+lfa_wd_start() {
+    local _inst=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            *) echo "Unknown option: $1" >&2; return 2 ;;
+        esac
+    done
+
+    lfa_wd_installed || {
+        echo "The display app is not installed. Run: lfa wd install" >&2
+        return 1
+    }
+
+    local _sock _dir _bridge
+    _sock="$(lfa_wd_socket)"
+    _dir="$(lfa_wd_socket_dir)"
+    mkdir -p "$_dir" 2>/dev/null || true
+
+    if lfa_wd_bridge_running; then
+        echo "[*] Bridge already running."
+    else
+        _bridge="$(lfa_wd_bridge_script)" || { echo "Bridge script not found." >&2; return 1; }
+        echo "[*] Starting the Termux bridge..."
+        nohup "$_bridge" "$_sock" > "$(lfa_wd_bridge_log)" 2>&1 &
+        printf '%s\n' "$!" > "$(lfa_wd_bridge_pidfile)"
+        sleep 1
+    fi
+
+    # MainActivity is singleTask, so this is safe when it is already running.
+    echo "[*] Starting the display app..."
+    am start -n "$LFA_WD_PKG/.MainActivity" >/dev/null 2>&1 || true
+
+    local _i=0
+    while [ "$_i" -lt 10 ]; do
+        [ -S "$_sock" ] && break
+        sleep 1
+        _i=$((_i + 1))
+    done
+
+    if [ ! -S "$_sock" ]; then
+        echo "The display socket did not appear: $_sock" >&2
+        echo "  bridge log: $(lfa_wd_bridge_log)" >&2
+        return 1
+    fi
+
+    echo "[*] Display ready."
+    echo "    guest: export XDG_RUNTIME_DIR=/tmp/lfa-wayland WAYLAND_DISPLAY=$LFA_WD_SOCKET_NAME"
+    if [ -n "$_inst" ]; then
+        echo "    session: lfa wd session -i $_inst"
+    fi
+}
+
+lfa_wd_stop() {
+    local _p=""
+    _p="$(tr -dc '0-9' < "$(lfa_wd_bridge_pidfile)" 2>/dev/null || true)"
+    if [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null; then
+        kill "$_p" 2>/dev/null || true
+    fi
+    rm -f "$(lfa_wd_bridge_pidfile)" 2>/dev/null || true
+
+    _p=""
+    [ -f "$(lfa_wd_session_pidfile)" ] && _p="$(tr -dc '0-9' < "$(lfa_wd_session_pidfile)" 2>/dev/null || true)"
+    if [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null; then
+        kill "$_p" 2>/dev/null || true
+    fi
+    rm -f "$(lfa_wd_session_pidfile)" 2>/dev/null || true
+
+    command -v am >/dev/null 2>&1 && am force-stop "$LFA_WD_PKG" >/dev/null 2>&1 || true
+    rm -f "$(lfa_wd_socket)" 2>/dev/null || true
+    echo "Display stopped."
+}
+
+lfa_wd_status() {
+    local _inst=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            *) echo "Unknown option: $1" >&2; return 2 ;;
+        esac
+    done
+
+    printf 'package:     %s\n' "$LFA_WD_PKG"
+    if lfa_wd_installed; then
+        printf 'installed:   yes\n'
+    else
+        printf 'installed:   no\n'
+    fi
+    if lfa_wd_bridge_running; then
+        printf 'bridge:      running\n'
+    else
+        printf 'bridge:      stopped\n'
+    fi
+    if lfa_wd_app_running; then
+        printf 'app:         running\n'
+    elif lfa_wd_bridge_running && [ -S "$(lfa_wd_socket)" ]; then
+        printf 'app:         running (Android hides app processes from Termux)\n'
+    else
+        printf 'app:         stopped\n'
+    fi
+    if [ -S "$(lfa_wd_socket)" ]; then
+        printf 'socket:      %s\n' "$(lfa_wd_socket)"
+    else
+        printf 'socket:      missing\n'
+    fi
+
+    if [ -n "$_inst" ] || [ -n "${CLI_INSTANCE:-}" ]; then
+        require_proot_distro || return 1
+        [ -n "$_inst" ] && CLI_INSTANCE="$_inst"
+        select_installed_instance || return 1
+        if lfa_wayland_running "$INSTANCE_NAME"; then
+            printf 'session:     running (%s)\n' "$(lfa_wayland_active)"
+        else
+            printf 'session:     stopped\n'
+        fi
+    fi
+}
+
+lfa_wd_session() {
+    local _inst="" _comp="sway" _restart=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            --compositor) _comp="${2:-}"; shift 2 ;;
+            --restart) _restart=1; shift ;;
+            *) echo "Unknown option: $1" >&2; return 2 ;;
+        esac
+    done
+    case "$_comp" in sway|hyprland) ;; *) echo "Unknown compositor: $_comp" >&2; return 2 ;; esac
+
+    require_proot_distro || return 1
+    [ -n "$_inst" ] && CLI_INSTANCE="$_inst"
+    select_installed_instance || return 1
+    local _id="$INSTANCE_NAME" _user _p
+    _user="$(lfa_appimage_user "$_id")"
+
+    lfa_wd_bridge_running || { echo "Start the display first: lfa wd start -i $_id" >&2; return 1; }
+    [ -S "$(lfa_wd_socket)" ] || { echo "Display socket missing." >&2; return 1; }
+
+    if [ "$_restart" = "1" ]; then
+        _p=""
+        [ -f "$(lfa_wd_session_pidfile)" ] && _p="$(tr -dc '0-9' < "$(lfa_wd_session_pidfile)" 2>/dev/null || true)"
+        [ -n "$_p" ] && kill "$_p" 2>/dev/null || true
+        rm -f "$(lfa_wd_session_pidfile)" 2>/dev/null || true
+        sleep 1
+    fi
+
+    echo "[*] Starting $_comp on the display as $_user..."
+    # shellcheck disable=SC2046  # flag list, not one argument
+    nohup proot-distro login $(pd_login_flags) "$_id" --user "$_user" --shared-tmp -- \
+        env XDG_RUNTIME_DIR=/tmp/lfa-wayland WAYLAND_DISPLAY="$LFA_WD_SOCKET_NAME" \
+        WLR_BACKENDS=wayland WLR_RENDERER=pixman \
+        bash -c "if [ '$_comp' = hyprland ]; then exec Hyprland; else exec sway -c \"\$HOME/.config/lfa-wayland/sway/config\"; fi" \
+        > "$HOME/lfa-wd-session.log" 2>&1 &
+    printf '%s\n' "$!" > "$(lfa_wd_session_pidfile)"
+    sleep 4
+    echo "    log: $HOME/lfa-wd-session.log"
+}
+
+lfa_wd_doctor() {
+    echo "Display app"
+    printf '  package:   %s\n' "$LFA_WD_PKG"
+    if lfa_wd_installed; then
+        printf '  installed: %s\n' "$(pm path "$LFA_WD_PKG" 2>/dev/null | head -n1 | sed 's/^package://')"
+        local _apk _libdir
+        _apk="$(pm path "$LFA_WD_PKG" 2>/dev/null | head -n1 | sed 's/^package://')"
+        _libdir="$(dirname "$_apk")/lib/arm64"
+        [ -d "$_libdir" ] || _libdir="$(dirname "$_apk")/lib/arm64-v8a"
+        if [ -f "$_libdir/liblfabridge.so" ]; then
+            printf '  natives:   ok\n'
+        else
+            printf '  natives:   missing (%s)\n' "$_libdir"
+        fi
+    else
+        printf '  installed: no\n'
+    fi
+
+    echo "Bridge"
+    if lfa_wd_bridge_running; then
+        printf '  process:   running\n'
+    else
+        printf '  process:   stopped\n'
+    fi
+    printf '  script:    %s\n' "$(lfa_wd_bridge_script || echo missing)"
+    printf '  socket:    %s\n' "$(lfa_wd_socket)"
+    [ -S "$(lfa_wd_socket)" ] && ls -l "$(lfa_wd_socket)" 2>/dev/null | sed 's/^/             /'
+
+    echo "Android"
+    printf '  selinux:   %s\n' "$(getenforce 2>/dev/null || echo unknown)"
+    printf '  app pid:   %s\n' "$(pidof "$LFA_WD_PKG" 2>/dev/null || echo none)"
+
+    if [ -s "$(lfa_wd_bridge_log)" ]; then
+        echo "Bridge log (tail)"
+        tail -n 8 "$(lfa_wd_bridge_log)" | sed 's/^/  /'
+    fi
+}
+
+lfa_wd_hyprland() {
+    local _inst=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            *) echo "Unknown option: $1" >&2; return 2 ;;
+        esac
+    done
+
+    require_proot_distro || return 1
+    [ -n "$_inst" ] && CLI_INSTANCE="$_inst"
+    select_installed_instance || return 1
+    local _id="$INSTANCE_NAME" _stage="$PREFIX/tmp/lfa-wd"
+
+    [ -f "$LFA_DIR/assets/wayland-display/apply-shm-patches.py" ] || {
+        echo "Display assets are missing from this LFA build." >&2
+        return 1
+    }
+
+    mkdir -p "$_stage" 2>/dev/null || true
+    install -m 644 "$LFA_DIR/assets/wayland-display/apply-shm-patches.py" \
+        "$_stage/apply-shm-patches.py" 2>/dev/null || true
+    install -m 755 "$LFA_DIR/assets/wayland-display/build-hyprland.sh" \
+        "$_stage/build-hyprland.sh" 2>/dev/null || true
+
+    echo "[*] Building patched Aquamarine and Hyprland inside $_id."
+    echo "    This compiles both projects; expect several minutes on a phone."
+    echo "    log: $HOME/lfa-wd-hyprland.log"
+    lfa_wayland_guest_root "$_id" "bash /tmp/lfa-wd/build-hyprland.sh" \
+        2>&1 | tee "$HOME/lfa-wd-hyprland.log"
+    local _rc="${PIPESTATUS[0]}"
+    if [ "$_rc" != "0" ]; then
+        echo "Build failed (exit $_rc). See $HOME/lfa-wd-hyprland.log" >&2
+        return "$_rc"
+    fi
+    echo "[*] Patched Hyprland installed in $_id."
+    echo "    start it with: lfa wd session -i $_id --compositor hyprland"
+}
+
+lfa_wd_cmd() {
+    local _cmd="${1:-}"
+    [ $# -gt 0 ] && shift || true
+    case "$_cmd" in
+        install) lfa_wd_install "$@" ;;
+        start) lfa_wd_start "$@" ;;
+        stop) lfa_wd_stop "$@" ;;
+        status) lfa_wd_status "$@" ;;
+        session) lfa_wd_session "$@" ;;
+        hyprland) lfa_wd_hyprland "$@" ;;
+        doctor) lfa_wd_doctor "$@" ;;
+        help|-h|--help|"") lfa_wd_usage ;;
+        *) echo "Unknown display command: $_cmd" >&2; lfa_wd_usage >&2; return 2 ;;
+    esac
+}
+
+
 lfa_cli_usage() {
     cat <<'HELP'
 Linux for Android - command line
@@ -1783,6 +2716,8 @@ Usage: lfa <command> [options]
   notice                   show, hide, or query the start-linux notice
   version (ver)            print the version
   check-update             ask GitHub for a newer release and notify Android
+  wayland (wl)             Wayland session manager: Hyprland or Sway
+  wd (display)             dedicated Wayland display app
   help (-h)                show this help
 
 Short commands exist only where they cannot be confused with another one:
@@ -1911,6 +2846,9 @@ Examples:
   lfa tailscale serve --bg http://127.0.0.1:8080
   lfa containers setup -i ubuntu --engine udocker
   lfa containers status -i ubuntu
+  lfa wayland install -i arch
+  lfa wayland start -i arch
+  lfa wayland status -i arch
   lfa notice off
 HELP
 }
@@ -6400,7 +7338,7 @@ lfa_instance_session_running() {  # $1 = instance
                 # A terminal login also contains the instance path. Only
                 # count a real desktop session for the X11 running state.
                 case "$_cmd" in
-                    *startxfce4*|*startlxde*|*mate-session*|*gnome-shell*|*start-gnome-session*) return 0 ;;
+                    *startxfce4*|*startlxde*|*mate-session*|*gnome-shell*|*start-gnome-session*|*start-lfa-wayland*|*Hyprland*) return 0 ;;
                 esac ;;
         esac
     done
@@ -8048,7 +8986,6 @@ lfa_cli() {
         ssh) lfa_cli_ssh "$@" ;;
         headless) lfa_headless_cmd "$@" ;;
         memguard) lfa_memguard_cmd "$@" ;;
-        memguard) lfa_memguard_cmd "$@" ;;
         bundle) lfa_bundle_cmd "$@" ;;
         snapshot) lfa_snapshot_cmd "$@" ;;
         migrate) lfa_migrate_cmd "$@" ;;
@@ -8065,6 +9002,8 @@ lfa_cli() {
         codec) lfa_cli_codec "$@" ;;
         gpu) lfa_cli_gpu "$@" ;;
         bridge) lfa_bridge_cmd "$@" ;;
+        wayland|wl) lfa_wayland_cmd "$@" ;;
+        wd|display) lfa_wd_cmd "$@" ;;
         run) lfa_appimage_run "$@" ;;
         update)
             while [ $# -gt 0 ]; do case "$1" in -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;; *) echo "Unknown option: $1" >&2; return 2 ;; esac; done
@@ -10314,7 +11253,7 @@ lfa_instance_session_running() {  # $1 = instance
         case "$_cmd" in
             *"/containers/$1/"*|*"/installed-rootfs/$1/"*)
                 case "$_cmd" in
-                    *startxfce4*|*startlxde*|*mate-session*|*gnome-shell*|*start-gnome-session*) return 0 ;;
+                    *startxfce4*|*startlxde*|*mate-session*|*gnome-shell*|*start-gnome-session*|*start-lfa-wayland*|*Hyprland*) return 0 ;;
                 esac ;;
         esac
     done

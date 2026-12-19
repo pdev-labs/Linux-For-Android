@@ -56,6 +56,18 @@ Lint: `shellcheck -S warning` clean, `bash -n` clean, CI workflow added.
 | Host suite | `done` | `PASS=881 FAIL=0`; Y1-Y11 cover CLI, switch, removal, guard, `-i`, legacy, SDK 24/25, compat/android, matrix, AppImage, USB bridge (attach/tty/flash), short commands, and Android notices |
 | Device verification | `done` | Vivo V2437 (SDK 36): VNC `PASS=14`, Both switch `PASS=22`, X11 `PASS=14`, VirGL fallback, shims, bridge, `--software`; Oppo SDK 22 pending (off network) |
 
+## Wayland session (2026-11-08)
+
+| Item | Status | Notes |
+|---|---|---|
+| `lfa wayland` command | `done` | status, install, start, stop, doctor, session; alias `wl` |
+| Session profile | `done` | Sway on X11 with Hyprland keybinds, gaps, borders, colours, Waybar, SwayNC, wallpaper |
+| Config import | `done` | `--config` copies hypr, waybar, kitty, wofi, and swaync from a folder or tarball |
+| Output size | `done` | `--resolution 2408x1080`, rewritten instead of duplicated |
+| Hyprland path | `device` | installed and config-parsed; start blocked by the missing DRM render node |
+| Device verification | `done` | Vivo V2437: session, bar, notifications, battery, `grim` screenshot, clean stop |
+| Docs and tests | `done` | `docs/WAYLAND.md`, README section, troubleshooting entry, Y11 checks |
+
 ## Android CI and compatibility layers (2026-11-05)
 
 | Item | Status | Notes |
