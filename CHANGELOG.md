@@ -216,6 +216,16 @@ tag names, define the order. See the table at the bottom.
   is no v4l2loopback module and no raw sensor control. `info`, `photo`, and
   `torch` keep the Termux:API still-photo/LED helpers. See
   [docs/CAMERA.md](docs/CAMERA.md).
+- Optional userspace OCI runtimes through `lfa containers setup -i NAME
+  --engine podman|udocker [--install]`. Podman is configured with the `vfs`
+  storage driver, `cgroups = "disabled"`, `no_pivot_root = true`, and
+  `--runtime-flag cgroup-manager=disabled` passed to `crun`. udocker is
+  installed with `pip --user` and wrapped with `UDOCKER_DIR`, `UDOCKER_TMPDIR`,
+  `PROOT_NO_SECCOMP=1`, and `PROOT_TMP_DIR` pre-set. `status`, `doctor
+  --fix`, and `disable` manage the LFA-marked wrappers/config; existing
+  non-LFA files are kept, and `disable` removes only LFA files. There is no
+  Docker daemon, socket, namespace, or isolation boundary; see
+  [docs/CONTAINERS.md](docs/CONTAINERS.md).
 - Guest `/proc` and `/dev` bridge. `lfa bridge` keeps proot-distro's
   per-container `/dev/shm` (mode 1777), binds synthetic `/proc`
   memory/CPU/swap/boot-id/hostname files,

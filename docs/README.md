@@ -33,6 +33,7 @@ Start here to understand the project rather than install it.
 | [SHIELD.md](SHIELD.md) | Guest-only path locks (`lfa shield`): per-instance policy, in-place proot mask binds and aliases, new-session semantics, JSON, and honest limits |
 | [FEATURES.md](FEATURES.md) | Feature center (`lfa features`): read-only status for all services, per-instance features and tools, TUI keys, plain/JSON output, canonical confirmed toggles and limits |
 | [TAILSCALE.md](TAILSCALE.md) | Temporary Tailscale userspace spike (Termux/Android build, SHA-256 verify, isolated temp env), serve passthrough, and limits |
+| [CONTAINERS.md](CONTAINERS.md) | Optional userspace OCI runtimes in the guest: Podman (vfs + crun) and udocker, with limits |
 | [ADB.md](ADB.md) | Phone as its own adb host: Wireless debugging, the guest adb client, limits, and recovery |
 | [issues.md](../issues.md) | Every known defect and limitation, with severity and status |
 | [ghissue.md](../ghissue.md) | Repository-level improvements: metadata, CI, releases |

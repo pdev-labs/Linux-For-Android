@@ -1062,6 +1062,13 @@ Use the specific command, not a version flag, to test it. `docker --version`
 prints a string even when the daemon cannot run; `docker info` is the honest
 test.
 
+For Docker/OCI images without a daemon, optionally configure a userspace
+runtime with `lfa containers setup -i NAME --engine udocker --install` (or
+`--engine podman`). Check `lfa containers status -i NAME`, or read
+[CONTAINERS.md](CONTAINERS.md). This provides no Docker daemon, namespaces, or
+isolation, and Podman may still fail on a device where proot lacks namespace
+support; use udocker in that case.
+
 If a program needs a missing service, enable the matching shim and read the
 `limit:` line in `explain`. If the entry says `unsupported`, nobody can shim
 it safely. Use a native Android app, a userspace proxy, or CPU rendering

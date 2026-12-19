@@ -190,6 +190,13 @@ if [ -f "$LFA_DIR/lib/lfa-features.sh" ]; then
     . "$LFA_DIR/lib/lfa-features.sh"
 fi
 
+# Optional userspace container runtime setup (`lfa containers`). Definitions
+# only; nothing runs until a subcommand asks for it.
+if [ -f "$LFA_DIR/lib/lfa-containers.sh" ]; then
+    # shellcheck source=lib/lfa-containers.sh
+    . "$LFA_DIR/lib/lfa-containers.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1757,6 +1764,7 @@ Usage: lfa <command> [options]
   migrate                  move an instance between phones (export/import)
   serve                    phone-as-server mode: SSH, web desktop, pairing, wake lock
   tailscale                temporary userspace Tailscale spike and serve helper
+  containers               optional userspace OCI runtimes: Podman or udocker
   storage                  Android shared storage: status, repair, run helpers
   web                      share the desktop with a browser on the LAN
   codec                    hardware video decode with Android MediaCodec
@@ -1892,6 +1900,8 @@ Examples:
   lfa tailscale spike
   lfa tailscale status
   lfa tailscale serve --bg http://127.0.0.1:8080
+  lfa containers setup -i ubuntu --engine udocker
+  lfa containers status -i ubuntu
   lfa notice off
 HELP
 }
@@ -2329,8 +2339,9 @@ lfa_cli_compat() {
                 printf '  %-12s %-8s %s\n' "$_i" "$_v" "$_q"
             done
             echo ""
-            echo "Unsupported by design: docker, podman, flatpak, tun, iptables, cuda, rocm, kvm, modules."
+            echo "Unsupported by design: docker/podman daemons, flatpak, tun, iptables, cuda, rocm, kvm, modules."
             echo "These need kernel features Termux cannot provide, so LFA does not fake them."
+            echo "Userspace OCI images without a daemon: lfa containers setup -i NAME --engine podman|udocker"
             ;;
         explain)
             [ -n "$_id" ] || { echo "Usage: lfa compat explain ID" >&2; return 2; }
@@ -2351,7 +2362,7 @@ lfa_cli_compat() {
                 bwrap) echo "  limit:   removes the sandbox. Use only for apps with an unsandboxed fallback." ;;
                 vulkan) echo "  limit:   CPU rendering through Mesa lavapipe, not the phone GPU." ;;
                 opencl) echo "  limit:   CPU execution through POCL, not the phone GPU." ;;
-                docker|podman) echo "  limit:   no namespaces, cgroups or daemon; use a proot container instead." ;;
+                docker|podman) echo "  limit:   no namespaces, cgroups or daemon; for OCI images use 'lfa containers setup' (Podman/udocker userspace)." ;;
                 flatpak) echo "  limit:   no user namespaces or bubblewrap sandbox." ;;
                 tun) echo "  limit:   /dev/net/tun is not exposed to Termux; userspace proxies only." ;;
                 iptables) echo "  limit:   no CAP_NET_ADMIN/netfilter; rules would be a dangerous no-op." ;;
@@ -8037,6 +8048,7 @@ lfa_cli() {
         shield) lfa_shield_cmd "$@" ;;
         features) lfa_features_cmd "$@" ;;
         tailscale) lfa_tailscale_cmd "$@" ;;
+        containers) lfa_containers_cmd "$@" ;;
         appimage|app) lfa_cli_appimage "$@" ;;
         storage) lfa_cli_storage "$@" ;;
         web) lfa_cli_web "$@" ;;
@@ -10478,6 +10490,10 @@ EOF
             fi
         done
     done
+    if [ -f "$LFA_DIR/lib/lfa-containers.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-containers.sh" "$PREFIX/bin/lfa-containers.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-containers.sh" 2>/dev/null || true
+    fi
     echo "[*] Generating Universal Quick-Launch Scripts..."
     cat << 'EOF' > $PREFIX/bin/start-linux
 #!/bin/bash

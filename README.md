@@ -754,6 +754,7 @@ repair action keep the original apt/dpkg repair behavior.
 | `lfa snapshot` / `lfa migrate` | full rootfs snapshots with manifest/checksums, pre-restore rollback safety, and portable migration export/import |
 | `lfa serve` | phone-as-server mode: headless keepalive, opt-in guest sshd (loopback default or explicit `--lan`), web desktop share, pairing/QR, wake lock, battery/thermal hints, boot hook |
 | `lfa tailscale` | temporary userspace Tailscale spike (Termux build + SHA-256 verify), start/stop, login and `serve` passthrough under `$PREFIX/tmp/lfa-tailscale-test` |
+| `lfa containers` | optional userspace OCI runtimes in a guest: configure Podman (vfs, crun `--cgroup-manager=disabled`) or udocker (proot-safe env) without root |
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
@@ -848,6 +849,8 @@ lfa features --json
 lfa tailscale spike
 lfa tailscale status
 lfa tailscale serve --bg http://127.0.0.1:8080
+lfa containers setup -i ubuntu --engine udocker
+lfa containers status -i ubuntu
 lfa appimage add ~/Foo.AppImage
 lfa appimage run Foo
 lfa storage status
@@ -894,10 +897,31 @@ notification, open and share requests; they queue work under
 Termux:API. They are separate on purpose, so a shim can be disabled without
 losing hardware data, and the risky parts are easier to audit.
 
-Neither layer provides a kernel feature. Docker, Podman, Flatpak,
+Neither layer provides a kernel feature. Docker/Podman daemons, Flatpak,
 TUN/TAP, iptables, CUDA, ROCm, KVM, and kernel modules remain unavailable.
 The full list, with reasons, is in
 [docs/INCOMPATIBLE.md](docs/INCOMPATIBLE.md).
+
+### Userspace OCI containers
+
+For running Docker/OCI images **without** a daemon, `lfa containers setup`
+optionally configures a userspace runtime inside a guest:
+
+```bash
+lfa containers setup -i ubuntu --engine udocker --install   # recommended on proot
+lfa containers setup -i ubuntu --engine podman --install    # vfs + crun cgroups off
+lfa containers status -i ubuntu
+lfa containers disable -i ubuntu
+```
+
+The Podman setup writes a `vfs` storage config, disables container cgroups and
+`pivot_root`, and wraps `podman` so `crun` receives
+`--cgroup-manager=disabled`. The udocker setup installs with `pip --user` and
+pre-sets `UDOCKER_DIR`, `UDOCKER_TMPDIR`, `PROOT_NO_SECCOMP=1`, and
+`PROOT_TMP_DIR`. Both wrappers carry an LFA marker and a manifest entry, so
+`disable` removes only LFA files. This is not Docker: there is no daemon, no
+Docker socket, and no security boundary. [docs/CONTAINERS.md](docs/CONTAINERS.md)
+documents usage, files, and limits.
 
 ### Guest `/proc` and `/dev` bridge
 
@@ -2411,7 +2435,9 @@ service manager, and no amount of userspace shimming can provide those. The
 short list is:
 
 - `systemd`, `snapd`, Flatpak and bubblewrap sandboxes
-- Docker, Podman, LXC/LXD, libvirt, VirtualBox, QEMU/KVM, Waydroid
+- Docker daemons, containerd, LXC/LXD, libvirt, VirtualBox, QEMU/KVM, Waydroid
+  (userspace OCI images can use optional `lfa containers` with Podman config or
+  udocker; see [docs/CONTAINERS.md](docs/CONTAINERS.md))
 - WireGuard/OpenVPN/TUN/TAP, raw packet capture, iptables/nftables enforcement
 - CUDA, ROCm, vendor GPU compute, hardware video encode (decode is available
   through `lfa codec`)
