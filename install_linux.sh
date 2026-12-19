@@ -162,6 +162,20 @@ if [ -f "$LFA_DIR/lib/lfa-serve.sh" ]; then
     . "$LFA_DIR/lib/lfa-serve.sh"
 fi
 
+# Declarative environment recipes (`lfa recipe`). Definitions only; parsing
+# never sources recipe text and hooks require explicit trust.
+if [ -f "$LFA_DIR/lib/lfa-recipes.sh" ]; then
+    # shellcheck source=lib/lfa-recipes.sh
+    . "$LFA_DIR/lib/lfa-recipes.sh"
+fi
+
+# Self-healing doctor and checks (`lfa doctor`). Definitions only; checks are
+# host-side and read-only until --fix is given.
+if [ -f "$LFA_DIR/lib/lfa-doctor.sh" ]; then
+    # shellcheck source=lib/lfa-doctor.sh
+    . "$LFA_DIR/lib/lfa-doctor.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1697,7 +1711,8 @@ Usage: lfa <command> [options]
   autostart (as)           set the boot backend
   update (upg)             update a distro
   fix (fx)                 apply latest fixes to an existing distro
-  doctor (doc)             repair a distro
+  doctor (doc)             diagnose/repair an instance (--json/--fix/--dry-run)
+  recipe                   declarative environment recipes: list/show/apply/export
   backup (bk)              create a backup
   restore (rs)             restore a backup
   remove (rm)              delete a distro
@@ -1727,7 +1742,7 @@ Usage: lfa <command> [options]
   bridge                   guest /proc and /dev compatibility bridges
   appimage (app, ai)       extract and run an AppImage
   run                      run an AppImage once without installing it
-  diagnostics (diag)       write a support bundle
+  diagnostics (diag, support-bundle)  write a redacted support bundle
   notice                   show, hide, or query the start-linux notice
   version (ver)            print the version
   check-update             ask GitHub for a newer release and notify Android
@@ -1838,6 +1853,13 @@ Examples:
   lfa serve pair -i ubuntu --qr
   lfa serve status -i ubuntu --json
   lfa serve wake status
+  lfa recipe list
+  lfa recipe show python-dev
+  lfa recipe apply python-dev -i ubuntu
+  lfa recipe export -i ubuntu > ubuntu.recipe
+  lfa doctor -i ubuntu --json
+  lfa doctor --fix -i ubuntu
+  lfa support-bundle
   lfa tailscale spike
   lfa tailscale status
   lfa tailscale serve --bg http://127.0.0.1:8080
@@ -7641,6 +7663,8 @@ lfa_cli() {
             snapshot) lfa_snapshot_usage ;;
             migrate) lfa_migrate_usage ;;
             serve) lfa_serve_usage ;;
+            recipe|recipes) lfa_recipe_usage ;;
+            doctor) lfa_doctor_usage ;;
             tailscale) lfa_tailscale_usage ;;
             *) lfa_cli_usage ;;
         esac
@@ -7802,6 +7826,7 @@ lfa_cli() {
         snapshot) lfa_snapshot_cmd "$@" ;;
         migrate) lfa_migrate_cmd "$@" ;;
         serve) lfa_serve_cmd "$@" ;;
+        recipe|recipes) lfa_recipe_cmd "$@" ;;
         tailscale) lfa_tailscale_cmd "$@" ;;
         appimage|app) lfa_cli_appimage "$@" ;;
         storage) lfa_cli_storage "$@" ;;
@@ -7817,9 +7842,7 @@ lfa_cli() {
             while [ $# -gt 0 ]; do case "$1" in -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;; *) echo "Unknown option: $1" >&2; return 2 ;; esac; done
             require_proot_distro || return 1
             LFA_NONINTERACTIVE=1 LFA_CLI_MODE=1 upgrade_existing ;;
-        doctor)
-            while [ $# -gt 0 ]; do case "$1" in -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;; *) echo "Unknown option: $1" >&2; return 2 ;; esac; done
-            LFA_NONINTERACTIVE=1 LFA_CLI_MODE=1 repair_linux ;;
+        doctor) lfa_doctor_cmd "$@" ;;
         backup)
             local _out=""
             while [ $# -gt 0 ]; do
@@ -7850,7 +7873,7 @@ lfa_cli() {
             done
             [ "$_yes" = "1" ] && LFA_ASSUME_YES=1
             LFA_NONINTERACTIVE=1 LFA_CLI_MODE=1 uninstall_linux ;;
-        diagnostics) lfa_diagnostics ;;
+        diagnostics|support-bundle|support_bundle) lfa_diagnostics ;;
         *) echo "Unknown command: $_cmd" >&2; lfa_cli_usage >&2; return 2 ;;
     esac
 }
@@ -10216,6 +10239,14 @@ EOF
     if [ -f "$LFA_DIR/lib/lfa-serve.sh" ]; then
         cp -f "$LFA_DIR/lib/lfa-serve.sh" "$PREFIX/bin/lfa-serve.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-serve.sh" 2>/dev/null || true
+    fi
+    if [ -f "$LFA_DIR/lib/lfa-recipes.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-recipes.sh" "$PREFIX/bin/lfa-recipes.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-recipes.sh" 2>/dev/null || true
+    fi
+    if [ -f "$LFA_DIR/lib/lfa-doctor.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-doctor.sh" "$PREFIX/bin/lfa-doctor.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-doctor.sh" 2>/dev/null || true
     fi
     for _lfa_arch in aarch64 x86_64 arm; do
         for _lfa_kind in "copyup-$_lfa_arch-glibc.so" "clone-$_lfa_arch-bionic"; do

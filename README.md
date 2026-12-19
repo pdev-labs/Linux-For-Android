@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `3369` checks with 0 failures. The same suite runs on the
+> The test suite runs `3590` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -493,6 +493,25 @@ as experimental only.
   hook. `start`/`stop`/`status`/`ssh`/`web`/`pair`/`wake`/`enable`/`disable`/
   `logs` manage it without touching Termux's sshd on `8022`. See
   [docs/SERVE.md](docs/SERVE.md).
+- `lfa recipe` applies declarative `lfa-recipe-v1` environments: built-ins
+  (`minimal`, `python-dev`, `web-dev`, `office`, `retro-gaming`,
+  `code-server`) or a local file are parsed as key/value data (never sourced
+  or `eval`'d), with validated package lists per package manager and shell
+  environment exports. `apply` stages one guest script to install packages,
+  writes `/etc/profile.d/lfa-recipe-<name>.sh` atomically, and guards hooks
+  once per recipe with guest markers; local recipe hooks are skipped unless
+  `--allow-hooks` is explicit. `list`, `show`, `validate`, `export` and
+  `--dry-run` inspect safely; export writes a mode-`0600` recipe (refuses
+  overwrite without `--force`). See [docs/RECIPES.md](docs/RECIPES.md).
+- `lfa doctor` (`doc`) diagnoses an instance host-side and read-only:
+  dpkg state/half-configured packages, the proot-safe statoverride shim,
+  snap leftovers, D-Bus launch helper registration, stale X locks, guest home
+  ownership, missing desktop/VNC components, disk space and EOL apt sources.
+  `--fix` applies safe host/guest repairs, `--dry-run` plans them, `--json`
+  is machine-readable, and destructive snapd purge/snap removal waits for
+  `--yes`; missing desktop packages and low disk space stay manual hints.
+  `lfa support-bundle` aliases `lfa diagnostics`. See
+  [docs/DOCTOR.md](docs/DOCTOR.md).
 - `lfa tailscale` is a temporary-only Tailscale userspace spike under
   `$PREFIX/tmp/lfa-tailscale-test`: `spike` downloads the Termux/Android build
   (`bropines/tailscale-termux-cli` release binaries), verifies both against
@@ -627,7 +646,9 @@ its interactive path in the menu.
 After an install, `lfa` is the command line for day-to-day work. It is a
 private copy of the manager, so it keeps working if the cloned repository is
 moved or deleted. `-i` is shorthand for `--instance` everywhere the long form
-is accepted.
+is accepted. `lfa doctor` is the new host-side diagnostic/self-healing
+command; the installer flag `./install_linux.sh --doctor` and the menu's
+repair action keep the original apt/dpkg repair behavior.
 
 | Command | What it does |
 | --- | --- |
@@ -642,7 +663,8 @@ is accepted.
 | `lfa autostart` (`as`) | set boot desktop to `x11`, `vnc`, or `none` |
 | `lfa update` (`upg`) | update one distribution |
 | `lfa fix` (`fx`) | apply the latest manager fixes to one distribution, no menus |
-| `lfa doctor` (`doc`) | repair apt/dpkg and the manager files |
+| `lfa doctor` (`doc`) | self-healing diagnostics: read-only checks, `--fix` safe repairs, `--yes` destructive snap cleanup, `--dry-run`, `--json` |
+| `lfa recipe` | declarative `lfa-recipe-v1` environments: `list`, `show`, `validate`, `apply` (`--dry-run`, `--allow-hooks`), `export` |
 | `lfa backup` (`bk`) | write `~/<instance>-backup.tar.gz` |
 | `lfa restore` (`rs`) | restore a backup file |
 | `lfa remove` (`rm`) | delete a distribution (`-y` skips the question) |
@@ -671,7 +693,7 @@ is accepted.
 | `lfa codec` | hardware video decode through Android MediaCodec; `enable`, `disable`, `status`, `start`, `stop`, `doctor`, `test`, `play`, `env`, `run` |
 | `lfa gpu` | VirGL GPU rendering for the desktop; `status`, `on`, `off`, `test` |
 | `lfa gpu compute` | experimental Vulkan compute over Venus; `status`, `test` (`--install`) |
-| `lfa diagnostics` (`diag`) | write a redacted support bundle |
+| `lfa diagnostics` (`diag`, `support-bundle`) | write a redacted support bundle |
 | `lfa notice` | `on`, `off`, or `status` for the `start-linux` change notice |
 | `lfa version` (`ver`) / `lfa help` | version and command list |
 | `lfa check-update` | ask GitHub for a newer manager release; prints it and posts an Android notification through Termux:API |
@@ -740,6 +762,13 @@ lfa migrate import ~/storage/downloads/ubuntu.lfa-migrate.tar.gz -i ubuntu-copy
 lfa serve start -i ubuntu --wake
 lfa serve pair -i ubuntu --qr
 lfa serve status -i ubuntu --json
+lfa recipe list
+lfa recipe apply python-dev -i ubuntu --dry-run
+lfa recipe apply python-dev -i ubuntu
+lfa recipe export -i ubuntu > ubuntu.recipe
+lfa doctor -i ubuntu --json
+lfa doctor -i ubuntu --fix
+lfa support-bundle
 lfa tailscale spike
 lfa tailscale status
 lfa tailscale serve --bg http://127.0.0.1:8080
@@ -2634,7 +2663,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=3369 FAIL=0
+./tests/test-all.sh   # expect: PASS=3590 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

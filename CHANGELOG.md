@@ -15,6 +15,26 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- `lfa recipe` (`lib/lfa-recipes.sh`) adds declarative `lfa-recipe-v1`
+  environments: built-ins `minimal`, `python-dev`, `web-dev`, `office`,
+  `retro-gaming` and `code-server`, plus local recipe files parsed as
+  key=value data without sourcing or `eval`. `list`/`show`/`validate` inspect
+  safely, `apply` resolves the instance package manager, deduplicates
+  packages, runs one staged guest script through `proot-distro login
+  --shared-tmp`, atomically writes `/etc/profile.d/lfa-recipe-<name>.sh`,
+  and guards hooks once with guest markers; local recipe hooks require
+  `--allow-hooks`. `--dry-run` makes no changes/calls, and `export` writes a
+  mode-0600 recipe from config/distro/dpkg packages (refusing overwrite
+  without `--force`). See [docs/RECIPES.md](docs/RECIPES.md).
+- `lfa doctor` (`lib/lfa-doctor.sh`) adds host-side read-only diagnosis for
+  dpkg state, half-configured packages, the proot-safe statoverride shim,
+  snap leftovers, D-Bus helper registration, stale X locks, home ownership,
+  missing desktop/VNC components, disk space and EOL bullseye-security apt
+  sources. `--fix` applies safe host/guest repairs, destructive snapd/snap
+  cleanup requires `--yes`, `--dry-run` plans without mutating, `--json` is
+  pure JSON, and `lfa support-bundle` aliases `lfa diagnostics`. Legacy
+  `./install_linux.sh --doctor` and menu repair keep the old behavior. See
+  [docs/DOCTOR.md](docs/DOCTOR.md).
 - `lfa serve` (`lib/lfa-serve.sh`) adds phone-as-server mode: `start`/`stop`/
   `status`/`ssh`/`web`/`pair`/`wake`/`enable`/`disable`/`logs` orchestrate
   the existing headless keepalive, opt-in guest sshd on the slot port

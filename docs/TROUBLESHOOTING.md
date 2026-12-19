@@ -2052,6 +2052,35 @@ while not charging) and temperatures of 45 C or higher print warnings but are
 not changed by LFA. Stop serving with `lfa serve stop -i NAME` or clean all
 state with `lfa serve disable -i NAME`. See [SERVE.md](SERVE.md).
 
+### 9.12 `recipe` apply/export or `doctor` fails or keeps reporting issues
+
+Symptom: `lfa recipe apply`, `export` or `validate` refuses a recipe/file, or
+`lfa doctor` exits `1` with warnings/errors that `--fix` did not clear.
+
+Read the parsed/validation message first: recipes are `lfa-recipe-v1`
+`KEY=VALUE` files with only known keys, a safe `NAME`, safe package tokens
+per package manager and `ENV=KEY=VALUE` entries. `lfa recipe show`/`validate`
+never execute hooks; local recipe hooks are skipped during `apply` unless
+`--allow-hooks` is passed (built-in hooks are trusted). Apply needs an
+existing installed instance and a package manager with packages in the
+recipe; use `lfa recipe apply NAME -i NAME --dry-run` to see the selected
+package command without changing anything. A failed apply keeps
+`$PREFIX/tmp/lfa-recipe-<name>.log` for inspection. `export` refuses to
+overwrite a file without `--force`; exported recipes include dpkg packages
+for apt only and no environment or hooks. See [RECIPES.md](RECIPES.md).
+
+For `doctor`, run `lfa doctor -i NAME --json` for the full per-check messages
+and hints. `--fix` only applies safe repairs; destructive snapd purge/snap
+directory removal is skipped with `[skipped: requires --yes]` until
+`--fix --yes` is explicitly passed. Missing desktop/VNC components and low
+disk space are manual hints (`binaries` and `df` advice in the report), and
+non-dpkg distros report the dpkg checks as `info`. The guest repair script
+runs `proot-distro login` and may leave `$PREFIX/tmp/lfa-doctor-fix.log` on
+failure; re-run `lfa doctor -i NAME` after a fix to confirm the new state.
+`--fix --dry-run` never calls the guest. `lfa doctor` is separate from the
+legacy `./install_linux.sh --doctor`/menu repair path. See
+[DOCTOR.md](DOCTOR.md).
+
 ## 10. Performance and Android limits
 
 ### 10.1 Everything is slow

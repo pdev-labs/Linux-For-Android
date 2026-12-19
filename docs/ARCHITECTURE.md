@@ -173,6 +173,36 @@ Termux:Boot hook `~/.termux/boot/lfa-headless-<instance>.sh`, and
 `stop`/`disable` delegate stopping and cleanup to the existing modules while
 never touching Termux's sshd on `8022`.
 
+`lib/lfa-recipes.sh` implements declarative `lfa-recipe-v1` environments.
+The parser reads `KEY=VALUE` lines (comments, metadata, per-package-manager
+package lists, repeated `ENV` and `HOOK` lines), validates names/tokens and
+never sources or evaluates recipe text. Built-ins are embedded in the
+module; local files are explicit inputs whose hooks are skipped unless
+`--allow-hooks`. `apply` detects the instance package manager, deduplicates
+packages, stages one mode-0700 guest script under
+`$PREFIX/tmp/lfa-recipe-<name>.sh`, runs it via `proot-distro login
+--shared-tmp`, atomically writes the mode-0644 rootfs profile
+`/etc/profile.d/lfa-recipe-<name>.sh` (changed/unchanged/skipped), and wraps
+hooks with guest marker files under `/var/lib/lfa/recipes/<name>/` so each
+hook runs once. `--dry-run` reports the plan without writing or calling the
+guest; `export` reads `/etc/os-release`, the manager config and dpkg
+installed status (apt only) and emits a mode-0600 recipe (refusing overwrite
+without `--force`). Metadata fields such as desktop/services/ports are not
+applied.
+
+`lib/lfa-doctor.sh` implements host-side self-healing diagnostics. It reads
+rootfs configuration, dpkg `status`/`statoverride`, home ownership, host
+display locks and `df` output without starting proot, producing ten checks
+(`dpkg_state`, `half_configured`, `statoverride_shim`, `snap_leftovers`,
+`dbus`, `stale_x_lock`, `home_ownership`, `desktop_missing`, `disk_space`,
+`apt_sources`). `--fix` applies safe host actions (shim copy, dead X
+lock/socket removal, EOL source rewrite, home chown) and, if needed, stages
+`$PREFIX/tmp/lfa-doctor-fix.sh` (mode 0700) and runs one guest repair script
+through `proot-distro login --shared-tmp`; destructive snapd purge/removal
+requires `--yes`. `--dry-run` plans repairs without mutation, `--json` keeps
+stdout one JSON object, and the exit status is `0` with no remaining
+warnings/errors, `1` with remaining issues and `2` on usage errors.
+
 `lib/lfa-microphone.sh` is the Android microphone bridge. The live path
 runs `scrcpy --no-video --audio-source=mic --no-playback --require-audio`
 over a paired adb serial, records Matroska audio to a FIFO under

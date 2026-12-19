@@ -890,3 +890,50 @@ firewall/allowlist/rate limiting and the web share is LAN-reachable while
 running; users must stop sharing on untrusted networks. Wake lock, battery
 and thermal hints require Termux tools and are best-effort read-only; QR
 output requires `qrencode`. Busy/process state is sampled, not atomic.
+
+## D38: Recipes are parsed data; doctor diagnoses before it repairs
+
+Decision: `lfa recipe` (`lib/lfa-recipes.sh`) stores environments as
+validated `lfa-recipe-v1` key/value text and parses it line by line without
+sourcing or `eval`. Built-in recipes are embedded and trusted; local files
+must be named explicitly and their `HOOK=SHELL` lines are skipped unless
+`--allow-hooks` is passed. Applying a recipe resolves the instance's package
+manager, deduplicates packages, runs one staged guest script via
+`proot-distro login --shared-tmp`, writes only a managed
+`/etc/profile.d/lfa-recipe-<name>.sh` profile file atomically, and guards
+each hook with a guest marker under `/var/lib/lfa/recipes/<name>/`.
+Metadata (desktop, backend, GPU/display, services, ports, volumes) is
+descriptive and not applied; export captures distro, config display fields
+and apt dpkg installed packages only, writing mode 0600 and refusing
+overwrite without `--force`. `lfa doctor` (`lib/lfa-doctor.sh`) performs
+host-side read-only checks (`dpkg_state`, `half_configured`,
+`statoverride_shim`, `snap_leftovers`, `dbus`, `stale_x_lock`,
+`home_ownership`, `desktop_missing`, `disk_space`, `apt_sources`);
+`--fix` applies safe host fixes and one guest repair script, while
+destructive snapd purge/snap directory removal requires `--yes`.
+`--dry-run` plans without mutation, `--json` keeps stdout pure JSON, exit
+codes are 0 clean / 1 remaining issues / 2 usage, and `support-bundle`
+aliases `lfa diagnostics`. The legacy `./install_linux.sh --doctor` and menu
+repair path still call `repair_linux`.
+
+Why: recipe files are easier to review, diff and export than shell scripts,
+and a strict parser with validated tokens prevents unintended shell
+expansion; making local hooks opt-in keeps sharing a recipe file from being
+equivalent to running a script. Reusing proot-distro login and package
+managers avoids a parallel package mechanism, and idempotent package lists,
+unchanged-file checks and hook markers make re-apply safe. Doctor needs to
+give useful evidence without disturbing a running instance, so diagnosis is
+host-side and read-only by default; separate safe host/guest repairs from
+destructive snap cleanup with `--yes`, and leave missing package installs and
+disk cleanup as manual hints instead of guessing.
+
+Cost: recipes do not install distros, start desktops, configure services or
+roll back packages/hooks, and metadata can drift from the actual instance.
+Local hooks are arbitrary guest shell when approved and have no timeout,
+sandbox or way to invalidate an existing hook marker. Export covers dpkg
+packages only and omits environment/hook state. Doctor checks are snapshots
+of files/state rather than runtime probes; the guest repair script assumes a
+dpkg-based distro, does not re-audit its own work, does not back up rewritten
+files, inspects home ownership only two levels deep, and treats manual
+desktop/disk findings as hints. `lfa doctor` does not replace the legacy
+installer `--doctor`/menu repair behavior.

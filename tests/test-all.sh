@@ -153,6 +153,7 @@ echo "STUB-GIT-CALLED-WITH: $* (network clone must never happen in tests)" >&2
 exit 1
 EOF
 chmod +x "$T/fakebin/"*
+cp "$T/fakebin/proot-distro" "$T/fakebin/proot-distro.base"
 
 # ---------------- helpers ----------------
 pass=0; fail=0
@@ -1225,8 +1226,10 @@ check "Y1 fix dispatch" 'LFA_NONINTERACTIVE=1 LFA_CLI_MODE=1 upgrade_existing' "
 check "Y1 list" 'debian' "$T/y1-list.log"
 "$LFA" status -i debian > "$T/y1-status.log" 2>&1
 check "Y1 status backend" 'backend:   x11' "$T/y1-status.log"
+mkdir -p "$T/prefix/var/lib/proot-distro/installed-rootfs/debian/usr/bin"
+touch "$T/prefix/var/lib/proot-distro/installed-rootfs/debian/usr/bin/xfce4-session"
 "$LFA" doctor -i debian > "$T/y1-doctor.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y1 doctor success exit $rc"; }
-check "Y1 doctor output" 'Repair complete!' "$T/y1-doctor.log"
+check "Y1 doctor output" 'Doctor result:' "$T/y1-doctor.log"
 "$LFA" status -i missing > "$T/y1-missing.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y1 missing status exit $rc"; }
 check "Y1 missing status" "No installed distribution named 'missing'." "$T/y1-missing.log"
 "$LFA" notice status > "$T/y1-notice0.log" 2>&1
@@ -8511,6 +8514,7 @@ echo "===== Y38: phone-as-server mode (lfa serve) ====="
 fresh_env
 Y38="$T/y38"
 mkdir -p "$Y38" "$Y38/webbin" "$Y38/lowbin"
+cp "$T/fakebin/proot-distro" "$Y38/proot-distro.default"
 export LFA_TEST_SERVE_LOG="$Y38/pd.log"
 export LFA_TEST_WAKE_LOG="$Y38/wake.log"
 export FAKE_SERVE_WEB_PY="$Y38/fake-server.py"
@@ -9213,6 +9217,9 @@ S38 status -i nope > "$Y38/err-nope.log" 2>&1; rc=$?
 S38 disable --all >/dev/null 2>&1 || true
 S38 wake off >/dev/null 2>&1 || true
 rm -rf "$PREFIX/var/lib/proot-distro/containers/serveinst" "$PREFIX/var/lib/proot-distro/containers/serveall" 2>/dev/null || true
+# Restore the default proot-distro stub for later suites.
+mv -f "$Y38/proot-distro.default" "$T/fakebin/proot-distro"
+rm -f "$T/fakebin/termux-wake-lock" "$T/fakebin/termux-wake-unlock" "$T/fakebin/qrencode"
 [ ! -e "$S38WAKE" ] && [ ! -e "$HOOK38" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 cleanup left wake/hook state"; }
 bash -n "$REPO/lib/lfa-serve.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y38 serve module syntax"; }
 check "Y38 runtime copy" 'cp -f "$LFA_DIR/lib/lfa-serve.sh" "$PREFIX/bin/lfa-serve.sh"' "$REPO/install_linux.sh"
@@ -9248,6 +9255,496 @@ check "Y38b test report serve" 'Serve mode' "$REPO/docs/TEST-REPORT.md"
 check "Y38b troubleshooting serve" 'lfa serve' "$REPO/docs/TROUBLESHOOTING.md"
 check "Y38b troubleshooting section" '9.11' "$REPO/docs/TROUBLESHOOTING.md"
 check "Y38b incompatible serve" 'lfa serve' "$REPO/docs/INCOMPATIBLE.md"
+
+echo "===== Y39: recipes and self-healing doctor ====="
+fresh_env
+Y39="$T/y39"
+mkdir -p "$Y39/bin"
+cat > "$Y39/bin/proot-distro" <<'FAKEPD39'
+#!/bin/bash
+printf '%s\n' "$*" >> "${Y39_LOG:-/dev/null}"
+for a in "$@"; do
+    case "$a" in
+        /tmp/lfa-recipe-*.sh|/tmp/lfa-doctor-fix.sh)
+            cp "${PREFIX}${a}" "${Y39_COPY:-/dev/null}" 2>/dev/null || true ;;
+    esac
+done
+echo "FAKE-Y39-PD: $*"
+exit 0
+FAKEPD39
+chmod +x "$Y39/bin/proot-distro"
+export Y39_LOG="$Y39/pd.log" Y39_COPY="$Y39/guest-script.sh"
+: > "$Y39_LOG"
+export PATH="$Y39/bin:$PATH"
+R39() { bash "$REPO/install_linux.sh" --cli recipe "$@"; }
+D39() { bash "$REPO/install_linux.sh" --cli doctor "$@"; }
+
+# Recipe help/CLI discovery and runtime copy.
+R39 help > "$Y39/help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 recipe help exit $rc"; }
+check "Y39 recipe help usage" 'Usage: lfa recipe' "$Y39/help.log"
+check "Y39 recipe help list" 'list (ls)' "$Y39/help.log"
+check "Y39 recipe help apply" 'apply NAME|FILE' "$Y39/help.log"
+check "Y39 recipe help export" 'export [-i NAME]' "$Y39/help.log"
+check "Y39 recipe help format" 'lfa-recipe-v1' "$Y39/help.log"
+check "Y39 recipe help hooks" '--allow-hooks' "$Y39/help.log"
+check "Y39 recipe help builtin" 'code-server' "$Y39/help.log"
+bash "$REPO/install_linux.sh" --cli recipe --help > "$Y39/help2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 recipe --help exit $rc"; }
+check "Y39 recipe --help module usage" 'Usage: lfa recipe' "$Y39/help2.log"
+bash "$REPO/install_linux.sh" --cli help > "$Y39/clihelp.log" 2>&1
+check "Y39 CLI help recipe" 'recipe                   declarative environment recipes' "$Y39/clihelp.log"
+check "Y39 CLI help doctor" 'doctor (doc)             diagnose/repair an instance' "$Y39/clihelp.log"
+check "Y39 CLI help support-bundle" 'diagnostics (diag, support-bundle)' "$Y39/clihelp.log"
+check "Y39 CLI example recipe apply" 'lfa recipe apply python-dev -i ubuntu' "$Y39/clihelp.log"
+check "Y39 CLI example doctor json" 'lfa doctor -i ubuntu --json' "$Y39/clihelp.log"
+check "Y39 CLI example support-bundle" 'lfa support-bundle' "$Y39/clihelp.log"
+check "Y39 install sources recipes" 'lib/lfa-recipes.sh' "$REPO/install_linux.sh"
+check "Y39 install sources doctor" 'lib/lfa-doctor.sh' "$REPO/install_linux.sh"
+check "Y39 install copies recipes" 'cp -f "$LFA_DIR/lib/lfa-recipes.sh" "$PREFIX/bin/lfa-recipes.sh"' "$REPO/install_linux.sh"
+check "Y39 install copies doctor" 'cp -f "$LFA_DIR/lib/lfa-doctor.sh" "$PREFIX/bin/lfa-doctor.sh"' "$REPO/install_linux.sh"
+
+# Built-in list/show/JSON.
+R39 list > "$Y39/list.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 recipe list exit $rc"; }
+for _r in minimal python-dev web-dev office retro-gaming code-server; do
+    check "Y39 list builtin $_r" "$_r" "$Y39/list.log"
+done
+check "Y39 list python title" 'Python development' "$Y39/list.log"
+R39 list --json > "$Y39/list.json" 2>"$Y39/list.err"; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 list json exit $rc"; }
+if python3 - "$Y39/list.json" <<'PY39L'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert len(d) == 6, d
+names = {x["name"] for x in d}
+assert names == {"minimal", "python-dev", "web-dev", "office", "retro-gaming", "code-server"}, names
+for x in d:
+    assert x["builtin"] is True and x["title"] and x["description"], x
+    assert "distro" in x and "desktop" in x and "backend" in x, x
+PY39L
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y39 list JSON parse"; fi
+R39 show python-dev > "$Y39/show.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 show exit $rc"; }
+check "Y39 show header" 'Recipe: python-dev (builtin: python-dev)' "$Y39/show.log"
+check "Y39 show apt packages" 'Packages (apt): python3 python3-pip python3-venv git build-essential' "$Y39/show.log"
+check "Y39 show env" 'PYTHONUNBUFFERED=1' "$Y39/show.log"
+check "Y39 show hooks" 'Hooks: 0' "$Y39/show.log"
+R39 show code-server > "$Y39/showcs.log" 2>&1
+check "Y39 show code-server title" 'Code-server workspace' "$Y39/showcs.log"
+check "Y39 show code-server port" 'Ports: 8080' "$Y39/showcs.log"
+check "Y39 show code-server hook" 'Hooks: 1' "$Y39/showcs.log"
+check "Y39 show code-server hook url" 'https://code-server.dev/install.sh' "$Y39/showcs.log"
+R39 show python-dev --json > "$Y39/show.json" 2>"$Y39/show.err"; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 show json exit $rc"; }
+if python3 - "$Y39/show.json" <<'PY39S'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["name"] == "python-dev" and d["builtin"] is True, d
+assert "python3-pip" in d["packages_apt"], d
+assert "PYTHONUNBUFFERED=1" in d["env"] and d["hooks"] == 0, d
+PY39S
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y39 show JSON parse"; fi
+R39 show missing > "$Y39/showmiss.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 show missing exit $rc"; }
+check "Y39 show missing message" 'Unknown recipe or missing file: missing' "$Y39/showmiss.log"
+R39 bogus > "$Y39/bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 recipe bogus exit $rc"; }
+check "Y39 recipe bogus message" 'Unknown recipe command: bogus' "$Y39/bogus.log"
+
+# Fixtures: recipe instance, broken doctor instance, snap-only doctor instance, alpine instance.
+AR39="$PREFIX/var/lib/proot-distro"
+RROOT="$AR39/containers/rinst/rootfs"
+mkdir -p "$RROOT/etc/profile.d" "$RROOT/etc/apt/sources.list.d" "$RROOT/var/lib/dpkg" \
+    "$RROOT/usr/bin" "$RROOT/usr/local/bin" "$RROOT/home/tester"
+printf 'DISTRO="debian"\nDE="xfce4"\nSERVER="x11"\nUSER_NAME="tester"\nNEED_VIRGL="1"\n' > "$RROOT/etc/termux-linux-manager.conf"
+printf 'ID=debian\nVERSION_ID="12"\n' > "$RROOT/etc/os-release"
+cat > "$RROOT/var/lib/dpkg/status" <<'STATUS39R'
+Package: bash
+Status: install ok installed
+
+Package: python3
+Status: install ok installed
+
+Package: remcon
+Status: deinstall ok config-files
+STATUS39R
+cp "$REPO/lib/dpkg-statoverride.sh" "$RROOT/usr/local/bin/dpkg-statoverride"
+chmod 755 "$RROOT/usr/local/bin/dpkg-statoverride"
+touch "$RROOT/usr/bin/xfce4-session" "$RROOT/usr/bin/Xvnc"
+
+DROOT="$AR39/containers/dinst/rootfs"
+mkdir -p "$DROOT/etc/apt/sources.list.d" "$DROOT/var/lib/dpkg" "$DROOT/usr/bin" \
+    "$DROOT/usr/lib/dbus-1.0" "$DROOT/home/tester" "$DROOT/snap" "$PREFIX/tmp/.X11-unix"
+printf 'DISTRO="debian"\nDE="xfce4"\nSERVER="vnc"\nUSER_NAME="tester"\nNEED_VIRGL="1"\n' > "$DROOT/etc/termux-linux-manager.conf"
+printf 'ID=debian\nVERSION_ID="12"\n' > "$DROOT/etc/os-release"
+cat > "$DROOT/var/lib/dpkg/status" <<'STATUS39D'
+Package: bash
+Status: install ok installed
+
+Package: halfy
+Status: install ok half-configured
+
+Package: dbus-system-bus-common
+Status: install ok installed
+
+Package: snapd
+Status: install ok installed
+STATUS39D
+printf '#!/bin/sh\n' > "$DROOT/usr/lib/dbus-1.0/dbus-daemon-launch-helper"
+chmod 755 "$DROOT/usr/lib/dbus-1.0/dbus-daemon-launch-helper"
+printf 'deb http://deb.debian.org/debian-security bullseye-security main\n' > "$DROOT/etc/apt/sources.list"
+printf '999999\n' > "$PREFIX/tmp/.X1-lock"
+printf 'sock\n' > "$PREFIX/tmp/.X11-unix/X1"
+printf 'hello\n' > "$DROOT/home/tester/badfile"
+
+D2ROOT="$AR39/containers/d2/rootfs"
+mkdir -p "$D2ROOT/etc" "$D2ROOT/var/lib/dpkg" "$D2ROOT/usr/local/bin" "$D2ROOT/snap"
+printf 'DISTRO="debian"\nDE="none"\nSERVER="none"\nUSER_NAME="user"\nNEED_VIRGL="0"\n' > "$D2ROOT/etc/termux-linux-manager.conf"
+printf 'ID=debian\nVERSION_ID="12"\n' > "$D2ROOT/etc/os-release"
+cat > "$D2ROOT/var/lib/dpkg/status" <<'STATUS39D2'
+Package: bash
+Status: install ok installed
+
+Package: snapd
+Status: install ok installed
+STATUS39D2
+cp "$REPO/lib/dpkg-statoverride.sh" "$D2ROOT/usr/local/bin/dpkg-statoverride"
+chmod 755 "$D2ROOT/usr/local/bin/dpkg-statoverride"
+
+AIROOT="$AR39/containers/ainst/rootfs"
+mkdir -p "$AIROOT/etc"
+printf 'DISTRO="alpine"\nDE="none"\nSERVER="none"\nUSER_NAME="user"\n' > "$AIROOT/etc/termux-linux-manager.conf"
+printf 'ID=alpine\nVERSION_ID="3.18"\n' > "$AIROOT/etc/os-release"
+
+# Multiple-instance selection refusal for recipe/doctor.
+R39 export > "$Y39/pick.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y39 multi-instance recipe export refusal" 'Multiple distributions installed. Choose one with -i NAME' "$Y39/pick.log" || { fail=$((fail+1)); echo "FAIL: Y39 multi-instance export exit $rc"; }
+D39 > "$Y39/dpick.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y39 multi-instance doctor refusal" 'Multiple distributions installed. Choose one with -i NAME' "$Y39/dpick.log" || { fail=$((fail+1)); echo "FAIL: Y39 multi-instance doctor exit $rc"; }
+
+# Export existing instance.
+R39 export -i rinst > "$Y39/export.recipe" 2>"$Y39/export.err"; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 recipe export exit $rc"; }
+check "Y39 export format" 'FORMAT=lfa-recipe-v1' "$Y39/export.recipe"
+check "Y39 export name" 'NAME=export-rinst' "$Y39/export.recipe"
+check "Y39 export distro" 'DISTRO=debian' "$Y39/export.recipe"
+check "Y39 export version" 'VERSION=12' "$Y39/export.recipe"
+check "Y39 export desktop" 'DESKTOP=xfce4' "$Y39/export.recipe"
+check "Y39 export backend" 'BACKEND=x11' "$Y39/export.recipe"
+check "Y39 export gpu" 'GPU=on' "$Y39/export.recipe"
+check "Y39 export packages" 'bash python3' "$Y39/export.recipe"
+check_absent "Y39 export excludes config-files" 'remcon' "$Y39/export.recipe"
+R39 validate "$Y39/export.recipe" > "$Y39/validate.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y39 exported recipe validates" 'Recipe is valid: export-rinst' "$Y39/validate.log" || { fail=$((fail+1)); echo "FAIL: Y39 validate exported exit $rc"; }
+R39 export -i rinst -o "$Y39/out.recipe" > "$Y39/export-o.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && [ "$(stat -c %a "$Y39/out.recipe")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 export -o exit/mode"; }
+check "Y39 export -o message" 'Recipe exported to' "$Y39/export-o.log"
+R39 export -i rinst -o "$Y39/out.recipe" > "$Y39/export-exists.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y39 export refuses overwrite" 'Output exists:' "$Y39/export-exists.log" || { fail=$((fail+1)); echo "FAIL: Y39 export overwrite exit $rc"; }
+R39 export -i rinst -o "$Y39/out.recipe" --force >/dev/null 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 export --force exit $rc"; }
+
+# Dry-run apply: no env file, no guest calls, JSON plan.
+R39 apply python-dev -i rinst --dry-run > "$Y39/dry.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 recipe dry-run exit $rc"; }
+check "Y39 dry-run marker" '[dry-run] would run: DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 python3-pip python3-venv git build-essential' "$Y39/dry.log"
+check "Y39 dry-run not applied" '[dry-run] Recipe python-dev was not applied.' "$Y39/dry.log"
+check "Y39 dry-run env plan" 'env: /etc/profile.d/lfa-recipe-python-dev.sh (would-change)' "$Y39/dry.log"
+[ ! -e "$RROOT/etc/profile.d/lfa-recipe-python-dev.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 dry-run wrote env file"; }
+[ ! -s "$Y39_LOG" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 dry-run called proot-distro"; }
+R39 apply python-dev -i rinst --dry-run --json > "$Y39/dry.json" 2>"$Y39/dry.err"; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 dry-run json exit $rc"; }
+if python3 - "$Y39/dry.json" <<'PY39DRY'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["dry_run"] is True and d["recipe"] == "python-dev" and d["instance"] == "rinst", d
+assert d["package_manager"] == "apt", d
+assert {"python3","python3-pip","python3-venv","git","build-essential"} <= set(d["packages"]), d
+assert d["env_result"] == "would-change" and d["hooks_total"] == 0, d
+PY39DRY
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y39 dry-run JSON"; fi
+
+# Real apply: staged script, env file, idempotent second run.
+R39 apply python-dev -i rinst > "$Y39/apply1.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 apply exit $rc"; cat "$Y39/apply1.log"; }
+check "Y39 apply output" '[ok] Recipe python-dev applied to rinst.' "$Y39/apply1.log"
+check "Y39 apply env changed" 'env: /etc/profile.d/lfa-recipe-python-dev.sh (changed)' "$Y39/apply1.log"
+check "Y39 apply pd login" ' rinst --shared-tmp -- bash /tmp/lfa-recipe-python-dev.sh' "$Y39_LOG"
+check "Y39 apply pd script" 'login -b ' "$Y39_LOG"
+[ -s "$Y39/guest-script.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 recipe guest script not copied"; }
+check "Y39 recipe script apt command" 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 python3-pip python3-venv git build-essential' "$Y39/guest-script.sh"
+bash -n "$Y39/guest-script.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 recipe guest script invalid"; }
+[ -f "$RROOT/etc/profile.d/lfa-recipe-python-dev.sh" ] && [ "$(stat -c %a "$RROOT/etc/profile.d/lfa-recipe-python-dev.sh")" = "644" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 recipe env file/mode"; }
+check "Y39 recipe env export" "export PYTHONUNBUFFERED='1'" "$RROOT/etc/profile.d/lfa-recipe-python-dev.sh"
+[ ! -e "$PREFIX/tmp/lfa-recipe-python-dev.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 recipe script left in tmp"; }
+: > "$Y39_LOG"
+R39 apply python-dev -i rinst > "$Y39/apply2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 second apply exit $rc"; }
+check "Y39 apply idempotent env" 'env: /etc/profile.d/lfa-recipe-python-dev.sh (unchanged)' "$Y39/apply2.log"
+if grep -q 'apt-get install -y --no-install-recommends python3 python3-pip python3-venv git build-essential$' "$Y39/guest-script.sh" && \
+   [ "$(grep -oE '(^| )python3( |$)' "$Y39/guest-script.sh" | wc -l)" -eq 1 ]; then
+    pass=$((pass+1))
+else
+    fail=$((fail+1)); echo "FAIL: Y39 second apply duplicated packages"
+fi
+R39 apply python-dev -i rinst --json > "$Y39/apply.json" 2>"$Y39/apply.err"; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 apply json exit $rc"; }
+if python3 - "$Y39/apply.json" <<'PY39AJ'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["dry_run"] is False and d["env_result"] == "unchanged", d
+assert d["package_command"].endswith("python3-pip python3-venv git build-essential"), d
+assert d["hooks_run"] == 0 and d["hooks_skipped_untrusted"] is False, d
+PY39AJ
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y39 apply JSON"; fi
+printf 'FORMAT=lfa-recipe-v1\nNAME=aptonly\nPACKAGES_APT=bash\n' > "$Y39/aptonly.recipe"
+R39 apply "$Y39/aptonly.recipe" -i ainst > "$Y39/apt-alpine.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y39 recipe unsupported pm" "Recipe 'aptonly' has no packages for package manager 'apk' (distro alpine)." "$Y39/apt-alpine.log" || { fail=$((fail+1)); echo "FAIL: Y39 recipe alpine mismatch exit $rc"; }
+
+# Local recipe security: comments/parser/validation/hooks trust/env escaping.
+cat > "$Y39/custom.recipe" <<'RECIPE39'
+# Local test recipe
+FORMAT=lfa-recipe-v1
+NAME=custom-test
+TITLE=Custom test
+DESCRIPTION=Local recipe with env and a hook
+DISTRO=any
+VERSION=any
+DESKTOP=none
+BACKEND=none
+PACKAGES_APT=bash
+ENV=FOO=bar baz
+ENV=QUOTE=it's
+HOOK=echo custom-hook-ran > /tmp/lfa-recipe-hook-test
+RECIPE39
+R39 validate "$Y39/custom.recipe" > "$Y39/vcustom.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y39 validate custom" 'Recipe is valid: custom-test' "$Y39/vcustom.log" || { fail=$((fail+1)); echo "FAIL: Y39 validate custom exit $rc"; }
+R39 show "$Y39/custom.recipe" > "$Y39/scustom.log" 2>&1
+check "Y39 show custom env" 'FOO=bar baz' "$Y39/scustom.log"
+check "Y39 show custom hook" 'Hooks: 1' "$Y39/scustom.log"
+check "Y39 show custom trust note" 'local recipe - hooks require --allow-hooks' "$Y39/scustom.log"
+: > "$Y39_LOG"
+R39 apply "$Y39/custom.recipe" -i rinst > "$Y39/custom1.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 custom apply without hooks exit $rc"; }
+check "Y39 custom hook skipped warning" 'Skipping 1 post-install hook(s) from local recipe (use --allow-hooks to run).' "$Y39/custom1.log"
+check "Y39 custom hook skipped output" 'hooks: 1 skipped (local recipe; --allow-hooks required)' "$Y39/custom1.log"
+check_absent "Y39 custom hook not in script" 'custom-hook-ran' "$Y39/guest-script.sh"
+check "Y39 custom env spaces" "export FOO='bar baz'" "$RROOT/etc/profile.d/lfa-recipe-custom-test.sh"
+check "Y39 custom env quote" "export QUOTE='it'\\''s'" "$RROOT/etc/profile.d/lfa-recipe-custom-test.sh"
+R39 apply "$Y39/custom.recipe" -i rinst --allow-hooks > "$Y39/custom2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 custom apply with hooks exit $rc"; }
+check "Y39 custom hook allowed output" 'hooks: 1 run once' "$Y39/custom2.log"
+check "Y39 custom hook in script" 'echo custom-hook-ran > /tmp/lfa-recipe-hook-test' "$Y39/guest-script.sh"
+check "Y39 custom hook marker guard" '/var/lib/lfa/recipes/custom-test/hook-1.done' "$Y39/guest-script.sh"
+bash -n "$Y39/guest-script.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 custom recipe script invalid"; }
+
+# Parser/security validation failures never execute anything.
+printf 'FORMAT=lfa-recipe-v1\nNAME=evil\nUNKNOWN=1\n' > "$Y39/badkey.recipe"
+R39 validate "$Y39/badkey.recipe" > "$Y39/badkey.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y39 reject unknown key" "line 3 unknown recipe key 'UNKNOWN'" "$Y39/badkey.log" || { fail=$((fail+1)); echo "FAIL: Y39 unknown key exit $rc"; }
+printf 'FORMAT=lfa-recipe-v1\nNAME=evil\nPACKAGES_APT=good;rm\n' > "$Y39/badpkg.recipe"
+R39 validate "$Y39/badpkg.recipe" > "$Y39/badpkg.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y39 reject bad package token" "invalid package token 'good;rm'" "$Y39/badpkg.log" || { fail=$((fail+1)); echo "FAIL: Y39 bad package exit $rc"; }
+printf 'FORMAT=other\nNAME=evil\n' > "$Y39/badfmt.recipe"
+R39 validate "$Y39/badfmt.recipe" > "$Y39/badfmt.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y39 reject bad format" "unsupported recipe format 'other'" "$Y39/badfmt.log" || { fail=$((fail+1)); echo "FAIL: Y39 bad format exit $rc"; }
+printf 'FORMAT=lfa-recipe-v1\nNAME=../evil\n' > "$Y39/badname.recipe"
+R39 validate "$Y39/badname.recipe" > "$Y39/badname.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y39 reject bad name" "invalid recipe NAME '../evil'" "$Y39/badname.log" || { fail=$((fail+1)); echo "FAIL: Y39 bad name exit $rc"; }
+printf 'FORMAT=lfa-recipe-v1\nNAME=evil\nENV=NOEQUALS\n' > "$Y39/badenv.recipe"
+R39 validate "$Y39/badenv.recipe" > "$Y39/badenv.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y39 reject bad env" 'ENV must be KEY=VALUE' "$Y39/badenv.log" || { fail=$((fail+1)); echo "FAIL: Y39 bad env exit $rc"; }
+printf 'FORMAT=lfa-recipe-v1\nNAME=evil\nHOOK=echo PWNED > %s/pwned\n' "$Y39" > "$Y39/evilhook.recipe"
+R39 validate "$Y39/evilhook.recipe" > "$Y39/evilhook.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && [ ! -e "$Y39/pwned" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 validate executed hook"; }
+R39 validate > "$Y39/validateusage.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 validate usage exit $rc"; }
+
+# Doctor read-only diagnosis and JSON schema.
+: > "$Y39_LOG"
+D39 -i dinst > "$Y39/doc0.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 doctor broken exit $rc"; }
+check "Y39 doctor header" 'Linux for Android doctor: dinst (debian)' "$Y39/doc0.log"
+for _id in dpkg_state half_configured statoverride_shim snap_leftovers dbus stale_x_lock home_ownership desktop_missing disk_space apt_sources; do
+    check "Y39 doctor check $_id" "$_id:" "$Y39/doc0.log"
+done
+check "Y39 doctor half configured" '1 package(s) not cleanly installed: halfy' "$Y39/doc0.log"
+check "Y39 doctor statoverride missing" 'proot-safe /usr/local/bin/dpkg-statoverride shim is missing' "$Y39/doc0.log"
+check "Y39 doctor snap configured" 'snapd is installed; snaps cannot run inside proot' "$Y39/doc0.log"
+check "Y39 doctor dbus helper" 'D-Bus helper is not registered setuid/messagebus' "$Y39/doc0.log"
+check "Y39 doctor stale lock" 'display :1 lock is stale' "$Y39/doc0.log"
+check "Y39 doctor desktop missing" 'configured xfce4/vnc is missing:' "$Y39/doc0.log"
+check "Y39 doctor desktop hint" 'proot-distro login dinst -- apt-get install -y' "$Y39/doc0.log"
+check "Y39 doctor apt source" 'EOL bullseye-security source still points at deb.debian.org' "$Y39/doc0.log"
+check "Y39 doctor summary" 'Doctor result:' "$Y39/doc0.log"
+check_absent "Y39 read-only no fix markers" '[fixed]' "$Y39/doc0.log"
+[ ! -s "$Y39_LOG" ] && [ -f "$PREFIX/tmp/.X1-lock" ] && [ -f "$DROOT/etc/apt/sources.list" ] && \
+    [ ! -e "$DROOT/usr/local/bin/dpkg-statoverride" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 doctor read-only mutated state or called guest"; }
+check "Y39 apt source unchanged" 'deb http://deb.debian.org/debian-security bullseye-security main' "$DROOT/etc/apt/sources.list"
+D39 -i dinst --json > "$Y39/doc0.json" 2>"$Y39/doc0.err"; rc=$?
+if python3 - "$Y39/doc0.json" <<'PY39DJ'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["instance"] == "dinst" and d["distro"] == "debian", d
+assert d["fix"] is False and d["dry_run"] is False and d["ok"] is False, d
+assert set(d["summary"]) == {"ok","info","warning","error","fixed","remaining"}, d
+assert len(d["checks"]) == 10, len(d["checks"])
+by = {c["id"]: c for c in d["checks"]}
+assert by["half_configured"]["severity"] == "error" and by["half_configured"]["fix"] == "safe", by["half_configured"]
+assert by["snap_leftovers"]["severity"] == "warning" and by["snap_leftovers"]["fix"] == "destructive", by["snap_leftovers"]
+assert by["desktop_missing"]["fix"] == "manual" and "apt-get install -y" in by["desktop_missing"]["hint"], by["desktop_missing"]
+assert by["apt_sources"]["fix"] == "safe" and by["stale_x_lock"]["fix"] == "safe", by["apt_sources"]
+assert by["disk_space"]["severity"] == "ok", by["disk_space"]
+assert by["statoverride_shim"]["severity"] == "error", by["statoverride_shim"]
+for c in d["checks"]:
+    assert set(c) >= {"id","severity","title","message","fix","fixed","action","hint"}, c
+PY39DJ
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y39 doctor JSON"; fi
+
+# Low disk warnings/errors and free disk ok.
+FAKE_DF_AVAIL_KB=500000 D39 -i dinst > "$Y39/disk-warn.log" 2>&1 || true
+check "Y39 doctor disk warning" 'low disk space: 488 MB free (<1 GB)' "$Y39/disk-warn.log"
+FAKE_DF_AVAIL_KB=100000 D39 -i dinst > "$Y39/disk-err.log" 2>&1 || true
+check "Y39 doctor disk error" 'low disk space: 97 MB free (<256 MB)' "$Y39/disk-err.log"
+
+# Wrong ownership via a fake stat wrapper; --fix chowns to baseline.
+mkdir -p "$Y39/statwrap" "$Y39/chownlog"
+cat > "$Y39/statwrap/stat" <<'FAKESTAT39'
+#!/bin/bash
+if [ "$1" = "-c" ] && [ "$2" = "%u:%g" ]; then
+    case "$3" in */home/tester/badfile) echo "0:0"; exit 0 ;; esac
+fi
+exec /usr/bin/stat "$@"
+FAKESTAT39
+chmod +x "$Y39/statwrap/stat"
+# Use real chown (same owner), not wrapper, to apply baseline chown.
+PATH="$Y39/statwrap:$PATH" D39 -i dinst > "$Y39/own.log" 2>&1 || true
+check "Y39 doctor ownership mismatch" 'path(s) under /home/tester have a different owner' "$Y39/own.log"
+check "Y39 doctor ownership first" '/home/tester/badfile (0:0' "$Y39/own.log"
+
+# --fix --dry-run makes no changes and shows planned actions.
+: > "$Y39_LOG"
+D39 -i dinst --fix --dry-run > "$Y39/fixdry.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 fix dry-run exit $rc"; }
+check "Y39 fix dry-run marker" 'dry-run (no changes made)' "$Y39/fixdry.log"
+check "Y39 fix dry-run planned" '[would fix]' "$Y39/fixdry.log"
+[ -f "$PREFIX/tmp/.X1-lock" ] && [ ! -e "$DROOT/usr/local/bin/dpkg-statoverride" ] && [ ! -s "$Y39_LOG" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 fix dry-run mutated state or called guest"; }
+check "Y39 fix dry-run apt unchanged" 'deb http://deb.debian.org/debian-security bullseye-security main' "$DROOT/etc/apt/sources.list"
+
+# --fix without --yes applies safe host/guest fixes, skips destructive snapd.
+: > "$Y39_LOG"
+D39 -i dinst --fix > "$Y39/fix1.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 fix exit $rc (expected 1 with manual/skipped left)"; }
+[ -x "$DROOT/usr/local/bin/dpkg-statoverride" ] && grep -q 'proot-safe dpkg-statoverride' "$DROOT/usr/local/bin/dpkg-statoverride" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 fix did not copy shim"; }
+[ ! -e "$PREFIX/tmp/.X1-lock" ] && [ ! -e "$PREFIX/tmp/.X11-unix/X1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 fix did not remove stale lock/socket"; }
+check "Y39 fix rewrote apt source" 'deb http://archive.debian.org/debian-security bullseye-security/updates main' "$DROOT/etc/apt/sources.list"
+check_absent "Y39 fix apt old url removed" 'deb.debian.org/debian-security bullseye-security' "$DROOT/etc/apt/sources.list"
+check "Y39 fix guest script copied" ' dinst --shared-tmp -- bash /tmp/lfa-doctor-fix.sh' "$Y39_LOG"
+[ -s "$Y39/guest-script.sh" ] && bash -n "$Y39/guest-script.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 doctor guest script missing/invalid"; }
+check "Y39 doctor script purge off" 'LFA_PURGE_SNAPD=0' "$Y39/guest-script.sh"
+check "Y39 doctor script configure" 'dpkg --configure -a' "$Y39/guest-script.sh"
+check "Y39 doctor script dbus override" 'root messagebus 4754 /usr/lib/dbus-1.0/dbus-daemon-launch-helper' "$Y39/guest-script.sh"
+check "Y39 doctor script sanitize" '/var/lib/dpkg/statoverride.lfa' "$Y39/guest-script.sh"
+check "Y39 fix half fixed marker" '1 package(s) not cleanly installed: halfy [fixed]' "$Y39/fix1.log"
+check "Y39 fix shim fixed marker" 'proot-safe /usr/local/bin/dpkg-statoverride shim is missing [fixed]' "$Y39/fix1.log"
+check "Y39 fix stale fixed marker" 'lock is stale (dead pid' "$Y39/fix1.log"
+check "Y39 fix snap skipped" '[skipped: requires --yes]' "$Y39/fix1.log"
+check "Y39 fix snap skipped hint" 'purging snapd requires --yes' "$Y39/fix1.log"
+check "Y39 fix desktop manual" '[manual fix]' "$Y39/fix1.log"
+check "Y39 fix summary remaining" 'remaining' "$Y39/fix1.log"
+[ ! -e "$PREFIX/tmp/lfa-doctor-fix.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 doctor script left in tmp"; }
+
+# --fix --yes: destructive snapd purge allowed; clean instance finishes ok.
+: > "$Y39_LOG"
+D39 -i d2 --fix --yes --json > "$Y39/fix2.json" 2>"$Y39/fix2.err"; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 fix --yes clean exit $rc"; cat "$Y39/fix2.json" "$Y39/fix2.err"; }
+if python3 - "$Y39/fix2.json" <<'PY39F2'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["ok"] is True and d["fix"] is True, d
+assert d["summary"]["fixed"] == 1 and d["summary"]["remaining"] == 0, d["summary"]
+by = {c["id"]: c for c in d["checks"]}
+assert by["snap_leftovers"]["fixed"] is True and by["snap_leftovers"]["action"] == "applied", by["snap_leftovers"]
+PY39F2
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y39 fix --yes JSON"; fi
+check "Y39 fix --yes purge on" 'LFA_PURGE_SNAPD=1' "$Y39/guest-script.sh"
+check "Y39 fix --yes purge code" 'Purging snapd and snap directories' "$Y39/guest-script.sh"
+D39 -i d2 --fix --yes > "$Y39/fix2s.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y39 fix completion line" 'Repair complete.' "$Y39/fix2s.log" || { fail=$((fail+1)); echo "FAIL: Y39 fix --yes text exit $rc"; }
+D39 -i d2 --fix > "$Y39/fix2skip.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y39 fix without yes skips snap" '[skipped: requires --yes]' "$Y39/fix2skip.log" || { fail=$((fail+1)); echo "FAIL: Y39 d2 skip exit $rc"; }
+
+# Doctor errors/usage and support-bundle alias.
+D39 --bogus > "$Y39/dbogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y39 doctor bogus option" 'Unknown doctor option: --bogus' "$Y39/dbogus.log" || { fail=$((fail+1)); echo "FAIL: Y39 doctor bogus exit $rc"; }
+D39 -i missing > "$Y39/dmiss.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y39 doctor missing instance" "No installed distribution named 'missing'." "$Y39/dmiss.log" || { fail=$((fail+1)); echo "FAIL: Y39 doctor missing exit $rc"; }
+D39 help > "$Y39/dhelp.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 doctor help exit $rc"; }
+check "Y39 doctor help usage" 'Usage: lfa doctor' "$Y39/dhelp.log"
+check "Y39 doctor help checks" 'dpkg_state' "$Y39/dhelp.log"
+check "Y39 doctor help json" '--json' "$Y39/dhelp.log"
+check "Y39 doctor help fix" '--fix' "$Y39/dhelp.log"
+check "Y39 doctor help yes" '--yes' "$Y39/dhelp.log"
+bash "$REPO/install_linux.sh" --cli doctor --help > "$Y39/dhelp2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y39 doctor --help module usage" 'Usage: lfa doctor' "$Y39/dhelp2.log" || { fail=$((fail+1)); echo "FAIL: Y39 doctor --help exit $rc"; }
+
+# Runtime install copy + support-bundle alias.
+fresh_env
+cp "$T/fakebin/proot-distro.base" "$T/fakebin/proot-distro"
+printf '%s\n' 1 '' 13 | bash "$REPO/install_linux.sh" > "$Y39/base.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 base install exit $rc"; }
+LFA39="$T/prefix/bin/lfa"
+[ -f "$T/prefix/bin/lfa-recipes.sh" ] && [ -f "$T/prefix/bin/lfa-doctor.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 module copies missing"; }
+[ -f "$T/prefix/lib/linux-for-android/lib/lfa-recipes.sh" ] && [ -f "$T/prefix/lib/linux-for-android/lib/lfa-doctor.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 runtime lib copies missing"; }
+"$LFA39" recipe list > "$Y39/lfa-list.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y39 installed CLI recipe" 'python-dev' "$Y39/lfa-list.log" || { fail=$((fail+1)); echo "FAIL: Y39 installed recipe exit $rc"; }
+"$LFA39" doctor help > "$Y39/lfa-dhelp.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y39 installed CLI doctor" 'Usage: lfa doctor' "$Y39/lfa-dhelp.log" || { fail=$((fail+1)); echo "FAIL: Y39 installed doctor exit $rc"; }
+"$LFA39" support-bundle > "$Y39/sb.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y39 support-bundle alias" 'Diagnostics written to:' "$Y39/sb.log" || { fail=$((fail+1)); echo "FAIL: Y39 support-bundle exit $rc"; }
+SB39="$(sed -n 's/^Diagnostics written to: //p' "$Y39/sb.log" | head -n 1)"
+[ -s "$SB39" ] && [ "$(stat -c %a "$SB39")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39 support-bundle archive/mode"; }
+
+# Y39b: documentation, links and honest limits.
+[ -s "$REPO/docs/RECIPES.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39b recipe guide missing"; }
+[ -s "$REPO/docs/DOCTOR.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y39b doctor guide missing"; }
+check "Y39b guide format" 'lfa-recipe-v1' "$REPO/docs/RECIPES.md"
+check "Y39b guide apply" 'lfa recipe apply' "$REPO/docs/RECIPES.md"
+check "Y39b guide export" 'lfa recipe export' "$REPO/docs/RECIPES.md"
+check "Y39b guide builtin" 'code-server' "$REPO/docs/RECIPES.md"
+check "Y39b guide env path" '/etc/profile.d/lfa-recipe-<NAME>.sh' "$REPO/docs/RECIPES.md"
+check "Y39b guide hooks opt-in" '--allow-hooks' "$REPO/docs/RECIPES.md"
+check "Y39b guide never sourced" 'never sourced or' "$REPO/docs/RECIPES.md"
+check "Y39b guide limits" 'Security and honest limits' "$REPO/docs/RECIPES.md"
+check "Y39b guide no eval" 'eval' "$REPO/docs/RECIPES.md"
+check "Y39b doctor checks" 'dpkg_state' "$REPO/docs/DOCTOR.md"
+check "Y39b doctor fix" 'lfa doctor -i ubuntu --fix' "$REPO/docs/DOCTOR.md"
+check "Y39b doctor json" 'lfa doctor --json' "$REPO/docs/DOCTOR.md"
+check "Y39b doctor yes" '--fix --yes' "$REPO/docs/DOCTOR.md"
+check "Y39b doctor dry-run" '--dry-run' "$REPO/docs/DOCTOR.md"
+check "Y39b doctor legacy" 'repair_linux' "$REPO/docs/DOCTOR.md"
+check "Y39b doctor support-bundle" 'lfa support-bundle' "$REPO/docs/DOCTOR.md"
+check "Y39b doctor limits" 'Security and honest limits' "$REPO/docs/DOCTOR.md"
+check "Y39b README link recipes" 'docs/RECIPES.md' "$REPO/README.md"
+check "Y39b README link doctor" 'docs/DOCTOR.md' "$REPO/README.md"
+check "Y39b README recipe command" 'lfa recipe apply python-dev -i ubuntu --dry-run' "$REPO/README.md"
+check "Y39b README doctor command" 'lfa doctor -i ubuntu --json' "$REPO/README.md"
+check "Y39b README support-bundle" 'support-bundle' "$REPO/README.md"
+check "Y39b docs index recipes" 'RECIPES.md' "$REPO/docs/README.md"
+check "Y39b docs index doctor" 'DOCTOR.md' "$REPO/docs/README.md"
+check "Y39b architecture recipes" 'lfa-recipes.sh' "$REPO/docs/ARCHITECTURE.md"
+check "Y39b architecture doctor" 'lfa-doctor.sh' "$REPO/docs/ARCHITECTURE.md"
+check "Y39b decisions D38" 'D38' "$REPO/docs/DECISIONS.md"
+check "Y39b changelog recipe" 'lfa recipe' "$REPO/CHANGELOG.md"
+check "Y39b changelog doctor" 'lfa doctor' "$REPO/CHANGELOG.md"
+check "Y39b troubleshooting section" '9.12' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y39b troubleshooting recipe" 'lfa recipe' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y39b troubleshooting doctor" 'lfa doctor' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y39b incompatible recipe" 'RECIPES.md' "$REPO/docs/INCOMPATIBLE.md"
+check "Y39b incompatible doctor" 'DOCTOR.md' "$REPO/docs/INCOMPATIBLE.md"
+check "Y39b test report recipes" 'Recipes and self-healing doctor' "$REPO/docs/TEST-REPORT.md"
 
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
