@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use Linux for Android Manager in research, teaching, or a product, cite this repository."
+title: "Linux for Android Manager"
+abstract: >-
+  Linux for Android Manager (LFA) installs and manages a Linux userspace and
+  desktop on an Android phone or tablet through Termux and proot-distro, with
+  no root, custom ROM, or PC. It supports Ubuntu, Debian, Kali Linux, Arch
+  Linux, Fedora, openSUSE, Void Linux, and Alpine Linux, with XFCE by default
+  and Termux:X11 or VNC as the display backend.
+type: software
+license: GPL-3.0-only
+repository-code: "https://github.com/pdev-labs/Linux-For-Android"
+url: "https://github.com/pdev-labs/Linux-For-Android"
+authors:
+  - name: "pdev-labs"
+    website: "https://github.com/pdev-labs"
+keywords:
+  - Android
+  - Termux
+  - proot-distro
+  - Linux desktop
+  - Linux on Android
+  - no root
+  - Termux:X11
+  - VNC
+  - XFCE
