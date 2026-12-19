@@ -18,7 +18,7 @@ jobs:
       - name: Install shellcheck
         run: sudo apt-get update -qq && sudo apt-get install -y shellcheck
       - name: Lint (warnings are errors)
-        run: shellcheck -S warning install_linux.sh lib/*.sh tests/*.sh tools/*.sh .github/scripts/android/*.sh
+        run: shellcheck -S warning install_linux.sh lib/*.sh tests/*.sh tools/*.sh scripts/release/*.sh .github/scripts/android/*.sh
 
   syntax:
     name: bash -n
@@ -28,7 +28,7 @@ jobs:
       - name: Parse every script
         run: |
           bash -n install_linux.sh
-          for f in lib/*.sh tests/*.sh tools/*.sh .github/scripts/android/*.sh; do
+          for f in lib/*.sh tests/*.sh tools/*.sh scripts/release/*.sh .github/scripts/android/*.sh; do
             case "$f" in
               lib/real-feel.sh|lib/wallpaper.sh) sh -n "$f" ;;
               *) bash -n "$f" ;;
@@ -67,3 +67,29 @@ jobs:
         run: |
           ./install_linux.sh --version
           ./install_linux.sh --help
+
+  release-assets:
+    name: release assets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Build and verify the release assets
+        run: |
+          chmod +x scripts/release/build-assets.sh
+          ./scripts/release/build-assets.sh \
+            --ref HEAD \
+            --name ci \
+            --channel stable \
+            --out dist \
+            --notes-out dist/release-notes.md
+          ./scripts/release/build-assets.sh --verify dist
+      - name: Upload the built assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: dist/*
+          retention-days: 3
+          if-no-files-found: error

@@ -1,0 +1,120 @@
+name: Release
+
+# Publish a downloadable, checksummed copy of a stable version tag. Every asset
+# is built inside this runner by scripts/release/build-assets.sh and attached to
+# the GitHub Release; nothing generated is committed to the repository.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing version tag to publish (vX.Y.Z)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Build and upload run artifacts only; do not publish a release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and publish release assets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Resolve and validate the tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          case "$tag" in
+            v[0-9]*) ;;
+            *) echo "::error::Expected a version tag such as v1.8.0, got '$tag'."; exit 1 ;;
+          esac
+          git rev-parse --verify "refs/tags/$tag" >/dev/null
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+
+      - name: Require the tag on main
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$TAG is not reachable from main."
+            exit 1
+          fi
+
+      - name: Run the host suite
+        run: |
+          set -euo pipefail
+          chmod +x tests/test-all.sh
+          ./tests/test-all.sh
+
+      - name: Build the release assets
+        run: |
+          set -euo pipefail
+          chmod +x scripts/release/build-assets.sh
+          ./scripts/release/build-assets.sh \
+            --ref HEAD \
+            --name "$TAG" \
+            --channel stable \
+            --out dist \
+            --notes-out dist/release-notes.md
+          ./scripts/release/build-assets.sh --verify dist
+
+      - name: Upload run artifacts (dry run)
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ env.TAG }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" \
+              --title "$TAG" \
+              --notes-file dist/release-notes.md \
+              --latest
+          else
+            gh release create "$TAG" \
+              --title "$TAG" \
+              --notes-file dist/release-notes.md \
+              --latest
+          fi
+          gh release upload "$TAG" \
+            dist/linux-for-android-* \
+            dist/install_linux.sh \
+            dist/SHA256SUMS \
+            --clobber
+
+      - name: Verify the published assets
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/verify"
+          mkdir -p "$RUNNER_TEMP/verify"
+          gh release download "$TAG" --dir "$RUNNER_TEMP/verify"
+          ./scripts/release/build-assets.sh --verify "$RUNNER_TEMP/verify"
