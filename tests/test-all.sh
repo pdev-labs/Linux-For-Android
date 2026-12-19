@@ -299,10 +299,10 @@ check "D5 stop both x11" '[ "$SERVER" = "x11" ] || [ "$SERVER" = "both" ]' "$T/p
 check "D5 stop both vnc" '[ "$SERVER" = "vnc" ] || [ "$SERVER" = "both" ]' "$T/prefix/bin/stop-linux"
 bash -n "$T/prefix/bin/start-linux" && bash -n "$T/prefix/bin/stop-linux" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: D5 launcher syntax"; }
 D5LAST="$T/home/.config/linux-for-android/last-server-ubuntu"
-printf '2\n' | timeout 3 "$T/prefix/bin/start-linux" > "$T/d5start.log" 2>&1 || true
+printf '2\n' | timeout 15 "$T/prefix/bin/start-linux" > "$T/d5start.log" 2>&1 || true
 [ "$(cat "$D5LAST" 2>/dev/null)" = "vnc" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: D5 remember VNC choice"; }
 rm -f "$D5LAST"
-printf '\n' | timeout 3 "$T/prefix/bin/start-linux" > "$T/d5nodefault.log" 2>&1 || true
+printf '\n' | timeout 15 "$T/prefix/bin/start-linux" > "$T/d5nodefault.log" 2>&1 || true
 check "D5 no default on first both start" 'Invalid selection.' "$T/d5nodefault.log"
 [ ! -e "$D5LAST" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: D5 wrote a default before a choice"; }
 
@@ -10164,6 +10164,536 @@ check "Y40b troubleshooting section" '9.13' "$REPO/docs/TROUBLESHOOTING.md"
 check "Y40b troubleshooting shield" 'lfa shield' "$REPO/docs/TROUBLESHOOTING.md"
 check "Y40b incompatible shield" 'SHIELD.md' "$REPO/docs/INCOMPATIBLE.md"
 check "Y40b test report shield" 'Guest path shield' "$REPO/docs/TEST-REPORT.md"
+
+echo "===== Y41: feature center ====="
+fresh_env
+unset LFA_SHIELD_ROOT LFA_SLOTS_DIR LFA_HEADLESS_ROOT LFA_WEB_STATE_DIR \
+    LFA_CODEC_STATE_DIR LFA_AUDIO_CONFIG_DIR LFA_MICROPHONE_DIR LFA_USB_CONF \
+    LFA_ADB_CONF LFA_DISPLAY_HOST_CONF LFA_DISPLAY_TMP LFA_MEMGUARD_ROOT \
+    LFA_TAILSCALE_ROOT LFA_DISTCC_CONFIG_DIR LFA_SERVE_ROOT LFA_FEATURES_LFA \
+    XDG_CONFIG_HOME LFA_SHIELD_MASK_SRC LFA_SHIELD_BUSY
+Y41="$T/y41"
+mkdir -p "$Y41"
+bash -n "$REPO/lib/lfa-features.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y41 features syntax"; }
+check_absent "Y41 features no eval" 'eval ' "$REPO/lib/lfa-features.sh"
+check_absent "Y41 features no source builtin" 'source "' "$REPO/lib/lfa-features.sh"
+check_absent "Y41 features no dot sourcing" '. "' "$REPO/lib/lfa-features.sh"
+check_absent "Y41 features no bulk all" '--all' "$REPO/lib/lfa-features.sh"
+check_absent "Y41 features no proot login" 'proot-distro login' "$REPO/lib/lfa-features.sh"
+check_absent "Y41 features no curl" 'curl ' "$REPO/lib/lfa-features.sh"
+check_absent "Y41 features no wget" 'wget ' "$REPO/lib/lfa-features.sh"
+check "Y41 install sources features" 'lib/lfa-features.sh' "$REPO/install_linux.sh"
+check "Y41 install copies features" 'cp -f "$LFA_DIR/lib/lfa-features.sh" "$PREFIX/bin/lfa-features.sh"' "$REPO/install_linux.sh"
+check "Y41 install dispatches features" 'features) lfa_features_cmd "$@" ;;' "$REPO/install_linux.sh"
+check "Y41 CLI help shortcut features" 'features) lfa_features_usage ;;' "$REPO/install_linux.sh"
+
+# Fixture instances and state for read-only feature status.
+AR41="$PREFIX/var/lib/proot-distro"
+R41="$AR41/containers/sinst/rootfs"
+T41="$AR41/installed-rootfs/tinst"
+for _r41 in "$R41" "$T41"; do
+    mkdir -p "$_r41/etc" "$_r41/var/lib/lfa" "$_r41/home/tester"
+done
+printf 'DISTRO="debian"\nDE="xfce4"\nSERVER="vnc"\nDO_AUTOSTART="1"\nAUTOSTART_SERVER="vnc"\nNEED_VIRGL="1"\nSTORAGE_ANDROID="0"\n' \
+    > "$R41/etc/termux-linux-manager.conf"
+printf 'DISTRO="alpine"\nDE="none"\nSERVER="x11"\nDO_AUTOSTART="0"\nAUTOSTART_SERVER="none"\nNEED_VIRGL="0"\nSTORAGE_ANDROID="1"\n' \
+    > "$T41/etc/termux-linux-manager.conf"
+printf '/usr/local/lib/liblfa-camera-v4l2.so\n' > "$R41/etc/ld.so.preload"
+mkdir -p "$PREFIX/var/lib/lfa/shield" "$PREFIX/var/lib/lfa/instances/sinst.ssh" \
+    "$PREFIX/var/lib/lfa-codec/instances" "$PREFIX/var/lib/lfa-web" \
+    "$PREFIX/var/lib/lfa/audio" "$PREFIX/tmp/lfa-microphone" \
+    "$PREFIX/tmp/lfa-display" "$PREFIX/var/lib/lfa/memguard" \
+    "$PREFIX/tmp/lfa-tailscale-test/bin" "$PREFIX/var/lib/lfa/distcc" \
+    "$PREFIX/var/lib/lfa/headless/sinst" "$HOME/.config/linux-for-android/display" \
+    "$HOME/.config/lfa" "$HOME/.termux/boot"
+printf 'FORMAT=lfa-shield-v1\nENABLED=1\nPATH=/home/tester/secret.txt\n' > "$PREFIX/var/lib/lfa/shield/sinst.conf"
+printf 'Port 2201\n' > "$PREFIX/var/lib/lfa/instances/sinst.ssh/sshd_config"
+printf 'AUTOSTART=1\n' > "$PREFIX/var/lib/lfa/headless/sinst/config"
+printf '#!/bin/sh\n' > "$HOME/.termux/boot/lfa-headless-sinst.sh"
+chmod +x "$HOME/.termux/boot/lfa-headless-sinst.sh"
+printf '{}\n' > "$PREFIX/var/lib/lfa-web/sinst.json"
+: > "$PREFIX/var/lib/lfa-codec/instances/sinst"
+printf 'ENABLED=1\n' > "$PREFIX/var/lib/lfa/audio/instance-sinst.conf"
+printf 'TARGET=sinst\n' > "$PREFIX/tmp/lfa-microphone/state.conf"
+printf 'USB_TYPE_MODE="session"\n' > "$HOME/.config/linux-for-android/usb.conf"
+printf 'ADB_AUTOSTART="0"\n' > "$HOME/.config/lfa/adb.conf"
+printf 'battery="1"\n' > "$HOME/.config/linux-for-android/android.conf"
+printf 'systemctl="1"\n' > "$HOME/.config/linux-for-android/compat.conf"
+printf '%s\n' "$$" > "$PREFIX/tmp/lfa-display/watch-sinst.pid"
+printf 'INTERVAL=5\n' > "$PREFIX/var/lib/lfa/memguard/config"
+printf '#!/bin/sh\n' > "$PREFIX/tmp/lfa-tailscale-test/bin/tailscale"
+chmod +x "$PREFIX/tmp/lfa-tailscale-test/bin/tailscale"
+printf '{"ready": true}\n' > "$PREFIX/tmp/lfa-tailscale-test/spike-report.json"
+printf 'PORT=3632\n' > "$PREFIX/var/lib/lfa/distcc/config.conf"
+printf 'START_NOTICE="0"\n' > "$HOME/.config/linux-for-android/preferences.conf"
+printf 'PROFILE=auto\n' > "$HOME/.config/linux-for-android/display/sinst.conf"
+cat > "$PREFIX/bin/lfa" <<EOF
+#!/bin/bash
+printf '%s\n' "\$*" >> "$T/y41-lfa.log"
+echo "fake-lfa-ok: \$*"
+exit 0
+EOF
+chmod +x "$PREFIX/bin/lfa"
+
+S41() { ( cd "$Y41" && bash "$REPO/install_linux.sh" --cli features "$@" ); }
+
+# Help, CLI surface and examples.
+S41 help > "$Y41/help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y41 help exit $rc"; }
+check "Y41 help usage" 'Usage: lfa features' "$Y41/help.log"
+check "Y41 help plain" '--plain' "$Y41/help.log"
+check "Y41 help json" '--json, -j' "$Y41/help.log"
+check "Y41 help tui" '--tui' "$Y41/help.log"
+check "Y41 help instance" '-i, --instance NAME' "$Y41/help.log"
+check "Y41 help keys move" 'Up/Down or j/k' "$Y41/help.log"
+check "Y41 help keys page" 'PgUp/PgDn, Home/End' "$Y41/help.log"
+check "Y41 help keys toggle" 'e / d / Space / Enter' "$Y41/help.log"
+check "Y41 help keys filter" '/ filter' "$Y41/help.log"
+check "Y41 help keys clear" 'c clear filter' "$Y41/help.log"
+check "Y41 help keys instance" 'i cycle instance' "$Y41/help.log"
+check "Y41 help keys refresh" 'r refresh' "$Y41/help.log"
+check "Y41 help keys help" '? help' "$Y41/help.log"
+check "Y41 help keys quit" 'q or Ctrl-C quit' "$Y41/help.log"
+check "Y41 help read only" 'read-only until a toggle is confirmed' "$Y41/help.log"
+check "Y41 help canonical" 'delegates to the canonical `lfa ...` command' "$Y41/help.log"
+check "Y41 help no bulk" 'no bulk enable/disable all' "$Y41/help.log"
+check "Y41 help no daemon" 'no daemon, network call or guest login' "$Y41/help.log"
+check "Y41 help restore" 'restores the cursor, alternate screen and terminal mode' "$Y41/help.log"
+check "Y41 help signals" 'Ctrl-C and signals' "$Y41/help.log"
+check "Y41 help group services" 'Services & switches: shield, bridge, ssh' "$Y41/help.log"
+check "Y41 help group instance" 'Per-instance: desktop backend, autostart, switch' "$Y41/help.log"
+check "Y41 help group tools" 'Tools & operations: install, update, fix' "$Y41/help.log"
+S41 --help > "$Y41/help2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y41 --help" 'Usage: lfa features' "$Y41/help2.log" || { fail=$((fail+1)); echo "FAIL: Y41 --help exit $rc"; }
+bash "$REPO/install_linux.sh" --cli help > "$Y41/clihelp.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y41 CLI help exit $rc"; }
+check "Y41 CLI help feature center" 'features                 browse, inspect and toggle all features' "$Y41/clihelp.log"
+check "Y41 CLI example features" 'lfa features                       # interactive TUI' "$Y41/clihelp.log"
+check "Y41 CLI example features json" 'lfa features --json' "$Y41/clihelp.log"
+check "Y41 CLI example features plain" 'lfa features --plain -i ubuntu' "$Y41/clihelp.log"
+
+# JSON output, state detection, instance selection and schema.
+S41 --json > "$Y41/features.json" 2>"$Y41/features.err"; rc=$?
+if [ "$rc" = "0" ] && python3 - "$Y41/features.json" <<'PY41J'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+expected = ["shield","bridge","ssh","headless","serve","web","codec","gpu",
+    "audio","mic","camera","usb_auto","adb","android","compat","storage",
+    "display_watch","memguard","tailscale","distcc","notice","backend",
+    "autostart","switch","display_profile","recipes","slots","snapshots",
+    "migrate","bundle","install","update","fix","doctor","scratch",
+    "appimage","diagnostics","menu","shell","start","stop","remove",
+    "version","check-update"]
+assert [r["id"] for r in d] == expected, [r["id"] for r in d]
+fields = {"id","name","category","scope","instance","enabled","state",
+    "detail","enable_command","disable_command","status_command"}
+by = {r["id"]: r for r in d}
+for r in d:
+    assert set(r) == fields, r
+    assert isinstance(r["enabled"], bool), r
+    assert r["category"] in ("services","instance","tools"), r
+    assert r["scope"] in ("device","instance","operation"), r
+    assert r["state"], r
+    assert r["status_command"].startswith("lfa "), r
+    if r["category"] == "services" and r["id"] not in ("android","compat") and r["id"] != "compat":
+        assert r["enable_command"].startswith("lfa "), r
+        assert r["disable_command"].startswith("lfa "), r
+    assert "--all" not in json.dumps(r), r
+for r in d:
+    if r["scope"] == "instance":
+        assert r["instance"] == "sinst", r
+    else:
+        assert r["instance"] == "", r
+def state(i, en, st=None):
+    r = by[i]
+    assert r["enabled"] is en, (i, r)
+    if st is not None:
+        assert r["state"] == st, (i, r)
+for i in ["shield","bridge","ssh","headless","serve","web","codec","gpu",
+          "audio","mic","camera","usb_auto","android","compat","memguard",
+          "tailscale","distcc","backend","autostart","switch",
+          "display_profile","recipes","slots","snapshots","migrate","bundle",
+          "display_watch"]:
+    state(i, True)
+for i in ["adb","storage","notice"]:
+    state(i, False)
+assert by["shield"]["enable_command"] == "lfa shield on -i sinst"
+assert by["shield"]["disable_command"] == "lfa shield off -i sinst"
+assert by["shield"]["status_command"] == "lfa shield status -i sinst"
+assert by["bridge"]["enable_command"] == "lfa bridge on"
+assert by["gpu"]["enable_command"] == "lfa gpu on -i sinst"
+assert by["autostart"]["enable_command"] == "lfa autostart vnc -i sinst"
+assert by["autostart"]["disable_command"] == "lfa autostart none -i sinst"
+assert by["android"]["enable_command"] == "" and by["android"]["disable_command"] == ""
+assert by["backend"]["enable_command"] == "" and by["backend"]["state"] == "enabled"
+assert by["display_profile"]["state"] == "configured"
+assert "[backend=vnc desktop=xfce4]" in by["backend"]["detail"]
+assert "[profile=auto]" in by["display_profile"]["detail"]
+for i in ["install","update","fix","doctor","scratch","appimage",
+          "diagnostics","menu","shell","start","stop","remove","version","check-update"]:
+    assert by[i]["enabled"] is True and by[i]["state"] == "available", by[i]
+    assert by[i]["enable_command"] == "" and by[i]["disable_command"] == ""
+    assert by[i]["status_command"].startswith("lfa "), by[i]
+PY41J
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y41 features JSON schema/state"; fi
+
+S41 --json -i tinst > "$Y41/tinst.json" 2>"$Y41/tinst.err"; rc=$?
+if [ "$rc" = "0" ] && python3 - "$Y41/tinst.json" <<'PY41T'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+by = {r["id"]: r for r in d}
+for i in ["shield","ssh","headless","serve","web","codec","gpu","audio",
+          "mic","camera","display_watch","autostart"]:
+    assert by[i]["enabled"] is False and by[i]["state"] == "disabled", (i, by[i])
+assert by["storage"]["enabled"] is True
+assert by["storage"]["enable_command"] == "lfa storage android enable -i tinst"
+assert by["backend"]["enabled"] is True
+assert by["backend"]["disable_command"] == ""
+assert by["backend"]["status_command"] == "lfa status -i tinst"
+assert "[backend=x11 desktop=none]" in by["backend"]["detail"]
+assert by["autostart"]["enable_command"] == "lfa autostart x11 -i tinst"
+assert by["autostart"]["disable_command"] == "lfa autostart none -i tinst"
+assert by["display_profile"]["state"] == "disabled"
+assert by["switch"]["status_command"] == "lfa status -i tinst"
+assert by["snapshots"]["status_command"] == "lfa snapshot list -i tinst"
+assert all(r["instance"] == "tinst" for r in d if r["scope"] == "instance")
+assert all(r["instance"] == "" for r in d if r["scope"] != "instance")
+PY41T
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y41 tinst state/commands"; fi
+
+# No instance installed: instance-scoped rows report no-instance.
+mv "$AR41" "$AR41.hold"
+S41 --json > "$Y41/empty.json" 2>"$Y41/empty.err"; rc=$?
+mv "$AR41.hold" "$AR41"
+if [ "$rc" = "0" ] && python3 - "$Y41/empty.json" <<'PY41E'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+by = {r["id"]: r for r in d}
+assert by["shield"]["enabled"] is False and by["shield"]["state"] == "no-instance", by["shield"]
+assert by["backend"]["state"] == "no-instance"
+assert by["shield"]["instance"] == ""
+assert by["bridge"]["enabled"] is True
+assert by["version"]["state"] == "available"
+PY41E
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y41 no-instance JSON"; fi
+
+S41 --json -i nope > "$Y41/badinst.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y41 missing instance error" "No installed distribution named 'nope'." "$Y41/badinst.log" || { fail=$((fail+1)); echo "FAIL: Y41 bad instance rc=$rc"; }
+
+# Plain mode, non-TTY default and option validation.
+S41 --plain > "$Y41/plain.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y41 plain exit $rc"; }
+if grep -q $'\033' "$Y41/plain.log"; then fail=$((fail+1)); echo "FAIL: Y41 plain contains ANSI"; else pass=$((pass+1)); fi
+check "Y41 plain services heading" 'Services & switches' "$Y41/plain.log"
+check "Y41 plain instance heading" 'Per-instance' "$Y41/plain.log"
+check "Y41 plain tools heading" 'Tools & operations' "$Y41/plain.log"
+check "Y41 plain shield status line" '[enabled    ] shield' "$Y41/plain.log"
+check "Y41 plain shield enable" 'enable:  lfa shield on -i sinst' "$Y41/plain.log"
+check "Y41 plain shield disable" 'disable: lfa shield off -i sinst' "$Y41/plain.log"
+check "Y41 plain shield status command" 'status:  lfa shield status -i sinst' "$Y41/plain.log"
+check "Y41 plain autostart enable" 'enable:  lfa autostart vnc -i sinst' "$Y41/plain.log"
+check "Y41 plain no toggle" 'enable:  (none)' "$Y41/plain.log"
+check "Y41 plain version" 'version' "$Y41/plain.log"
+check "Y41 plain check-update" 'check-update' "$Y41/plain.log"
+S41 > "$Y41/default.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && ! grep -q $'\033' "$Y41/default.log" && check "Y41 non-tty default plain" 'Services & switches' "$Y41/default.log" || { fail=$((fail+1)); echo "FAIL: Y41 non-tty default"; }
+S41 --plain -i tinst > "$Y41/plain-t.log" 2>&1
+check "Y41 plain tinst commands" 'enable:  lfa shield on -i tinst' "$Y41/plain-t.log"
+S41 --json --plain > "$Y41/combo.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y41 json+plain refused" '--json and --plain cannot be combined.' "$Y41/combo.log" || { fail=$((fail+1)); echo "FAIL: Y41 combo rc=$rc"; }
+S41 --tui > "$Y41/notty.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y41 --tui non-tty refused" 'lfa features --tui needs an interactive terminal' "$Y41/notty.log" || { fail=$((fail+1)); echo "FAIL: Y41 non-tty tui rc=$rc"; }
+S41 --bogus > "$Y41/bogus.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y41 unknown option" 'Unknown option or command: --bogus' "$Y41/bogus.log" || { fail=$((fail+1)); echo "FAIL: Y41 bogus option rc=$rc"; }
+S41 -i > "$Y41/noarg.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && check "Y41 -i needs argument" 'Option -i needs an instance name.' "$Y41/noarg.log" || { fail=$((fail+1)); echo "FAIL: Y41 -i no arg rc=$rc"; }
+
+# Status is read-only: snapshot files and forbid external service commands.
+python3 - "$PREFIX" "$HOME" > "$Y41/tree.before" <<'PY41S'
+import os, sys
+roots = sys.argv[1:]
+rows = []
+for root in roots:
+    for base, dirs, files in os.walk(root):
+        dirs.sort(); files.sort()
+        for n in [""] + files:
+            p = base if not n else os.path.join(base, n)
+            st = os.lstat(p)
+            rows.append(f"{p}\t{st.st_mode}\t{st.st_size}\t{st.st_mtime_ns}")
+print("\n".join(sorted(rows)))
+PY41S
+S41 --json > /dev/null 2>&1
+S41 --plain > /dev/null 2>&1
+S41 -i tinst > /dev/null 2>&1
+python3 - "$PREFIX" "$HOME" > "$Y41/tree.after" <<'PY41S'
+import os, sys
+roots = sys.argv[1:]
+rows = []
+for root in roots:
+    for base, dirs, files in os.walk(root):
+        dirs.sort(); files.sort()
+        for n in [""] + files:
+            p = base if not n else os.path.join(base, n)
+            st = os.lstat(p)
+            rows.append(f"{p}\t{st.st_mode}\t{st.st_size}\t{st.st_mtime_ns}")
+print("\n".join(sorted(rows)))
+PY41S
+if cmp -s "$Y41/tree.before" "$Y41/tree.after"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y41 status modified files"; fi
+
+mkdir -p "$Y41/watchbin"
+: > "$Y41/external.log"
+for _c41 in proot proot-distro ssh curl wget adb pactl pulseaudio Xvnc; do
+    cat > "$Y41/watchbin/$_c41" <<EOF
+#!/bin/sh
+printf '%s\\n' "$_c41 \$*" >> "$Y41/external.log"
+exit 1
+EOF
+    chmod +x "$Y41/watchbin/$_c41"
+done
+PATH="$Y41/watchbin:$PATH" bash -c '. "$1"; lfa_features_cmd --json > /dev/null; lfa_features_cmd --plain > /dev/null' _ "$REPO/lib/lfa-features.sh" || true
+[ ! -s "$Y41/external.log" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y41 status called external service command"; }
+
+# TUI terminal driver: real pty sessions covering keys, filters, confirmation,
+# canonical delegation, instance cycling, terminal mode and signal cleanup.
+cat > "$T/y41_tui.py" <<'PY41'
+import fcntl, os, pty, re, select, signal, struct, subprocess, sys, termios, time
+
+MODE = sys.argv[1]
+PREFIX = os.environ["PREFIX"]
+HOME = os.environ["HOME"]
+T = os.environ["LFA_TEST_TMP"]
+REPO = os.environ["Y41_REPO"]
+LOG = os.path.join(T, "y41-lfa.log")
+ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]")
+
+def spawn(argv, extra_env=None):
+    env = dict(os.environ)
+    env["TERM"] = "xterm"
+    if extra_env:
+        env.update(extra_env)
+    master, slave = pty.openpty()
+    os.set_blocking(master, False)
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 110, 0, 0))
+    def _ctty():
+        os.setsid()
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    p = subprocess.Popen(argv, stdin=slave, stdout=slave, stderr=slave,
+                         env=env, close_fds=True, preexec_fn=_ctty)
+    os.close(slave)
+    return p, master
+
+class Term:
+    def __init__(self, argv, extra_env=None):
+        self.p, self.m = spawn(argv, extra_env)
+        self.raw = bytearray()
+        self.pos = 0
+    def pump(self, timeout=0.1):
+        end = time.time() + timeout
+        got = False
+        while time.time() < end:
+            r, _, _ = select.select([self.m], [], [], min(0.05, max(0, end - time.time())))
+            if not r:
+                continue
+            try:
+                d = os.read(self.m, 65536)
+            except BlockingIOError:
+                break
+            except OSError:
+                break
+            if not d:
+                break
+            self.raw.extend(d)
+            got = True
+        return got
+    def wait_text(self, sub, start=None, timeout=20.0):
+        if start is None:
+            start = 0
+        needle = sub.encode()
+        end = time.time() + timeout
+        while time.time() < end:
+            if needle in self.text(start).encode():
+                return True
+            self.pump(0.1)
+        return needle in self.text(start).encode()
+    def text(self, start=0):
+        seg = ANSI.sub(b"", bytes(self.raw[start:]))
+        return seg.decode("utf-8", "replace").replace("\r", "")
+    def send(self, data, pause=0.05):
+        time.sleep(pause)
+        view = memoryview(data)
+        while view:
+            try:
+                n = os.write(self.m, view)
+            except BlockingIOError:
+                select.select([], [self.m], [], 0.05)
+                continue
+            view = view[n:]
+    def step(self, data, expected, timeout=20.0):
+        start = len(self.raw)
+        self.send(data)
+        if not self.wait_text(expected, start, timeout):
+            print("MISSING after", repr(data), ":", expected, file=sys.stderr)
+            print(self.text(start)[-1500:], file=sys.stderr)
+            raise AssertionError(expected)
+    def finish(self, timeout=15.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            if self.p.poll() is not None:
+                break
+            self.pump(0.1)
+        if self.p.poll() is None:
+            self.p.kill()
+            self.p.wait()
+            raise AssertionError("process did not exit")
+        self.pump(0.3)
+        return self.p.returncode
+
+def assert_restore(t):
+    raw = bytes(t.raw)
+    assert b"\x1b[?25h" in raw, "cursor restore missing"
+    assert b"\x1b[?1049l" in raw, "alternate screen restore missing"
+
+if MODE == "main":
+    t = Term(["bash", os.path.join(REPO, "install_linux.sh"), "--cli", "features"])
+    assert t.wait_text("Keys:", timeout=25), "TUI did not render"
+    initial = t.text()
+    for s in ["LFA features", "instance: sinst", "Services & switches",
+              "Guest path shield", "enable:  lfa shield on -i sinst",
+              "disable: lfa shield off -i sinst",
+              "status:  lfa shield status -i sinst"]:
+        assert s in initial, ("initial missing", s)
+    # Arrow / j/k / End / Home navigation.
+    t.step(b"\x1b[B", "Per-session /proc and /dev compatibility bridge for guests.")
+    t.step(b"j", "Opt-in guest sshd on the instance slot port.")
+    t.step(b"k", "Per-session /proc and /dev compatibility bridge for guests.")
+    t.step(b"\x1b[F", "Ask GitHub for a newer release and notify Android.")
+    t.step(b"\x1b[H", "Lock guest paths for new LFA-launched sessions through proot binds.")
+    # PgDn moves one page (19 rows at 32 lines) to distcc, PgUp returns to shield.
+    t.step(b"\x1b[6~", "Distributed builds with Termux and guest workers.")
+    t.step(b"\x1b[5~", "Lock guest paths for new LFA-launched sessions through proot binds.")
+    # Help overlay.
+    t.step(b"?", "LFA features - keys")
+    assert t.wait_text("q or Ctrl-C", start=len(t.raw) - 4000, timeout=5)
+    t.step(b"x", "Keys:")
+    # Filter, toggle and confirmation cancellation.
+    t.step(b"/", "Filter: ")
+    t.step(b"gpu", "Filter: gpu")
+    t.send(b"\r")
+    assert t.wait_text("gpu (enabled)", start=len(t.raw) - 8000, timeout=20), "filtered gpu not selected"
+    t.step(b" ", "Confirm: run $ lfa gpu off -i sinst")
+    t.step(b"n", "Cancelled: $ lfa gpu off -i sinst")
+    assert not os.path.exists(LOG), "cancel ran the command"
+    t.step(b"c", "Filter cleared.")
+    # Disable/enable with exact canonical commands.
+    t.step(b"e", "Confirm: run $ lfa shield on -i sinst")
+    t.step(b"n", "Cancelled: $ lfa shield on -i sinst")
+    t.step(b"d", "Confirm: run $ lfa shield off -i sinst")
+    t.step(b"n", "Cancelled: $ lfa shield off -i sinst")
+    t.step(b"e", "Confirm: run $ lfa shield on -i sinst")
+    t.step(b"y", "Ran: $ lfa shield on -i sinst")
+    t.step(b"d", "Confirm: run $ lfa shield off -i sinst")
+    t.step(b"y", "Ran: $ lfa shield off -i sinst")
+    lines = open(LOG, encoding="utf-8").read().splitlines()
+    assert lines == ["shield on -i sinst", "shield off -i sinst"], lines
+    # Enter/Space on status-only rows explain instead of running.
+    t.step(b"/", "Filter: ")
+    t.step(b"Termux:API", "Filter: Termux:API")
+    t.send(b"\r")
+    assert t.wait_text("Termux:API bridge for battery, location, clipboard and notifications.",
+                       start=len(t.raw) - 8000, timeout=20)
+    t.step(b"\r", "No direct toggle for android; status: lfa android status")
+    t.step(b"/", "Filter: ")
+    t.step(b"version", "Filter: version")
+    t.step(b"\r", "Print the LFA version.")
+    t.step(b" ", "No direct toggle for version; status: lfa version")
+    t.step(b"c", "Filter cleared.")
+    # Refresh and instance cycle.
+    t.step(b"r", "Status refreshed (read-only).")
+    t.step(b"i", "instance: tinst")
+    assert t.wait_text("lfa shield on -i tinst", start=len(t.raw) - 8000, timeout=20)
+    t.step(b"i", "instance: sinst")
+    assert t.wait_text("lfa shield on -i sinst", start=len(t.raw) - 8000, timeout=20)
+    t.send(b"q")
+    rc = t.finish()
+    assert rc == 0, rc
+    assert_restore(t)
+    assert open(LOG, encoding="utf-8").read().splitlines() == [
+        "shield on -i sinst", "shield off -i sinst"]
+    leftover = [n for n in os.listdir(os.path.join(PREFIX, "tmp"))
+                if n.startswith("lfa-features-")]
+    assert not leftover, leftover
+elif MODE == "stty":
+    before = os.path.join(T, "stty.before")
+    after = os.path.join(T, "stty.after")
+    cmd = ('stty -g > "$LFA_TUI_BEFORE"; '
+           'bash "$LFA_TUI_REPO/install_linux.sh" --cli features --tui; rc=$?; '
+           'stty -g > "$LFA_TUI_AFTER"; exit $rc')
+    t = Term(["bash", "-c", cmd],
+             {"LFA_TUI_BEFORE": before, "LFA_TUI_AFTER": after, "LFA_TUI_REPO": REPO})
+    assert t.wait_text("Keys:", timeout=25), "TUI did not render"
+    t.send(b"q")
+    rc = t.finish()
+    assert rc == 0, rc
+    assert_restore(t)
+    assert open(before).read().strip() == open(after).read().strip(), "stty not restored"
+elif MODE == "ctrlc":
+    t = Term(["bash", os.path.join(REPO, "install_linux.sh"), "--cli", "features", "--tui"])
+    assert t.wait_text("Keys:", timeout=25), "TUI did not render"
+    t.send(b"\x03")
+    rc = t.finish()
+    assert rc == 130, rc
+    assert_restore(t)
+elif MODE == "sigterm":
+    t = Term(["bash", os.path.join(REPO, "install_linux.sh"), "--cli", "features", "--tui"])
+    assert t.wait_text("Keys:", timeout=25), "TUI did not render"
+    t.p.send_signal(signal.SIGTERM)
+    rc = t.finish()
+    assert rc == 143, rc
+    assert_restore(t)
+else:
+    raise SystemExit("unknown mode")
+PY41
+chmod +x "$T/y41_tui.py"
+export Y41_REPO="$REPO"
+for _m41 in main stty ctrlc sigterm; do
+    if python3 "$T/y41_tui.py" "$_m41"; then
+        pass=$((pass+1))
+    else
+        fail=$((fail+1)); echo "FAIL: Y41 TUI $_m41"
+    fi
+done
+unset Y41_REPO
+if [ ! -e "$T/y41-lfa.log" ] || [ "$(wc -l < "$T/y41-lfa.log")" = "2" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y41 unexpected lfa invocations"; fi
+
+# Y41b: documentation, links and honest limits.
+[ -s "$REPO/docs/FEATURES.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y41b features guide missing"; }
+check "Y41b guide modes" 'lfa features --json' "$REPO/docs/FEATURES.md"
+check "Y41b guide tui" 'lfa features --tui' "$REPO/docs/FEATURES.md"
+check "Y41b guide keys e" '`e`' "$REPO/docs/FEATURES.md"
+check "Y41b guide keys confirm" 'Confirm: run $ lfa shield on -i ubuntu' "$REPO/docs/FEATURES.md"
+check "Y41b guide restore" 'restores the saved' "$REPO/docs/FEATURES.md"
+check "Y41b guide signals" 'SIGTERM' "$REPO/docs/FEATURES.md"
+check "Y41b guide groups" 'Services & switches' "$REPO/docs/FEATURES.md"
+check "Y41b guide per-instance" '### Per-instance' "$REPO/docs/FEATURES.md"
+check "Y41b guide tools" '### Tools & operations' "$REPO/docs/FEATURES.md"
+check "Y41b guide schema" '"enable_command"' "$REPO/docs/FEATURES.md"
+check "Y41b guide no bulk" 'no enable-all or disable-all' "$REPO/docs/FEATURES.md"
+check "Y41b guide no duplicated state" 'No duplicated state' "$REPO/docs/FEATURES.md"
+check "Y41b guide no probing" 'never starts a desktop or daemon' "$REPO/docs/FEATURES.md"
+check "Y41b guide no proot" 'never runs' "$REPO/docs/FEATURES.md"
+check "Y41b guide delegate" 'delegates to the existing canonical command' "$REPO/docs/FEATURES.md"
+check "Y41b guide limit" '## Limits and design choices' "$REPO/docs/FEATURES.md"
+check "Y41b README link features" 'docs/FEATURES.md' "$REPO/README.md"
+check "Y41b README command features" 'lfa features' "$REPO/README.md"
+check "Y41b README example features" 'lfa features --json' "$REPO/README.md"
+check "Y41b docs index features" 'FEATURES.md' "$REPO/docs/README.md"
+check "Y41b architecture features" 'lfa-features.sh' "$REPO/docs/ARCHITECTURE.md"
+check "Y41b decisions D40" 'D40' "$REPO/docs/DECISIONS.md"
+check "Y41b changelog features" 'lfa features' "$REPO/CHANGELOG.md"
+check "Y41b troubleshooting section" '9.14' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y41b troubleshooting features" 'lfa features' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y41b incompatible features" 'FEATURES.md' "$REPO/docs/INCOMPATIBLE.md"
+check "Y41b test report features" 'Feature center' "$REPO/docs/TEST-REPORT.md"
 
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }

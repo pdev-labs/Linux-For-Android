@@ -223,6 +223,17 @@ refused, and `lfa remove` deletes the instance's policy file. Changes apply to
 new sessions only, and direct `proot-distro login` outside LFA receives no
 flags.
 
+`lib/lfa-features.sh` implements the read-only feature center. Its catalog
+groups services/switches, per-instance features and tools/operations; state
+evaluators read the owning modules' local files without starting a daemon,
+opening a network connection, logging into a guest or running proot. The
+interactive TUI uses ANSI screen control and raw `read` keys, confirms the
+exact canonical `lfa ...` command before running it through `lfa` with an
+argv array (no eval), and a cleanup trap restores saved stty settings, the
+cursor and the alternate screen on normal exit, Ctrl-C and signals;
+`--plain`/`--json` are ANSI-free script outputs, and there is no bulk toggle
+or duplicate feature state.
+
 `lib/lfa-microphone.sh` is the Android microphone bridge. The live path
 runs `scrcpy --no-video --audio-source=mic --no-playback --require-audio`
 over a paired adb serial, records Matroska audio to a FIFO under

@@ -183,6 +183,13 @@ if [ -f "$LFA_DIR/lib/lfa-shield.sh" ]; then
     . "$LFA_DIR/lib/lfa-shield.sh"
 fi
 
+# Feature center (`lfa features`). Definitions only; status reads local state
+# files without running services, and toggles delegate to canonical commands.
+if [ -f "$LFA_DIR/lib/lfa-features.sh" ]; then
+    # shellcheck source=lib/lfa-features.sh
+    . "$LFA_DIR/lib/lfa-features.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1727,6 +1734,7 @@ Usage: lfa <command> [options]
   doctor (doc)             diagnose/repair an instance (--json/--fix/--dry-run)
   recipe                   declarative environment recipes: list/show/apply/export
   shield                   lock guest files/folders (add/remove/status/on/off)
+  features                 browse, inspect and toggle all features (TUI/plain/JSON)
   backup (bk)              create a backup
   restore (rs)             restore a backup
   remove (rm)              delete a distro
@@ -1878,6 +1886,9 @@ Examples:
   lfa shield status -i ubuntu --json
   lfa shield off -i ubuntu
   lfa shield remove /home/user/Private -i ubuntu
+  lfa features                       # interactive TUI in a terminal
+  lfa features --plain -i ubuntu
+  lfa features --json
   lfa tailscale spike
   lfa tailscale status
   lfa tailscale serve --bg http://127.0.0.1:8080
@@ -7684,6 +7695,7 @@ lfa_cli() {
             recipe|recipes) lfa_recipe_usage ;;
             doctor) lfa_doctor_usage ;;
             shield) lfa_shield_usage ;;
+            features) lfa_features_usage ;;
             tailscale) lfa_tailscale_usage ;;
             *) lfa_cli_usage ;;
         esac
@@ -7847,6 +7859,7 @@ lfa_cli() {
         serve) lfa_serve_cmd "$@" ;;
         recipe|recipes) lfa_recipe_cmd "$@" ;;
         shield) lfa_shield_cmd "$@" ;;
+        features) lfa_features_cmd "$@" ;;
         tailscale) lfa_tailscale_cmd "$@" ;;
         appimage|app) lfa_cli_appimage "$@" ;;
         storage) lfa_cli_storage "$@" ;;
@@ -10275,6 +10288,10 @@ EOF
     if [ -f "$LFA_DIR/lib/lfa-shield.sh" ]; then
         cp -f "$LFA_DIR/lib/lfa-shield.sh" "$PREFIX/bin/lfa-shield.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-shield.sh" 2>/dev/null || true
+    fi
+    if [ -f "$LFA_DIR/lib/lfa-features.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-features.sh" "$PREFIX/bin/lfa-features.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-features.sh" 2>/dev/null || true
     fi
     for _lfa_arch in aarch64 x86_64 arm; do
         for _lfa_kind in "copyup-$_lfa_arch-glibc.so" "clone-$_lfa_arch-bionic"; do

@@ -2121,6 +2121,29 @@ unreadable, check the policy file mode (`0600`) under
 `lfa shield off -i NAME` keeps the saved list but accepts every path again;
 `lfa remove PATH` deletes one entry. See [SHIELD.md](SHIELD.md).
 
+### 9.14 `features` TUI, status or toggles behave unexpectedly
+
+Symptom: `lfa features` prints a list instead of the TUI, shows a feature as
+disabled/enabled when you expect the opposite, refuses to toggle, or exits
+without restoring the terminal.
+
+`lfa features` opens the TUI only when stdin and stdout are both terminals;
+pipes and scripts get `--plain` (use `--tui` explicitly to require a
+terminal). Pass `-i NAME` or press `i` to choose the per-instance target;
+without one the first installed instance is used, and rows show
+`no-instance` when none are installed. Status is file-based and read-only:
+no daemon, network call or guest login runs, so live processes can differ
+from saved state (use the feature's own status command, such as
+`lfa memguard status` or `lfa display watch status`). Shared headless/serve
+hooks mean `serve enable --no-ssh` can appear disabled; multi-capability
+features (`android`, `compat`) and operations have no direct toggle and say
+so. Press `r` to refresh, `c` to clear a filter, and answer `y` to the exact
+`$ lfa ...` confirmation; cancelled prompts change nothing.
+`lfa features --json` lists `state`, commands and instance for scripts. The
+TUI restores the cursor, alternate screen and stty settings on `q`, Ctrl-C
+and signals; if a terminal was left odd after an untrappable kill such as
+SIGKILL, run `reset` or `stty sane`. See [FEATURES.md](FEATURES.md).
+
 ## 10. Performance and Android limits
 
 ### 10.1 Everything is slow

@@ -15,6 +15,14 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- `lfa features` (`lib/lfa-features.sh`) adds a read-only feature center with
+  an interactive TUI on terminals, `--plain` and `--json` output,
+  per-instance targeting (`-i` or `i`) and confirmed canonical enable/disable
+  toggles (`e`/`d`/Space/Enter, filter, help, refresh, instance cycle, quit).
+  Status reads local state files only (no daemon, network call or guest
+  login), there is no duplicated state or bulk enable/disable all, and the
+  TUI restores stty settings, cursor and alternate screen on normal exit,
+  Ctrl-C and signals. See [docs/FEATURES.md](docs/FEATURES.md).
 - `lfa shield` (`lib/lfa-shield.sh`) adds guest-only path locks for new
   LFA-launched sessions: `add`/`enable PATH`, `remove`/`disable PATH`,
   read-only `status`/`list`, `on`/`off`, `--json`, `--dry-run` and `--force`

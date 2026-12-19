@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `3761` checks with 0 failures. The same suite runs on the
+> The test suite runs `3861` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -525,6 +525,16 @@ as experimental only.
   direct `proot-distro login` outside LFA does not receive the flags. It is a
   guest-only access guard, not encryption or protection from Termux itself.
   See [docs/SHIELD.md](docs/SHIELD.md).
+- `lfa features` opens a read-only feature center for every LFA service,
+  switch, per-instance feature and tool. In a terminal the default is an
+  interactive TUI (`Up`/`Down` or `j`/`k`, PgUp/PgDn, Home/End, `e`/`d`,
+  Space/Enter, `/` filter, `c` clear, `i` cycle instance, `r` refresh, `?`
+  help, `q` quit); piped output is `--plain`, and `--json` emits a stable
+  array. Status reads local state files only (no daemon, network call or
+  guest login); confirmed toggles delegate to the canonical `lfa ...`
+  command and there is no bulk enable/disable all. The TUI restores the
+  terminal, cursor and alternate screen on every exit path. See
+  [docs/FEATURES.md](docs/FEATURES.md).
 - `lfa tailscale` is a temporary-only Tailscale userspace spike under
   `$PREFIX/tmp/lfa-tailscale-test`: `spike` downloads the Termux/Android build
   (`bropines/tailscale-termux-cli` release binaries), verifies both against
@@ -679,6 +689,7 @@ repair action keep the original apt/dpkg repair behavior.
 | `lfa doctor` (`doc`) | self-healing diagnostics: read-only checks, `--fix` safe repairs, `--yes` destructive snap cleanup, `--dry-run`, `--json` |
 | `lfa recipe` | declarative `lfa-recipe-v1` environments: `list`, `show`, `validate`, `apply` (`--dry-run`, `--allow-hooks`), `export` |
 | `lfa shield` | guest-only path locks for new LFA sessions: `add`/`enable`, `remove`/`disable`, `status`, `list`, `on`, `off`, `--json`, `--dry-run`, `--force` hard-link override |
+| `lfa features` | feature center for all services, per-instance features and tools: TUI by default on a TTY, `--plain`, `--json`, `--tui`, `-i NAME`; read-only status and confirmed canonical toggles |
 | `lfa backup` (`bk`) | write `~/<instance>-backup.tar.gz` |
 | `lfa restore` (`rs`) | restore a backup file |
 | `lfa remove` (`rm`) | delete a distribution (`-y` skips the question) |
@@ -788,6 +799,9 @@ lfa shield add "/sdcard/My Documents/Taxes" -i ubuntu
 lfa shield status -i ubuntu --json
 lfa shield off -i ubuntu
 lfa shield remove /home/user/Private -i ubuntu
+lfa features
+lfa features --plain -i ubuntu
+lfa features --json
 lfa tailscale spike
 lfa tailscale status
 lfa tailscale serve --bg http://127.0.0.1:8080
@@ -2682,7 +2696,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=3761 FAIL=0
+./tests/test-all.sh   # expect: PASS=3861 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

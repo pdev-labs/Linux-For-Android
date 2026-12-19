@@ -985,3 +985,36 @@ remain reachable (hence the `--force` requirement), and user-created symlinks
 are resolved at add time. Internal helper symlinks reveal a locked path name
 to the guest when it contains spaces/`:`; the fallback mask file is weaker
 than the system file; status busy detection scans `/proc` and is advisory.
+
+
+## D40: Feature center is a read-only catalog that delegates toggles
+
+Decision: `lfa features` (`lib/lfa-features.sh`) exposes one catalog of
+services/switches, per-instance features and tools/operations. Status
+evaluators read the state files owned by each module (shield policy, boot
+hooks, config files, tiny state markers) and never start a daemon, perform a
+network request, write state, log into a guest or invoke `proot`. Plain
+output is ANSI-free, `--json` emits one array with stable fields
+(`id`, `name`, `category`, `scope`, `instance`, `enabled`, `state`, `detail`,
+`enable_command`, `disable_command`, `status_command`), and a TTY default
+opens an ANSI TUI with grouped rows, status badges, selection details and a
+command footer. The TUI confirms the exact canonical `lfa ...` command, then
+runs it through `lfa` with an argv array (no eval); it has no bulk toggle.
+Per-instance rows use `-i NAME` or the TUI `i` cycle (defaulting to the first
+installed instance) and report `no-instance` honestly. A cleanup trap
+restores saved stty settings, cursor and alternate screen on normal exit,
+Ctrl-C and signals.
+
+Why: a single discoverable overview makes the growing command set usable
+without duplicating each feature's state machine or inventing a settings
+daemon. Delegating every change to the existing command keeps permissions,
+confirmations, hard-link rules and module ownership single-sourced; reading
+files only keeps status fast, safe and usable over ssh without starting
+services or touching active desktops.
+
+Cost: file-based status is a snapshot and can be stale relative to live
+processes or stale PID files; multi-capability features (`android`, `compat`)
+and operation rows are status-only rather than toggles; shared headless/serve
+boot hooks can make serve detection conservative; toggling a switch such as
+shield only affects new sessions by that feature's own rules; the TUI needs a
+real terminal and cannot restore an untrappable SIGKILL.
