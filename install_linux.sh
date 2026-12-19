@@ -197,6 +197,12 @@ if [ -f "$LFA_DIR/lib/lfa-containers.sh" ]; then
     . "$LFA_DIR/lib/lfa-containers.sh"
 fi
 
+# Cross-distro file sharing (`lfa share`). Definitions only.
+if [ -f "$LFA_DIR/lib/lfa-share.sh" ]; then
+    # shellcheck source=lib/lfa-share.sh
+    . "$LFA_DIR/lib/lfa-share.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -1766,6 +1772,7 @@ Usage: lfa <command> [options]
   tailscale                temporary userspace Tailscale spike and serve helper
   containers               optional userspace OCI runtimes: Podman or udocker
   storage                  Android shared storage: status, repair, run helpers
+  share                    files between distros: /shared and /distros/<name>
   web                      share the desktop with a browser on the LAN
   codec                    hardware video decode with Android MediaCodec
   gpu                      GPU acceleration for the desktop (VirGL)
@@ -1825,6 +1832,8 @@ Examples:
   lfa compat list
   lfa compat enable upower -i ubuntu
   lfa android test
+  lfa share on
+  lfa share list
   lfa usb status
   lfa usb scan
   lfa usb exec 001/002 -- lfa-usb desc
@@ -8051,6 +8060,7 @@ lfa_cli() {
         containers) lfa_containers_cmd "$@" ;;
         appimage|app) lfa_cli_appimage "$@" ;;
         storage) lfa_cli_storage "$@" ;;
+        share) lfa_share_cmd "$@" ;;
         web) lfa_cli_web "$@" ;;
         codec) lfa_cli_codec "$@" ;;
         gpu) lfa_cli_gpu "$@" ;;
@@ -10494,6 +10504,10 @@ EOF
         cp -f "$LFA_DIR/lib/lfa-containers.sh" "$PREFIX/bin/lfa-containers.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-containers.sh" 2>/dev/null || true
     fi
+    if [ -f "$LFA_DIR/lib/lfa-share.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-share.sh" "$PREFIX/bin/lfa-share.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-share.sh" 2>/dev/null || true
+    fi
     echo "[*] Generating Universal Quick-Launch Scripts..."
     cat << 'EOF' > $PREFIX/bin/start-linux
 #!/bin/bash
@@ -10729,6 +10743,15 @@ if [ -z "$SCRATCH_MODE" ] && declare -F lfa_storage_args >/dev/null 2>&1; then
     mapfile -t _storage_args < <(lfa_storage_args "$DISTRO")
     [ "${#_storage_args[@]}" -gt 0 ] && USB_BIND+=("${_storage_args[@]}")
     unset _storage_args
+fi
+# Cross-distro files, when the user ran `lfa share on`. Nothing is mounted
+# until then; the module is silent when sharing is off.
+if [ -f "$PREFIX/bin/lfa-share.sh" ]; then
+    . "$PREFIX/bin/lfa-share.sh"
+    _share_args=()
+    mapfile -t _share_args < <(lfa_share_args "$DISTRO")
+    [ "${#_share_args[@]}" -gt 0 ] && USB_BIND+=("${_share_args[@]}")
+    unset _share_args
 fi
 USB_WRAP=""
 if [ -n "${LFA_USB_PRELOAD:-}" ] && [ -n "${LFA_USB_MAP:-}" ]; then
@@ -11535,6 +11558,15 @@ if declare -F lfa_storage_args >/dev/null 2>&1; then
     [ "${#_storage_args[@]}" -gt 0 ] && USB_BIND+=("${_storage_args[@]}")
     unset _storage_args
 fi
+# Cross-distro files, when the user ran `lfa share on`. Nothing is mounted
+# until then; the module is silent when sharing is off.
+if [ -f "$PREFIX/bin/lfa-share.sh" ]; then
+    . "$PREFIX/bin/lfa-share.sh"
+    _share_args=()
+    mapfile -t _share_args < <(lfa_share_args "$DISTRO")
+    [ "${#_share_args[@]}" -gt 0 ] && USB_BIND+=("${_share_args[@]}")
+    unset _share_args
+fi
 if [ "$TERM_CHOICE" == "2" ]; then
     if [ -n "$USB_WRAP" ]; then
         proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" "${SHIELD_BIND[@]}" $DISTRO --user "$TERM_USER" --shared-tmp -- "${BRIDGE_ENV[@]}" bash -c "${USB_WRAP}exec /bin/bash -l"
@@ -11592,6 +11624,12 @@ EOF
 exec "$PREFIX/bin/lfa" autostart "$@"
 EOF
     chmod +x "$PREFIX/bin/linux" "$PREFIX/bin/lfa" "$PREFIX/bin/switch-linux" "$PREFIX/bin/autostart-linux"
+
+    # A newly installed instance should get the ~/Shared shortcut too when
+    # sharing is already on.
+    if declare -F lfa_share_sync_links >/dev/null 2>&1; then
+        lfa_share_sync_links 2>/dev/null || true
+    fi
 }
 
 uninstall_linux() {

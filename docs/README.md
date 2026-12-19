@@ -35,6 +35,7 @@ Start here to understand the project rather than install it.
 | [TAILSCALE.md](TAILSCALE.md) | Temporary Tailscale userspace spike (Termux/Android build, SHA-256 verify, isolated temp env), serve passthrough, and limits |
 | [CONTAINERS.md](CONTAINERS.md) | Optional userspace OCI runtimes in the guest: Podman (vfs + crun) and udocker, with limits |
 | [ADB.md](ADB.md) | Phone as its own adb host: Wireless debugging, the guest adb client, limits, and recovery |
+| [SHARING.md](SHARING.md) | Files between distros: the `/shared` folder, `/distros/<name>`, and the read-write limit |
 | [issues.md](../issues.md) | Every known defect and limitation, with severity and status |
 | [ghissue.md](../ghissue.md) | Repository-level improvements: metadata, CI, releases |
 | [tracker.md](../tracker.md) | Live progress for the audit above |

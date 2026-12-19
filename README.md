@@ -758,6 +758,7 @@ repair action keep the original apt/dpkg repair behavior.
 | `lfa appimage` (`app`, `ai`) | extract an AppImage once and add a menu entry |
 | `lfa run` | run an AppImage once without installing it |
 | `lfa storage` | Android storage status, repair, run, protected data helpers, and separate Android/external access toggles |
+| `lfa share` | files between distros: one folder at `/shared` and every other instance at `/distros/<name>` |
 | `lfa web` | share the running desktop with a browser on the local network; `start`, `status`, `stop`, `doctor` |
 | `lfa codec` | hardware video decode through Android MediaCodec; `enable`, `disable`, `status`, `start`, `stop`, `doctor`, `test`, `play`, `env`, `run` |
 | `lfa gpu` | VirGL GPU rendering for the desktop; `status`, `on`, `off`, `test` |
@@ -1509,6 +1510,38 @@ and removes the copy. `lfa storage status` shows the Termux permission, the
 guest group, write access, and the chmod result. The same helper is installed
 in the guest as `lfa-run-file`, and Thunar gets a **Run in Linux** entry in the
 right-click menu for files under shared storage.
+
+### Sharing files between distros
+
+Every distro has its own home directory, so a file created in one is invisible
+in another. `lfa share` gives every guest two mounts instead of making you
+copy files around:
+
+- `/shared` is `~/lfa-shared` in Termux — one folder for all distros.
+- `/distros/<name>` is another instance's root filesystem.
+
+Sharing is opt-in:
+
+```bash
+lfa share on
+lfa shell -i debian
+ls /shared /distros/ubuntu/home/user
+```
+
+The current instance is never mounted into itself. Open a new terminal, or
+restart the desktop, after changing the toggle:
+
+```bash
+lfa share status
+lfa share list
+lfa share distros off   # keep /shared, drop /distros
+lfa share off           # drop both (files are kept)
+```
+
+proot has no read-only bind mode, so `/distros/<name>` is read-write. Editing
+another distro's system files changes that distro. Use `/shared` for documents
+you only want to pass around. See [docs/SHARING.md](docs/SHARING.md) for the
+full behaviour and troubleshooting.
 
 ### Storage access policies
 
@@ -2480,6 +2513,7 @@ Jump to a symptom:
 | `adb` has no device, or the guest adb cannot see it | [adb troubleshooting](docs/ADB.md#troubleshooting) |
 | Desktop is too small/big, panel wrong size, or DeX did not resize X | [display profiles](docs/TROUBLESHOOTING.md#display-profiles) |
 | Scratch session left a tree, refuses to start, or has no `/sdcard` | [scratch troubleshooting](docs/TROUBLESHOOTING.md#scratch-sessions) |
+| `/shared` or `/distros` is missing | [sharing troubleshooting](docs/SHARING.md#troubleshooting) |
 
 Everything else, including known bugs, limitations, and the deferred list, is
 in [issues.md](issues.md).

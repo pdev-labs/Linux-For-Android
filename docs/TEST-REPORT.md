@@ -281,6 +281,25 @@ touching a phone.
 | Safety | dry-run writes nothing; existing non-LFA wrapper is kept and reported; manifest tracks every LFA file; disable removes only LFA files and keeps packages and user data |
 | Real phone runtime | **not yet run**: Podman namespace behaviour and udocker image pull/run on a device are pending |
 
+## Cross-distro sharing, 2026-12-11
+
+`lfa share` mounts `~/lfa-shared` at `/shared` and every other instance's
+rootfs at `/distros/<name>`. Host tests use fake rootfs directories, so the
+argument builder and generated launchers are covered without proot. The real
+two-distro behaviour (enter one instance, read a file in the other) is a phone
+check.
+
+| Check | Result |
+|---|---|
+| Opt-in default | sharing off; `lfa_share_args` prints nothing |
+| Enable | `lfa share on` writes `share.conf`, creates `~/lfa-shared`, adds the `Shared` symlink |
+| Mounts | `--bind ~/lfa-shared:/shared` plus each other rootfs as `/distros/<name>` |
+| Self-mount | the current instance is excluded from `/distros` |
+| Toggle | `share distros off` keeps `/shared`; `share off` drops both and removes the symlink |
+| Paths | `lfa share path` and `lfa share path NAME` resolve the shared folder and a rootfs |
+| Launchers | generated `start-linux` and `terminal-linux` append the share arguments |
+| Two real distros | Vivo V2437, Android 16: Debian wrote `/shared`, Ubuntu read it; `/distros/ubuntu` and `/distros/temp-test-wireless` were visible from the other instance; the `tester` user could write `/shared` |
+
 ## adb control, 2026-12-10
 
 Host verification of `lfa adb` with fake `adb` and `proot-distro`, so the
