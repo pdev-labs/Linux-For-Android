@@ -2457,14 +2457,70 @@ lfa_android_battery_json() {
     printf '%s' "$_out"
 }
 
+lfa_android_queue_dir() {
+    printf '%s\n' "$PREFIX/tmp/lfa-android-outbox"
+}
+
+lfa_android_notify() {  # $1 title, $2 body
+    local _title="${1:-Linux for Android}" _body="${2:-}"
+    command -v termux-notification >/dev/null 2>&1 || {
+        echo "[!] termux-notification is not installed (run: lfa android install)." >&2
+        return 1
+    }
+    lfa_android_timeout 8 termux-notification --title "$_title" --content "$_body"
+}
+
+lfa_android_clipboard_get() {
+    command -v termux-clipboard-get >/dev/null 2>&1 || {
+        echo "[!] termux-clipboard-get is not installed (run: lfa android install)." >&2
+        return 1
+    }
+    lfa_android_timeout 5 termux-clipboard-get
+}
+
+lfa_android_clipboard_set() {  # rest = text
+    command -v termux-clipboard-set >/dev/null 2>&1 || {
+        echo "[!] termux-clipboard-set is not installed (run: lfa android install)." >&2
+        return 1
+    }
+    [ $# -gt 0 ] || { echo "Usage: lfa android clipboard set TEXT" >&2; return 2; }
+    lfa_android_timeout 5 termux-clipboard-set "$*"
+}
+
+lfa_android_open() {  # $1 = file or URL
+    local _target="${1:-}"
+    [ -n "$_target" ] || { echo "Usage: lfa android open FILE|URL" >&2; return 2; }
+    command -v termux-open >/dev/null 2>&1 || {
+        echo "[!] termux-open is not installed (run: lfa android install)." >&2
+        return 1
+    }
+    case "$_target" in
+        http://*|https://*|content://*) ;;
+        *) [ -e "$_target" ] || { echo "[!] No such file: $_target" >&2; return 1; } ;;
+    esac
+    lfa_android_timeout 15 termux-open "$_target"
+}
+
+lfa_android_share() {  # $1 = file
+    local _target="${1:-}"
+    [ -n "$_target" ] || { echo "Usage: lfa android share FILE" >&2; return 2; }
+    [ -e "$_target" ] || { echo "[!] No such file: $_target" >&2; return 1; }
+    command -v termux-share >/dev/null 2>&1 || {
+        echo "[!] termux-share is not installed (run: lfa android install)." >&2
+        return 1
+    }
+    lfa_android_timeout 15 termux-share -a send "$_target"
+}
+
 lfa_android_cmd() {
     local _sub="${1:-status}" _what="" _inst=""
+    local -a _args=()
     [ $# -gt 0 ] && shift || true
     while [ $# -gt 0 ]; do
         case "$1" in
             -i|--instance) _inst="${2:-}"; shift 2 ;;
             -h|--help) _sub="help"; shift ;;
-            *) _what="$1"; shift ;;
+            *) _args+=("$1"); _what="${_args[0]}"; shift ;;
         esac
     done
     CLI_INSTANCE="$_inst"
@@ -2479,6 +2535,10 @@ lfa_android_cmd() {
         dis) _sub=disable ;;
         br) _sub=bridge ;;
         pp) _sub=pump ;;
+        n) _sub=notify ;;
+        clip) _sub=clipboard ;;
+        op) _sub=open ;;
+        sh) _sub=share ;;
     esac
     case "$_sub" in
         help)
@@ -2490,12 +2550,19 @@ Usage: lfa android COMMAND
   permissions | perm     list the Android permissions to grant
   test | t               run read-only probes (battery, location, clipboard)
   refresh | rf           write fresh bridge files into $PREFIX/tmp
-  enable | en CAP        enable battery, location, clipboard or notifications
+  clipboard | clip       get, set or sync the Android clipboard
+  notify | n TITLE [BODY] post an Android notification now
+  open | op FILE|URL     open a file or URL in Android
+  share | sh FILE        share a file through Android
+  enable | en CAP        enable battery, location, clipboard, notifications,
+                         open or share
   disable | dis CAP      disable a capability
   bridge | br CAP        enable CAP and refresh its data now
-  pump | pp              deliver queued guest notifications
+  pump | pp              deliver queued guest requests (notifications,
+                         clipboard, open, share)
 
 The guest sees bridge files under /tmp because proot uses --shared-tmp.
+Guest wrappers queue requests for `lfa android pump`.
 HELP
             ;;
         status)
@@ -2513,11 +2580,13 @@ HELP
             fi
             echo ""
             printf '  %-16s %-8s %s\n' "CAPABILITY" "STATE" "SOURCE"
-            for _cap in battery location clipboard notifications; do
+            for _cap in battery location clipboard notifications open share; do
                 _v="$(lfa_android_state_get "$_cap" 2>/dev/null || echo 0)"
                 [ "$_v" = "1" ] && _v="enabled" || _v="disabled"
                 printf '  %-16s %-8s %s\n' "$_cap" "$_v" "Termux:API"
             done
+            _v="$(find "$_bridge/lfa-android-outbox" -type f 2>/dev/null | wc -l)"
+            echo "  queued requests:    ${_v:-0}"
             echo ""
             echo "Kernel/device passthrough (Docker, TUN/TAP, CUDA, /dev nodes) is not"
             echo "provided by Termux:API. See docs/INCOMPATIBLE.md."
@@ -2547,6 +2616,7 @@ HELP
                 return 1
             }
             mkdir -p "$_bridge" 2>/dev/null || true
+            lfa_android_pump
             local _json _pct _state
             _json="$(lfa_android_battery_json)"
             if [ -n "$_json" ]; then
@@ -2578,7 +2648,6 @@ HELP
                 lfa_android_timeout 5 termux-clipboard-get \
                     > "$_bridge/lfa-android-clipboard.txt" 2>/dev/null || true
             fi
-            lfa_android_pump
             ;;
         test)
             local _rc=0
@@ -2594,7 +2663,8 @@ HELP
             else
                 echo "FAIL: battery probe returned no data." >&2; _rc=1
             fi
-            for _probe in termux-location termux-clipboard-get termux-wifi-connectioninfo; do
+            for _probe in termux-location termux-clipboard-get termux-clipboard-set \
+                          termux-open termux-share termux-wifi-connectioninfo; do
                 if command -v "$_probe" >/dev/null 2>&1; then
                     echo "PASS: $_probe is present"
                 else
@@ -2602,9 +2672,34 @@ HELP
                 fi
             done
             return $_rc ;;
+        clipboard)
+            local _op="${_args[0]:-get}" _text=""
+            case "$_op" in
+                get|"") lfa_android_clipboard_get ;;
+                set)
+                    [ "${#_args[@]}" -gt 1 ] || { echo "Usage: lfa android clipboard set TEXT" >&2; return 2; }
+                    _text="${_args[*]:1}"
+                    lfa_android_clipboard_set "$_text" || return $?
+                    printf '%s' "$_text" > "$_bridge/lfa-android-clipboard.txt" ;;
+                sync)
+                    lfa_android_clipboard_get > "$_bridge/lfa-android-clipboard.txt" || return 1
+                    lfa_android_pump
+                    echo "[*] clipboard synced." ;;
+                *) echo "Usage: lfa android clipboard get|set TEXT|sync" >&2; return 2 ;;
+            esac ;;
+        notify)
+            if [ "${#_args[@]}" -gt 1 ]; then
+                lfa_android_notify "${_args[0]}" "${_args[1]:-}"
+            else
+                lfa_android_notify "Linux for Android" "${_args[0]:-}"
+            fi ;;
+        open)
+            lfa_android_open "${_args[0]:-}" ;;
+        share)
+            lfa_android_share "${_args[0]:-}" ;;
         enable|disable)
-            case "$_what" in battery|location|clipboard|notifications) ;; *)
-                echo "Usage: lfa android $_sub battery|location|clipboard|notifications" >&2; return 2 ;; esac
+            case "$_what" in battery|location|clipboard|notifications|open|share) ;; *)
+                echo "Usage: lfa android $_sub battery|location|clipboard|notifications|open|share" >&2; return 2 ;; esac
             local _val=1; [ "$_sub" = "disable" ] && _val=0
             lfa_android_state_set "$_what" "$_val"
             if [ "$_val" = "1" ]; then
@@ -2616,7 +2711,7 @@ HELP
                 echo "[*] Android $_what bridge disabled."
             fi ;;
         bridge)
-            [ -n "$_what" ] || { echo "Usage: lfa android bridge battery|location|clipboard|notifications" >&2; return 2; }
+            [ -n "$_what" ] || { echo "Usage: lfa android bridge battery|location|clipboard|notifications|open|share" >&2; return 2; }
             if [ -n "$_inst" ]; then
                 lfa_android_cmd enable "$_what" -i "$_inst"
             else
@@ -2637,19 +2732,62 @@ lfa_android_apply_wrappers() {  # $1 = capability
     case "$1" in
         battery) _rel="usr/local/bin/lfa-android-battery"; _file="/tmp/lfa-android-battery.env"; _hint="battery" ;;
         location) _rel="usr/local/bin/lfa-android-location"; _file="/tmp/lfa-android-location.json"; _hint="location" ;;
-        clipboard) _rel="usr/local/bin/lfa-android-clipboard"; _file="/tmp/lfa-android-clipboard.txt"; _hint="clipboard" ;;
+        clipboard) _rel="usr/local/bin/lfa-android-clipboard" ;;
         notifications) _rel="usr/local/bin/lfa-android-notify" ;;
+        open) _rel="usr/local/bin/lfa-android-open" ;;
+        share) _rel="usr/local/bin/lfa-android-share" ;;
         *) return 0 ;;
     esac
     if [ "$1" = "notifications" ]; then
         lfa_shim_write "$_root" "$_rel" <<'SHIM'
 #!/bin/sh
 # LFA Android notification bridge. Queues a request for `lfa android pump`.
-mkdir -p /tmp/lfa-android-outbox 2>/dev/null || true
+_dir="${TMPDIR:-/tmp}/lfa-android-outbox"
+mkdir -p "$_dir" 2>/dev/null || true
 _id="$(date +%s)-$$"
-printf '%s\n' "$*" > "/tmp/lfa-android-outbox/$_id.title"
-cat > "/tmp/lfa-android-outbox/$_id.body" 2>/dev/null || true
+printf '%s\n' "$*" > "$_dir/$_id.title"
+cat > "$_dir/$_id.body" 2>/dev/null || true
 echo "lfa-android-notify: queued (run 'lfa android pump' on the Termux side)." >&2
+SHIM
+        return 0
+    fi
+    if [ "$1" = "clipboard" ]; then
+        lfa_shim_write "$_root" "$_rel" <<'SHIM'
+#!/bin/sh
+# LFA Android clipboard bridge. `get` reads the last sync; `set` queues.
+_dir="${TMPDIR:-/tmp}/lfa-android-outbox"
+_file="${TMPDIR:-/tmp}/lfa-android-clipboard.txt"
+case "${1:-get}" in
+    get|"")
+        cat "$_file" 2>/dev/null || { echo "clipboard bridge has no data; run 'lfa android refresh'." >&2; exit 1; } ;;
+    set)
+        [ $# -ge 2 ] || { echo "Usage: lfa-android-clipboard set TEXT" >&2; exit 2; }
+        shift
+        mkdir -p "$_dir" 2>/dev/null || exit 1
+        _id="$(date +%s)-$$"
+        printf '%s' "$*" > "$_dir/$_id.clipboard"
+        echo "lfa-android-clipboard: queued (run 'lfa android pump' on the Termux side)." >&2 ;;
+    *)
+        echo "Usage: lfa-android-clipboard get|set TEXT" >&2; exit 2 ;;
+esac
+SHIM
+        return 0
+    fi
+    if [ "$1" = "open" ] || [ "$1" = "share" ]; then
+        lfa_shim_write "$_root" "$_rel" <<SHIM
+#!/bin/sh
+# LFA Android ${1} bridge. Queues a request for lfa android pump.
+[ \$# -ge 1 ] || { echo "Usage: $(basename "$_rel") FILE|URL" >&2; exit 2; }
+_dir="\${TMPDIR:-/tmp}/lfa-android-outbox"
+mkdir -p "\$_dir" 2>/dev/null || exit 1
+_id="\$(date +%s)-\$\$"
+_src="\$1"
+case "\$_src" in
+    /storage/*|/sdcard/*|http://*|https://*|content://*) ;;
+    *) [ -f "\$_src" ] && cp -- "\$_src" "\$_dir/\$_id.data" 2>/dev/null || true ;;
+esac
+printf '%s\n' "\$_src" > "\$_dir/\$_id.${1}"
+echo "lfa-android-${1}: queued (run 'lfa android pump' on the Termux side)." >&2
 SHIM
         return 0
     fi
@@ -2669,6 +2807,8 @@ lfa_android_remove_wrapper() {  # $1 = capability
         location) _f="$_root/usr/local/bin/lfa-android-location" ;;
         clipboard) _f="$_root/usr/local/bin/lfa-android-clipboard" ;;
         notifications) _f="$_root/usr/local/bin/lfa-android-notify" ;;
+        open) _f="$_root/usr/local/bin/lfa-android-open" ;;
+        share) _f="$_root/usr/local/bin/lfa-android-share" ;;
         *) return 0 ;;
     esac
     [ -f "$_f" ] && grep -q 'LFA Android' "$_f" 2>/dev/null && rm -f "$_f"
@@ -2676,17 +2816,53 @@ lfa_android_remove_wrapper() {  # $1 = capability
 }
 
 lfa_android_pump() {
-    local _dir="$PREFIX/tmp/lfa-android-outbox" _f
+    local _dir _f _base _title _body _text _target
+    _dir="$(lfa_android_queue_dir)"
     [ -d "$_dir" ] || return 0
-    command -v termux-notification >/dev/null 2>&1 || return 0
-    for _f in "$_dir"/*.title; do
-        [ -f "$_f" ] || continue
-        local _base="${_f%.title}" _title _body
-        _title="$(cat "$_f" 2>/dev/null || true)"
-        _body="$(cat "$_base.body" 2>/dev/null || true)"
-        lfa_android_timeout 8 termux-notification --title "$_title" --content "$_body" >/dev/null 2>&1 || true
-        rm -f "$_f" "$_base.body"
-    done
+
+    if command -v termux-notification >/dev/null 2>&1; then
+        for _f in "$_dir"/*.title; do
+            [ -f "$_f" ] || continue
+            _base="${_f%.title}"
+            _title="$(cat "$_f" 2>/dev/null || true)"
+            _body="$(cat "$_base.body" 2>/dev/null || true)"
+            lfa_android_timeout 8 termux-notification --title "$_title" --content "$_body" >/dev/null 2>&1 || true
+            rm -f "$_f" "$_base.body"
+        done
+    fi
+
+    if command -v termux-clipboard-set >/dev/null 2>&1; then
+        for _f in "$_dir"/*.clipboard; do
+            [ -f "$_f" ] || continue
+            _text="$(cat "$_f" 2>/dev/null || true)"
+            if lfa_android_timeout 5 termux-clipboard-set "$_text" >/dev/null 2>&1; then
+                printf '%s' "$_text" > "$PREFIX/tmp/lfa-android-clipboard.txt"
+            fi
+            rm -f "$_f"
+        done
+    fi
+
+    if command -v termux-open >/dev/null 2>&1; then
+        for _f in "$_dir"/*.open; do
+            [ -f "$_f" ] || continue
+            _base="${_f%.open}"
+            _target="$(cat "$_f" 2>/dev/null || true)"
+            [ -f "$_base.data" ] && _target="$_base.data"
+            lfa_android_timeout 15 termux-open "$_target" >/dev/null 2>&1 || true
+            rm -f "$_f" "$_base.data"
+        done
+    fi
+
+    if command -v termux-share >/dev/null 2>&1; then
+        for _f in "$_dir"/*.share; do
+            [ -f "$_f" ] || continue
+            _base="${_f%.share}"
+            _target="$(cat "$_f" 2>/dev/null || true)"
+            [ -f "$_base.data" ] && _target="$_base.data"
+            lfa_android_timeout 15 termux-share -a send "$_target" >/dev/null 2>&1 || true
+            rm -f "$_f" "$_base.data"
+        done
+    fi
 }
 
 # ------------------------------------------------------------
