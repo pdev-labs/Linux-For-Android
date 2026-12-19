@@ -15,6 +15,19 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- `lfa shield` (`lib/lfa-shield.sh`) adds guest-only path locks for new
+  LFA-launched sessions: `add`/`enable PATH`, `remove`/`disable PATH`,
+  read-only `status`/`list`, `on`/`off`, `--json`, `--dry-run` and `--force`
+  (hard-linked files). The per-instance policy at
+  `$PREFIX/var/lib/lfa/shield/<instance>.conf` (mode `0600`) is parsed as
+  data and never sourced or `eval`'d. Launch flags overlay a host mask file
+  the Termux app cannot access over every known guest alias (canonical
+  rootfs path, `$PREFIX`, `$HOME`, `/tmp` and shared storage) after storage
+  binds, leaving files in place; paths with spaces/`:` use safe bind
+  symlinks. Reserved system paths and symlink escapes are refused, nested
+  locks are consolidated, and changes apply to new sessions only. It is a
+  guest-only access guard, not encryption or protection from the same app
+  UID. See [docs/SHIELD.md](docs/SHIELD.md).
 - `lfa recipe` (`lib/lfa-recipes.sh`) adds declarative `lfa-recipe-v1`
   environments: built-ins `minimal`, `python-dev`, `web-dev`, `office`,
   `retro-gaming` and `code-server`, plus local recipe files parsed as

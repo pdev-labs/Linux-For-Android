@@ -2081,6 +2081,46 @@ failure; re-run `lfa doctor -i NAME` after a fix to confirm the new state.
 legacy `./install_linux.sh --doctor`/menu repair path. See
 [DOCTOR.md](DOCTOR.md).
 
+### 9.13 `shield` does not block a path or reports errors
+
+Symptom: after `lfa shield add PATH`, a file is still readable/writable, or
+`add`/`remove` refuses a path.
+
+First check `lfa shield status -i NAME --json`: it reports the saved paths,
+the host mask source (`mask_strong`), whether a related proot process appears
+to be running, and any missing target or hard-link warning. A lock only
+affects **new LFA-launched sessions**; proot bindings are fixed when a
+session starts, so restart running terminals, desktops, headless servers,
+`lfa serve`, guest sshd or other LFA sessions (`lfa stop -i NAME`, then
+`lfa start -i NAME`). Direct `proot-distro login` calls do not include the
+shield flags; start sessions through `lfa` (`shell`, `start`, `headless`,
+`serve`, `recipe`, `doctor`, and similar) instead.
+
+Use **guest** paths as seen inside the instance, not Termux host paths:
+`/home/user/...`, `/root/...`, or `/sdcard/...` (also `/mnt/sdcard/...`,
+`/storage/emulated/0/...`, `/storage/self/primary/...`). Relative paths,
+`..`, control characters, and reserved system prefixes (`/`, `/proc`, `/sys`,
+`/dev`, `/etc`, `/usr`, `/bin`, `/sbin`, `/lib*`, `/run`, `/tmp`, `/boot`,
+`/var/lib/lfa`, `$PREFIX`) are refused. A symlink that escapes the guest
+mapping is refused; add its real guest target instead. A hard-linked file is
+refused unless `--force` is given, but another hard link to the same inode
+still reaches the data, so remove the extra link or copy the file. Locking a
+parent folder masks nested paths too; duplicate and child adds are no-ops.
+
+If a running session still sees the content, remember the guard is
+guest-only: Termux, Android apps and tools with the same app UID can still
+read the underlying host file directly, and the mask file is not encryption.
+An unmasked `$PREFIX` or storage alias is typically an old session started
+before `add`; standard LFA launchers and `pd_login_flags` cover the known
+aliases listed by `lfa shield status`. A path with spaces or `:` creates
+internal bind-destination links under the guest's
+`/var/lib/lfa/shield/<instance>/`; if those are missing or the policy is
+unreadable, check the policy file mode (`0600`) under
+`$PREFIX/var/lib/lfa/shield/<instance>.conf` and re-run
+`lfa shield add PATH -i NAME` or `lfa shield on -i NAME` after fixing it.
+`lfa shield off -i NAME` keeps the saved list but accepts every path again;
+`lfa remove PATH` deletes one entry. See [SHIELD.md](SHIELD.md).
+
 ## 10. Performance and Android limits
 
 ### 10.1 Everything is slow

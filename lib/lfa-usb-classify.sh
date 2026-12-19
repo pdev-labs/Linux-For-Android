@@ -1068,7 +1068,7 @@ lfa_usb_run_guest() {  # $1 instance, $2 root|user, $3 user, rest command
         set -- /bin/bash -l
     fi
     # shellcheck disable=SC2046,SC2086  # pd_login_flags is a word list
-    proot-distro login $(pd_login_flags) "${_storage[@]}" "$_inst" \
+    proot-distro login "${_storage[@]}" $(pd_login_flags) "$_inst" \
         "${_userargs[@]}" --shared-tmp -- "$@"
 }
 

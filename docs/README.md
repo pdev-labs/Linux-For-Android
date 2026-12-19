@@ -29,6 +29,7 @@ Start here to understand the project rather than install it.
 | [SERVE.md](SERVE.md) | Phone-as-server mode: headless keepalive, opt-in guest sshd, pairing/QR and fingerprint, web desktop share, wake-lock holders, battery/thermal hints, boot hook, and limits |
 | [RECIPES.md](RECIPES.md) | Declarative environment recipes: `lfa-recipe-v1` format, built-ins, apply/dry-run/hooks trust, export, and limits |
 | [DOCTOR.md](DOCTOR.md) | Self-healing doctor: host-side checks, safe fixes, `--yes` destructive snap cleanup, JSON output, and limits |
+| [SHIELD.md](SHIELD.md) | Guest-only path locks (`lfa shield`): per-instance policy, in-place proot mask binds and aliases, new-session semantics, JSON, and honest limits |
 | [TAILSCALE.md](TAILSCALE.md) | Temporary Tailscale userspace spike (Termux/Android build, SHA-256 verify, isolated temp env), serve passthrough, and limits |
 | [ADB.md](ADB.md) | Phone as its own adb host: Wireless debugging, the guest adb client, limits, and recovery |
 | [issues.md](../issues.md) | Every known defect and limitation, with severity and status |

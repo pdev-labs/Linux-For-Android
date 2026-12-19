@@ -176,6 +176,13 @@ if [ -f "$LFA_DIR/lib/lfa-doctor.sh" ]; then
     . "$LFA_DIR/lib/lfa-doctor.sh"
 fi
 
+# Guest path locks (`lfa shield`). Definitions only; policies are applied at
+# launch time through proot binds and no files are moved or rewritten.
+if [ -f "$LFA_DIR/lib/lfa-shield.sh" ]; then
+    # shellcheck source=lib/lfa-shield.sh
+    . "$LFA_DIR/lib/lfa-shield.sh"
+fi
+
 # ------------------------------------------------------------
 # Interrupt safety and temporary artifacts.
 # The guest setup script carries the install passwords (obfuscated) and is
@@ -812,6 +819,12 @@ pd_login_flags() {  # [instance]; prints proot-distro login flags
         _rootfs="$(pd_rootfs "$_inst" 2>/dev/null || true)"
         if [ -n "$_rootfs" ] && [ -d "$_rootfs/etc" ]; then
             lfa_bridge_flags "$_inst" "$_rootfs" 2>/dev/null || true
+        fi
+    fi
+    if [ -n "$_inst" ] && declare -F lfa_shield_flags >/dev/null 2>&1; then
+        [ -n "${_rootfs:-}" ] || _rootfs="$(pd_rootfs "$_inst" 2>/dev/null || true)"
+        if [ -n "${_rootfs:-}" ] && [ -d "$_rootfs/etc" ]; then
+            lfa_shield_flags "$_inst" "$_rootfs" 2>/dev/null || true
         fi
     fi
 }
@@ -1713,6 +1726,7 @@ Usage: lfa <command> [options]
   fix (fx)                 apply latest fixes to an existing distro
   doctor (doc)             diagnose/repair an instance (--json/--fix/--dry-run)
   recipe                   declarative environment recipes: list/show/apply/export
+  shield                   lock guest files/folders (add/remove/status/on/off)
   backup (bk)              create a backup
   restore (rs)             restore a backup
   remove (rm)              delete a distro
@@ -1860,6 +1874,10 @@ Examples:
   lfa doctor -i ubuntu --json
   lfa doctor --fix -i ubuntu
   lfa support-bundle
+  lfa shield add /home/user/Private -i ubuntu
+  lfa shield status -i ubuntu --json
+  lfa shield off -i ubuntu
+  lfa shield remove /home/user/Private -i ubuntu
   lfa tailscale spike
   lfa tailscale status
   lfa tailscale serve --bg http://127.0.0.1:8080
@@ -7086,7 +7104,7 @@ lfa_storage_status() {
     fi
     mapfile -t _st_args < <(lfa_storage_args "$_id")
     # shellcheck disable=SC2046  # flag list, not one argument
-    _out="$(proot-distro login $(pd_login_flags) "${_st_args[@]}" "$_id" --user "$_user" --shared-tmp -- bash -c '
+    _out="$(proot-distro login "${_st_args[@]}" $(pd_login_flags) "$_id" --user "$_user" --shared-tmp -- bash -c '
         printf "guest gid: %s\n" "$(id -g)"
         printf "storage:   "
         ls -ld /storage/emulated/0 2>&1
@@ -7665,6 +7683,7 @@ lfa_cli() {
             serve) lfa_serve_usage ;;
             recipe|recipes) lfa_recipe_usage ;;
             doctor) lfa_doctor_usage ;;
+            shield) lfa_shield_usage ;;
             tailscale) lfa_tailscale_usage ;;
             *) lfa_cli_usage ;;
         esac
@@ -7827,6 +7846,7 @@ lfa_cli() {
         migrate) lfa_migrate_cmd "$@" ;;
         serve) lfa_serve_cmd "$@" ;;
         recipe|recipes) lfa_recipe_cmd "$@" ;;
+        shield) lfa_shield_cmd "$@" ;;
         tailscale) lfa_tailscale_cmd "$@" ;;
         appimage|app) lfa_cli_appimage "$@" ;;
         storage) lfa_cli_storage "$@" ;;
@@ -9956,13 +9976,17 @@ lfa_stop_vnc_display() {  # $1 = display number (default 1)
         fi
         [ "$_sd" = "$_disp" ] || continue
         # A wedged guest must not block the next backend from starting.
-        # shellcheck disable=SC2086  # NO_SYSVIPC is empty or one flag
+        local _sflags=""
+        if declare -F lfa_shield_flags >/dev/null 2>&1; then
+            _sflags="$(lfa_shield_flags "$_inst" 2>/dev/null || true)"
+        fi
+        # shellcheck disable=SC2086  # NO_SYSVIPC/_sflags are word lists
         if command -v timeout >/dev/null 2>&1; then
-            timeout 15 proot-distro login ${NO_SYSVIPC:-} "$_inst" --user "$_u" --shared-tmp -- \
+            timeout 15 proot-distro login ${NO_SYSVIPC:-} $_sflags "$_inst" --user "$_u" --shared-tmp -- \
                 bash -c "vncserver -kill $_disp" >/dev/null 2>&1 || true
         else
             # shellcheck disable=SC2086
-            proot-distro login ${NO_SYSVIPC:-} "$_inst" --user "$_u" --shared-tmp -- \
+            proot-distro login ${NO_SYSVIPC:-} $_sflags "$_inst" --user "$_u" --shared-tmp -- \
                 bash -c "vncserver -kill $_disp" >/dev/null 2>&1 || true
         fi
         rm -f "$PREFIX/tmp/lfa-vnc-$_inst.pid" 2>/dev/null || true
@@ -10248,6 +10272,10 @@ EOF
         cp -f "$LFA_DIR/lib/lfa-doctor.sh" "$PREFIX/bin/lfa-doctor.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-doctor.sh" 2>/dev/null || true
     fi
+    if [ -f "$LFA_DIR/lib/lfa-shield.sh" ]; then
+        cp -f "$LFA_DIR/lib/lfa-shield.sh" "$PREFIX/bin/lfa-shield.sh" 2>/dev/null || true
+        chmod 644 "$PREFIX/bin/lfa-shield.sh" 2>/dev/null || true
+    fi
     for _lfa_arch in aarch64 x86_64 arm; do
         for _lfa_kind in "copyup-$_lfa_arch-glibc.so" "clone-$_lfa_arch-bionic"; do
             if [ -f "$LFA_DIR/lib/prebuilt/lfa-scratch-$_lfa_kind" ]; then
@@ -10518,6 +10546,13 @@ if [ -f "$PREFIX/bin/lfa-bridge.sh" ]; then
     unset _brf
 fi
 
+SHIELD_BIND=()
+if [ -f "$PREFIX/bin/lfa-shield.sh" ]; then
+    . "$PREFIX/bin/lfa-shield.sh"
+    while IFS= read -r _sf; do [ -n "$_sf" ] && SHIELD_BIND+=("$_sf"); done \
+        < <(lfa_shield_flags "$INSTANCE_NAME" "$(lfa_rootfs "$INSTANCE_NAME")")
+fi
+
 pd_login() {
     local -a _args=("$@") _out=() _seen=0 _added=0 _a
     for _a in "${_args[@]}"; do
@@ -10532,7 +10567,7 @@ pd_login() {
             [ "$_a" = "--" ] && _seen=1
         fi
     done
-    proot-distro login "${SCRATCH_BIND[@]}" "${BRIDGE_BIND[@]}" "${USB_BIND[@]}" "${_out[@]}"
+    proot-distro login "${SCRATCH_BIND[@]}" "${BRIDGE_BIND[@]}" "${USB_BIND[@]}" "${SHIELD_BIND[@]}" "${_out[@]}"
 }
 
 # Start-menu actions that are not a login: stop the running desktop, or hand
@@ -10936,6 +10971,9 @@ fi
 if [ -f "$PREFIX/bin/lfa-bridge.sh" ]; then
     . "$PREFIX/bin/lfa-bridge.sh"
 fi
+if [ -f "$PREFIX/bin/lfa-shield.sh" ]; then
+    . "$PREFIX/bin/lfa-shield.sh"
+fi
 EXPLICIT_INSTANCE=0
 PRESELECT_INSTANCE=""
 STOP_ALL=0
@@ -11085,7 +11123,8 @@ if [ "$SERVER" = "vnc" ] || [ "$SERVER" = "both" ]; then
     # Ask the guest to stop its own server first. Killing the proot wrapper
     # before this leaves vncserver's perl parent alive with a defunct Xvnc
     # child, and it can no longer find its PID file.
-    proot-distro login $NO_SYSVIPC $DISTRO --user "$VNC_USER" --shared-tmp -- bash -c "vncserver -kill $_slot_display" 2>/dev/null || true
+    # shellcheck disable=SC2046  # lfa_shield_flags is a word list
+    proot-distro login $NO_SYSVIPC $(lfa_shield_flags "$DISTRO" 2>/dev/null || true) $DISTRO --user "$VNC_USER" --shared-tmp -- bash -c "vncserver -kill $_slot_display" 2>/dev/null || true
     VNC_PIDFILE="$PREFIX/tmp/lfa-vnc-$DISTRO.pid"
     if [ -f "$VNC_PIDFILE" ]; then
         VNC_PID="$(cat "$VNC_PIDFILE" 2>/dev/null || true)"
@@ -11258,6 +11297,13 @@ if [ -f "$PREFIX/bin/lfa-bridge.sh" ]; then
     unset _brf
 fi
 
+SHIELD_BIND=()
+if [ -f "$PREFIX/bin/lfa-shield.sh" ]; then
+    . "$PREFIX/bin/lfa-shield.sh"
+    while IFS= read -r _sf; do [ -n "$_sf" ] && SHIELD_BIND+=("$_sf"); done \
+        < <(lfa_shield_flags "$INSTANCE_NAME" "$(lfa_rootfs "$INSTANCE_NAME")")
+fi
+
 NO_SYSVIPC=""
 if ! proot --help 2>&1 | grep -q "sysvipc"; then
     if [ -f "$PREFIX/bin/proot-distro" ] && grep -q "no-sysvipc" "$PREFIX/bin/proot-distro" 2>/dev/null; then
@@ -11282,15 +11328,15 @@ if declare -F lfa_storage_args >/dev/null 2>&1; then
 fi
 if [ "$TERM_CHOICE" == "2" ]; then
     if [ -n "$USB_WRAP" ]; then
-        proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" $DISTRO --user "$TERM_USER" --shared-tmp -- "${BRIDGE_ENV[@]}" bash -c "${USB_WRAP}exec /bin/bash -l"
+        proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" "${SHIELD_BIND[@]}" $DISTRO --user "$TERM_USER" --shared-tmp -- "${BRIDGE_ENV[@]}" bash -c "${USB_WRAP}exec /bin/bash -l"
     else
-        proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" $DISTRO --user "$TERM_USER" --shared-tmp -- "${BRIDGE_ENV[@]}" /bin/bash -l
+        proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" "${SHIELD_BIND[@]}" $DISTRO --user "$TERM_USER" --shared-tmp -- "${BRIDGE_ENV[@]}" /bin/bash -l
     fi
 else
     if [ -n "$USB_WRAP" ]; then
-        proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" $DISTRO --shared-tmp -- "${BRIDGE_ENV[@]}" bash -c "${USB_WRAP}exec /bin/bash -l"
+        proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" "${SHIELD_BIND[@]}" $DISTRO --shared-tmp -- "${BRIDGE_ENV[@]}" bash -c "${USB_WRAP}exec /bin/bash -l"
     else
-        proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" $DISTRO --shared-tmp -- "${BRIDGE_ENV[@]}" /bin/bash -l
+        proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" "${SHIELD_BIND[@]}" $DISTRO --shared-tmp -- "${BRIDGE_ENV[@]}" /bin/bash -l
     fi
 fi
 EOF
@@ -11438,6 +11484,8 @@ uninstall_linux() {
     if declare -F lfa_slots_remove >/dev/null 2>&1; then
         lfa_slots_remove "$INSTANCE_NAME" >/dev/null 2>&1 || true
     fi
+    rm -f "$PREFIX/var/lib/lfa/shield/$INSTANCE_NAME.conf" 2>/dev/null || true
+    rmdir "$PREFIX/var/lib/lfa/shield" 2>/dev/null || true
     if [ -z "$(pd_instances)" ]; then
         rm -f "$HOME/.shortcuts/Start-Linux" 2>/dev/null || true
         rm -f "$HOME/.termux/boot/start-linux-services.sh" 2>/dev/null || true

@@ -238,18 +238,18 @@ lfa_codec_guest_user() {
 lfa_codec_guest_run() {  # $1 = user (empty = root), rest = command
     local _user="$1"; shift
     local _inst="${LFA_CODEC_INSTANCE:-${INSTANCE_NAME:-}}"
-    local -a _args=(login)
-    local _flags
-    _flags="$(pd_login_flags 2>/dev/null || true)"
-    if [ -n "$_flags" ]; then
-        _args+=("$_flags")
-    fi
+    local -a _args=(login) _flags=()
+    local _line
+    while IFS= read -r _line; do
+        [ -n "$_line" ] || continue
+        read -r -a _flags <<< "$_line"
+        _args+=("${_flags[@]}")
+    done < <(pd_login_flags 2>/dev/null || true)
     _args+=("$_inst")
     if [ -n "$_user" ]; then
         _args+=(--user "$_user")
     fi
     _args+=(--shared-tmp --)
-    # shellcheck disable=SC2086  # pd_login_flags is a word list
     proot-distro "${_args[@]}" "$@"
 }
 

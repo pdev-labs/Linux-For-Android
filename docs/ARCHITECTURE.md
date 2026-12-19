@@ -203,6 +203,26 @@ requires `--yes`. `--dry-run` plans repairs without mutation, `--json` keeps
 stdout one JSON object, and the exit status is `0` with no remaining
 warnings/errors, `1` with remaining issues and `2` on usage errors.
 
+`lib/lfa-shield.sh` implements guest-only path locks. Each instance keeps a
+small mode-0600 policy file at `$PREFIX/var/lib/lfa/shield/<instance>.conf`
+(`FORMAT=lfa-shield-v1`, `ENABLED=0|1`, repeated `PATH=` lines) parsed line
+by line as data; it is never sourced or evaluated. At launch time
+`pd_login_flags` and the generated `start-linux`/`terminal-linux` wrappers
+call `lfa_shield_flags`, which maps each stored guest path through the known
+rootfs, `$PREFIX`, `$HOME`, `/tmp` and shared-storage bind aliases and appends
+proot `-b` flags after the storage binds. Each flag overlays a host mask file
+the Termux app cannot read/write/execute (`/data/system/packages.xml` with
+fallbacks, or a mode-000 file under the shield state directory) on top of
+every alias; paths containing spaces or `:` use safe bind-destination
+symlinks under `<rootfs>/var/lib/lfa/shield/<instance>/` that proot
+dereferences. The target is never moved, copied, modified or deleted.
+`status`/`list` are read-only and `--json` is machine-readable; `--dry-run`
+plans without writing; `--force` allows hard-linked files with a warning.
+Nested paths are consolidated, reserved system paths and symlink escapes are
+refused, and `lfa remove` deletes the instance's policy file. Changes apply to
+new sessions only, and direct `proot-distro login` outside LFA receives no
+flags.
+
 `lib/lfa-microphone.sh` is the Android microphone bridge. The live path
 runs `scrcpy --no-video --audio-source=mic --no-playback --require-audio`
 over a paired adb serial, records Matroska audio to a FIFO under

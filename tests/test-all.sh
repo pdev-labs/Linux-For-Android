@@ -4324,7 +4324,16 @@ FAKEXFCONF
 cat > "$T/fakebin/proot-distro" <<'FAKEPDDISPLAY'
 #!/bin/bash
 printf '%s\n' "$*" >> "${LFA_TEST_PD_LOG:-/dev/null}"
-_inst="${2:-}"
+_inst=""
+for _a in "$@"; do
+    case "$_a" in login|-*|*/*) continue ;; esac
+    if [ -d "$PREFIX/var/lib/proot-distro/containers/$_a/rootfs" ] || \
+       [ -d "$PREFIX/var/lib/proot-distro/installed-rootfs/$_a" ]; then
+        _inst="$_a"
+        break
+    fi
+done
+[ -n "$_inst" ] || _inst="${2:-}"
 shift 2
 while [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done
 [ $# -gt 0 ] && shift
@@ -9745,6 +9754,416 @@ check "Y39b troubleshooting doctor" 'lfa doctor' "$REPO/docs/TROUBLESHOOTING.md"
 check "Y39b incompatible recipe" 'RECIPES.md' "$REPO/docs/INCOMPATIBLE.md"
 check "Y39b incompatible doctor" 'DOCTOR.md' "$REPO/docs/INCOMPATIBLE.md"
 check "Y39b test report recipes" 'Recipes and self-healing doctor' "$REPO/docs/TEST-REPORT.md"
+
+echo "===== Y40: guest path shield ====="
+fresh_env
+cp "$T/fakebin/proot-distro.base" "$T/fakebin/proot-distro"
+Y40="$T/y40"
+mkdir -p "$Y40"
+: > "$Y40/mask"
+chmod 000 "$Y40/mask"
+export LFA_SHIELD_MASK_SRC="$Y40/mask"
+unset LFA_SHIELD_BUSY LFA_SHIELD_ROOT LFA_SHIELD_SHARED_ROOT
+AR40="$PREFIX/var/lib/proot-distro"
+SR40="$AR40/containers/sinst/rootfs"
+TR40="$AR40/installed-rootfs/tinst"
+for _r40 in "$SR40" "$TR40"; do
+    mkdir -p "$_r40/etc" "$_r40/var/lib/lfa" "$_r40/var/lib/dpkg" "$_r40/usr" \
+        "$_r40/bin" "$_r40/sbin" "$_r40/lib64" "$_r40/run" "$_r40/boot" \
+        "$_r40/proc" "$_r40/sys" "$_r40/dev" "$_r40/tmp" "$_r40/root" \
+        "$_r40/home/tester/Private Folder" "$_r40/home/tester/Nested/Deep" \
+        "$_r40/home/tester/Other"
+    printf 'DISTRO="debian"\nDE="none"\nSERVER="none"\nUSER_NAME="tester"\n' \
+        > "$_r40/etc/termux-linux-manager.conf"
+    printf 'root:x:0:0:root:/root:/bin/sh\n' > "$_r40/etc/passwd"
+done
+SP40="$HOME/storage/shared"
+mkdir -p "$SP40/Shared Secret"
+printf 'shared-secret\n' > "$SP40/Shared Secret/s.txt"
+printf 'shared-file\n' > "$SP40/shared.txt"
+printf 'colon-secret\n' > "$SP40/Colon:Name"
+printf 'outside\n' > "$SP40/not-used.txt"
+ln -s /etc/passwd "$SP40/outside"
+printf 'top-secret\n' > "$SR40/home/tester/private.txt"
+printf 'folder-secret\n' > "$SR40/home/tester/Private Folder/f.txt"
+printf 'nested-secret\n' > "$SR40/home/tester/Nested/Deep/x.txt"
+printf 'nested2\n' > "$SR40/home/tester/Nested/y.txt"
+printf 'other\n' > "$SR40/home/tester/Other/z.txt"
+printf 'other-t\n' > "$TR40/home/tester/other-t.txt"
+printf 'gone\n' > "$TR40/home/tester/gone.txt"
+printf 'hard\n' > "$SR40/home/tester/hard.txt"
+ln "$SR40/home/tester/hard.txt" "$SR40/home/tester/hard2.txt"
+printf 'evil\n' > "$SR40/home/tester/evil; touch PWNED2"
+printf 'dollar\n' > "$SR40/home/tester/\$(touch PWNED3)"
+printf 'quoted\n' > "$SR40/home/tester/Quote\"Path"
+ln -s /home/tester/private.txt "$SR40/home/tester/link-to-private.txt"
+ln -s /etc/passwd "$SR40/home/tester/escape"
+
+S40() { ( cd "$Y40" && bash "$REPO/install_linux.sh" --cli shield "$@" ); }
+FLAGS40() {
+    bash -c 'PREFIX="$1"; HOME="$2"; LFA_SHIELD_MASK_SRC="$3"; . "$4"; lfa_shield_flags "$5"' \
+        _ "$PREFIX" "$HOME" "$Y40/mask" "$REPO/lib/lfa-shield.sh" "$1" 2>/dev/null
+}
+
+# Help, CLI wiring and static security invariants.
+bash -n "$REPO/lib/lfa-shield.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 shield syntax"; }
+S40 help > "$Y40/help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 help exit $rc"; }
+check "Y40 help usage" 'Usage: lfa shield' "$Y40/help.log"
+check "Y40 help add" 'add | enable PATH' "$Y40/help.log"
+check "Y40 help remove" 'remove | disable PATH' "$Y40/help.log"
+check "Y40 help status" 'status | st' "$Y40/help.log"
+check "Y40 help list" 'list | ls' "$Y40/help.log"
+check "Y40 help on" '  on ' "$Y40/help.log"
+check "Y40 help off" '  off ' "$Y40/help.log"
+check "Y40 help new sessions" 'new LFA-launched sessions' "$Y40/help.log"
+check "Y40 help restart warning" 'restart running sessions' "$Y40/help.log"
+check "Y40 help new session wording" 'new LFA-launched sessions' "$Y40/help.log"
+check "Y40 help guest-only limit" 'guest-only access guard' "$Y40/help.log"
+check "Y40 help not encryption" 'not encryption' "$Y40/help.log"
+check "Y40 help direct login caveat" 'proot-distro login' "$Y40/help.log"
+check "Y40 help hard links" '--force' "$Y40/help.log"
+check "Y40 help policy path" '$PREFIX/var/lib/lfa/shield/<instance>.conf' "$Y40/help.log"
+S40 --help > "$Y40/help2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 shield --help" 'Usage: lfa shield' "$Y40/help2.log" || { fail=$((fail+1)); echo "FAIL: Y40 --help exit $rc"; }
+bash "$REPO/install_linux.sh" --cli help > "$Y40/clihelp.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 CLI help exit $rc"; }
+check "Y40 CLI help shield" 'shield                   lock guest files/folders' "$Y40/clihelp.log"
+check "Y40 CLI example shield add" 'lfa shield add /home/user/Private -i ubuntu' "$Y40/clihelp.log"
+check "Y40 CLI example shield status" 'lfa shield status -i ubuntu --json' "$Y40/clihelp.log"
+check "Y40 install sources shield" 'lib/lfa-shield.sh' "$REPO/install_linux.sh"
+check "Y40 install copies shield" 'cp -f "$LFA_DIR/lib/lfa-shield.sh" "$PREFIX/bin/lfa-shield.sh"' "$REPO/install_linux.sh"
+check "Y40 pd_login_flags shield" 'lfa_shield_flags "$_inst" "$_rootfs"' "$REPO/install_linux.sh"
+check "Y40 pd_login shield order" 'proot-distro login "${SCRATCH_BIND[@]}" "${BRIDGE_BIND[@]}" "${USB_BIND[@]}" "${SHIELD_BIND[@]}" "${_out[@]}"' "$REPO/install_linux.sh"
+check "Y40 terminal shield order" 'proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" "${SHIELD_BIND[@]}" $DISTRO --user "$TERM_USER" --shared-tmp -- "${BRIDGE_ENV[@]}" /bin/bash -l' "$REPO/install_linux.sh"
+check "Y40 stop vnc shield flags" 'proot-distro login $NO_SYSVIPC $(lfa_shield_flags "$DISTRO" 2>/dev/null || true) $DISTRO --user "$VNC_USER"' "$REPO/install_linux.sh"
+check "Y40 storage before shield flags" 'proot-distro login "${_st_args[@]}" $(pd_login_flags) "$_id"' "$REPO/install_linux.sh"
+check "Y40 usb storage before shield" 'proot-distro login "${_storage[@]}" $(pd_login_flags) "$_inst"' "$REPO/lib/lfa-usb-classify.sh"
+check "Y40 uninstall policy cleanup" 'rm -f "$PREFIX/var/lib/lfa/shield/$INSTANCE_NAME.conf"' "$REPO/install_linux.sh"
+check_absent "Y40 policy never evaled" 'eval ' "$REPO/lib/lfa-shield.sh"
+check_absent "Y40 policy never sourced" '. "$_file"' "$REPO/lib/lfa-shield.sh"
+check_absent "Y40 shield no source builtin" 'source "' "$REPO/lib/lfa-shield.sh"
+
+# Policy validation and JSON output with two instances.
+S40 status > "$Y40/multi.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y40 multi-instance refusal" 'Multiple distributions installed. Choose one with -i NAME:' "$Y40/multi.log" || { fail=$((fail+1)); echo "FAIL: Y40 multi-instance exit $rc"; }
+check "Y40 multi lists sinst" 'sinst' "$Y40/multi.log"
+check "Y40 multi lists tinst" 'tinst' "$Y40/multi.log"
+S40 status -i missing > "$Y40/missinst.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y40 missing instance" "No installed distribution named 'missing'." "$Y40/missinst.log" || { fail=$((fail+1)); echo "FAIL: Y40 missing instance exit $rc"; }
+S40 status -i tinst > "$Y40/empty.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 empty status" 'No paths locked. Add one with: lfa shield add PATH -i tinst' "$Y40/empty.log" || { fail=$((fail+1)); echo "FAIL: Y40 empty status exit $rc"; }
+S40 add home/tester/relative -i sinst > "$Y40/rel.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y40 relative rejected" "Path must be an absolute guest path without '..' or control characters." "$Y40/rel.log" || { fail=$((fail+1)); echo "FAIL: Y40 relative exit $rc"; }
+S40 add /home/tester/../tester/private.txt -i sinst > "$Y40/dotdot.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y40 dotdot rejected" 'Path must be an absolute guest path' "$Y40/dotdot.log" || { fail=$((fail+1)); echo "FAIL: Y40 dotdot exit $rc"; }
+S40 add $'/home/tester/bad\nname' -i sinst > "$Y40/ctrl.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y40 control rejected" 'Path must be an absolute guest path' "$Y40/ctrl.log" || { fail=$((fail+1)); echo "FAIL: Y40 control exit $rc"; }
+S40 add / -i sinst > "$Y40/rootpath.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y40 root path rejected" 'Path must be an absolute guest path' "$Y40/rootpath.log" || { fail=$((fail+1)); echo "FAIL: Y40 root path exit $rc"; }
+for _rp40 in /proc /etc /usr /bin /sbin /lib64 /run /boot /tmp /var/lib/lfa "$PREFIX"; do
+    S40 add "$_rp40" -i sinst > "$Y40/res.log" 2>&1; rc=$?
+    if [ "$rc" = "1" ] && grep -qF 'Refusing to lock reserved system path:' "$Y40/res.log"; then
+        pass=$((pass+1))
+    else
+        fail=$((fail+1)); echo "FAIL: Y40 reserved path $_rp40 rc=$rc"
+    fi
+done
+S40 add /home/tester/missing-file -i sinst > "$Y40/missing.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y40 missing path refused" 'Path does not exist in sinst or points outside its guest mapping: /home/tester/missing-file' "$Y40/missing.log" || { fail=$((fail+1)); echo "FAIL: Y40 missing path exit $rc"; }
+S40 add /home/tester/escape -i sinst > "$Y40/escape.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y40 rootfs symlink to reserved refused" 'Refusing to lock reserved system path: /etc/passwd' "$Y40/escape.log" || { fail=$((fail+1)); echo "FAIL: Y40 escape exit $rc"; }
+S40 add /sdcard/outside -i sinst > "$Y40/symoutside.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y40 bind symlink escape refused" 'points outside its guest mapping: /sdcard/outside' "$Y40/symoutside.log" || { fail=$((fail+1)); echo "FAIL: Y40 bind symlink escape exit $rc"; }
+S40 add /home/tester/hard.txt -i sinst > "$Y40/hard.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y40 hardlink refused" 'Refusing hard-linked file (nlink=2)' "$Y40/hard.log" && check "Y40 hardlink force hint" 'Use --force to override' "$Y40/hard.log" || { fail=$((fail+1)); echo "FAIL: Y40 hardlink exit $rc"; }
+S40 add /home/tester/hard.txt -i sinst --force > "$Y40/hardforce.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 hardlink force accepted" '[*] Locked /home/tester/hard.txt (file) in sinst.' "$Y40/hardforce.log" || { fail=$((fail+1)); echo "FAIL: Y40 hardlink force exit $rc"; }
+S40 remove /home/tester/hard.txt -i sinst > "$Y40/hardrm.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 hardlink remove exit $rc"; }
+
+# Dry-run writes nothing; add/dry-run JSON.
+S40 add /home/tester/other-file -i tinst --dry-run > "$Y40/dry.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 dry-run missing exit $rc"; }
+S40 add /home/tester/other-t.txt -i tinst --dry-run > "$Y40/dry.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 dry-run add message" '[dry-run] would lock /home/tester/other-t.txt (file) in tinst' "$Y40/dry.log" || { fail=$((fail+1)); echo "FAIL: Y40 dry-run exit $rc"; }
+[ ! -e "$PREFIX/var/lib/lfa/shield/tinst.conf" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 dry-run wrote policy"; }
+S40 add /home/tester/other-t.txt -i tinst --dry-run --json > "$Y40/dry.json" 2>"$Y40/dry.err"; rc=$?
+if [ "$rc" = "0" ] && python3 - "$Y40/dry.json" <<'PY40D'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["format"] == "lfa-shield-v1" and d["ok"] is True and d["dry_run"] is True, d
+assert d["action"] == "add" and d["instance"] == "tinst" and d["path"] == "/home/tester/other-t.txt", d
+PY40D
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y40 dry-run JSON"; fi
+
+# Canonicalize a symlink lock and remove it through the symlink name.
+S40 add /home/tester/link-to-private.txt -i sinst > "$Y40/symadd.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 symlink canonicalized" '[*] Locked /home/tester/private.txt (file) in sinst.' "$Y40/symadd.log" || { fail=$((fail+1)); echo "FAIL: Y40 symlink add exit $rc"; }
+S40 list -i sinst > "$Y40/symlist.log" 2>&1
+check "Y40 list canonical symlink target" '/home/tester/private.txt' "$Y40/symlist.log"
+S40 remove /home/tester/link-to-private.txt -i sinst > "$Y40/symrm.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 remove via symlink" '[*] Unlocked /home/tester/private.txt in sinst.' "$Y40/symrm.log" || { fail=$((fail+1)); echo "FAIL: Y40 symlink remove exit $rc"; }
+
+# Add regular, folder (space), metacharacter, quoted, and shared paths.
+S40 add /home/tester/private.txt -i sinst > "$Y40/add1.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 add file" '[*] Locked /home/tester/private.txt (file) in sinst.' "$Y40/add1.log" || { fail=$((fail+1)); echo "FAIL: Y40 add file exit $rc"; }
+S40 add "/home/tester/Private Folder" -i sinst > "$Y40/add2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 add folder space" '[*] Locked /home/tester/Private Folder (folder) in sinst.' "$Y40/add2.log" || { fail=$((fail+1)); echo "FAIL: Y40 add folder exit $rc"; }
+S40 add '/home/tester/evil; touch PWNED2' -i sinst > "$Y40/add3.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 add metachar path" '[*] Locked /home/tester/evil; touch PWNED2 (file) in sinst.' "$Y40/add3.log" || { fail=$((fail+1)); echo "FAIL: Y40 add metachar exit $rc"; }
+S40 add '/home/tester/$(touch PWNED3)' -i sinst > "$Y40/add4.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 add dollar path exit $rc"; }
+S40 add '/home/tester/Quote"Path' -i sinst > "$Y40/addq.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 add quoted path exit $rc"; }
+S40 add /sdcard/shared.txt -i sinst > "$Y40/add5.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 add shared file" '[*] Locked /sdcard/shared.txt (file) in sinst.' "$Y40/add5.log" || { fail=$((fail+1)); echo "FAIL: Y40 add shared exit $rc"; }
+S40 add "/sdcard/Shared Secret" -i sinst > "$Y40/add6.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 add shared space exit $rc"; }
+S40 add /sdcard/Colon:Name -i sinst > "$Y40/add7.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 add colon path exit $rc"; }
+# The policy must not have been executed while writing or reading it.
+[ ! -e "$Y40/PWNED2" ] && [ ! -e "$Y40/PWNED3" ] && [ ! -e "$REPO/PWNED2" ] && [ ! -e "$REPO/PWNED3" ] \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 policy path evaluated shell commands"; }
+
+CONF40="$PREFIX/var/lib/lfa/shield/sinst.conf"
+[ -f "$CONF40" ] && [ "$(stat -c %a "$CONF40")" = "600" ] && [ "$(stat -c %a "$PREFIX/var/lib/lfa/shield")" = "700" ] \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 policy file/dir permissions"; }
+check "Y40 policy format line" 'FORMAT=lfa-shield-v1' "$CONF40"
+check "Y40 policy enabled line" 'ENABLED=1' "$CONF40"
+check "Y40 policy literal metachar" 'PATH=/home/tester/evil; touch PWNED2' "$CONF40"
+check "Y40 policy literal dollar" 'PATH=/home/tester/$(touch PWNED3)' "$CONF40"
+check "Y40 policy literal quote" 'PATH=/home/tester/Quote"Path' "$CONF40"
+check "Y40 policy shared" 'PATH=/sdcard/shared.txt' "$CONF40"
+
+# Nested consolidation and duplicate handling.
+S40 add /home/tester/Nested/Deep -i sinst > "$Y40/nested1.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 nested add child exit $rc"; }
+S40 add /home/tester/Nested -i sinst > "$Y40/nested2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 nested parent replaces" 'Replaced nested lock(s) covered by the new folder.' "$Y40/nested2.log" || { fail=$((fail+1)); echo "FAIL: Y40 nested parent exit $rc"; }
+check "Y40 nested parent in policy" 'PATH=/home/tester/Nested' "$CONF40"
+check_absent "Y40 nested child consolidated" 'PATH=/home/tester/Nested/Deep' "$CONF40"
+S40 add /home/tester/Nested/Deep/x.txt -i sinst > "$Y40/nested3.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 child covered no-op" '[=] Already locked or covered by a parent: /home/tester/Nested/Deep/x.txt' "$Y40/nested3.log" || { fail=$((fail+1)); echo "FAIL: Y40 covered child exit $rc"; }
+S40 add /home/tester/private.txt -i sinst > "$Y40/dup.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 duplicate no-op" '[=] Already locked or covered by a parent: /home/tester/private.txt' "$Y40/dup.log" || { fail=$((fail+1)); echo "FAIL: Y40 duplicate exit $rc"; }
+
+# Text status/list and JSON output.
+S40 status -i sinst > "$Y40/status.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 status header" 'Shield: sinst' "$Y40/status.log" || { fail=$((fail+1)); echo "FAIL: Y40 status exit $rc"; }
+check "Y40 status enabled" 'enabled: yes' "$Y40/status.log"
+check "Y40 status mask strong" "mask:    $Y40/mask (strong: yes)" "$Y40/status.log"
+check "Y40 status path exists" '/home/tester/private.txt [file, exists]' "$Y40/status.log"
+check "Y40 status folder type" '/home/tester/Private Folder [dir, exists]' "$Y40/status.log"
+check "Y40 status shared alias" '/storage/emulated/0/shared.txt' "$Y40/status.log"
+check "Y40 status restart note" 'Applies to new LFA-launched sessions; restart running sessions to apply changes.' "$Y40/status.log"
+LFA_SHIELD_BUSY=1 S40 status -i sinst > "$Y40/busy.log" 2>&1
+check "Y40 status running warning" 'running: yes (restart running sessions to apply changes)' "$Y40/busy.log"
+S40 list -i sinst > "$Y40/list.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 list header path" '/sdcard/shared.txt' "$Y40/list.log" || { fail=$((fail+1)); echo "FAIL: Y40 list exit $rc"; }
+S40 list -i sinst --json > "$Y40/list.json" 2>"$Y40/list.err"; rc=$?
+if [ "$rc" = "0" ] && python3 - "$Y40/list.json" <<'PY40L'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert isinstance(d, list), d
+for p in ["/home/tester/private.txt", "/home/tester/Private Folder",
+          "/home/tester/evil; touch PWNED2", "/home/tester/$(touch PWNED3)",
+          '/home/tester/Quote"Path', "/sdcard/shared.txt", "/sdcard/Shared Secret",
+          "/sdcard/Colon:Name", "/home/tester/Nested"]:
+    assert p in d, (p, d)
+PY40L
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y40 list JSON"; fi
+S40 status -i sinst --json > "$Y40/status.json" 2>"$Y40/status.err"; rc=$?
+if [ "$rc" = "0" ] && python3 - "$Y40/status.json" "$Y40/mask" "$PREFIX" "$HOME" "$SR40" <<'PY40S'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+mask, prefix, home, sr = sys.argv[2:6]
+assert d["format"] == "lfa-shield-v1", d
+assert d["instance"] == "sinst" and d["enabled"] is True and d["busy"] is False, d
+assert d["mask_source"] == mask and d["mask_strong"] is True, d
+by = {p["path"]: p for p in d["paths"]}
+for p in ["/home/tester/private.txt", "/home/tester/Private Folder",
+          "/home/tester/evil; touch PWNED2", "/home/tester/$(touch PWNED3)",
+          '/home/tester/Quote"Path', "/sdcard/shared.txt", "/sdcard/Shared Secret",
+          "/sdcard/Colon:Name", "/home/tester/Nested"]:
+    assert p in by, (p, sorted(by))
+assert by["/home/tester/private.txt"]["exists"] is True
+assert by["/home/tester/private.txt"]["type"] == "file"
+assert by["/home/tester/private.txt"]["hardlinks"] == 1
+assert by["/home/tester/Private Folder"]["type"] == "dir"
+assert by["/home/tester/Private Folder"]["hardlinks"] == 0
+root_aliases = set(by["/home/tester/private.txt"]["aliases"])
+assert "/home/tester/private.txt" in root_aliases, root_aliases
+assert prefix + "/var/lib/proot-distro/containers/sinst/rootfs/home/tester/private.txt" in root_aliases, root_aliases
+shared_aliases = set(by["/sdcard/shared.txt"]["aliases"])
+for a in ["/sdcard/shared.txt", "/mnt/sdcard/shared.txt", "/storage/emulated/0/shared.txt",
+          "/storage/self/primary/shared.txt", home + "/storage/shared/shared.txt"]:
+    assert a in shared_aliases, (a, shared_aliases)
+assert by['/home/tester/Quote"Path']["exists"] is True
+PY40S
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y40 status JSON"; fi
+S40 status -i tinst --json > "$Y40/status-t.json" 2>"$Y40/status-t.err"; rc=$?
+if [ "$rc" = "0" ] && python3 - "$Y40/status-t.json" <<'PY40T'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["instance"] == "tinst" and d["enabled"] is True and d["paths"] == [], d
+PY40T
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y40 instance isolation/empty JSON"; fi
+
+# Launch flags: every alias, spaces/colon helpers, ordering pair format.
+FLAGS40 sinst > "$Y40/flags.txt"
+check "Y40 flags root canonical" "$Y40/mask:/home/tester/private.txt" "$Y40/flags.txt"
+check "Y40 flags root prefix alias" "$Y40/mask:$PREFIX/var/lib/proot-distro/containers/sinst/rootfs/home/tester/private.txt" "$Y40/flags.txt"
+check "Y40 flags shared canonical" "$Y40/mask:/sdcard/shared.txt" "$Y40/flags.txt"
+check "Y40 flags shared mnt" "$Y40/mask:/mnt/sdcard/shared.txt" "$Y40/flags.txt"
+check "Y40 flags shared emulator" "$Y40/mask:/storage/emulated/0/shared.txt" "$Y40/flags.txt"
+check "Y40 flags shared self primary" "$Y40/mask:/storage/self/primary/shared.txt" "$Y40/flags.txt"
+check "Y40 flags shared home alias" "$Y40/mask:$HOME/storage/shared/shared.txt" "$Y40/flags.txt"
+check_absent "Y40 flags space path not raw" 'Private Folder' "$Y40/flags.txt"
+check_absent "Y40 flags colon path not raw" 'Colon:Name' "$Y40/flags.txt"
+grep -qF "$Y40/mask:/var/lib/lfa/shield/sinst/e" "$Y40/flags.txt" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 flags helper destination missing"; }
+HDIR40="$SR40/var/lib/lfa/shield/sinst"
+[ -d "$HDIR40" ] && [ "$(stat -c %a "$HDIR40")" = "755" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 helper dir/mode missing"; }
+find "$HDIR40" -type l -printf '%l\n' 2>/dev/null | grep -Fxq '/home/tester/Private Folder' && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 helper space symlink target"; }
+find "$HDIR40" -type l -printf '%l\n' 2>/dev/null | grep -Fxq '/sdcard/Colon:Name' && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 helper colon symlink target"; }
+if python3 - "$Y40/flags.txt" "$Y40/mask" <<'PY40F'
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+mask = sys.argv[2]
+assert len(lines) % 2 == 0 and lines, lines
+pairs = list(zip(lines[0::2], lines[1::2]))
+for flag, spec in pairs:
+    assert flag == "-b", (flag, spec)
+    assert spec.startswith(mask + ":"), spec
+    dest = spec[len(mask) + 1:]
+    assert dest and " " not in dest and ":" not in dest, dest
+assert len({spec for _, spec in pairs}) == len(pairs), "duplicate bind flags"
+PY40F
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y40 flags bind pairs/unique"; fi
+
+# Per-instance behavior, missing target handling, and cleanup.
+S40 add /home/tester/other-t.txt -i tinst > "$Y40/tadd.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 tinst add exit $rc"; }
+S40 add /home/tester/gone.txt -i tinst > "$Y40/tadd2.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 tinst add gone exit $rc"; }
+rm -f "$TR40/home/tester/gone.txt"
+S40 status -i tinst --json > "$Y40/tgone.json" 2>"$Y40/tgone.err"; rc=$?
+if [ "$rc" = "0" ] && python3 - "$Y40/tgone.json" <<'PY40G'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+by = {p["path"]: p for p in d["paths"]}
+assert by["/home/tester/gone.txt"]["exists"] is False, by
+assert by["/home/tester/gone.txt"]["type"] == "missing", by
+assert by["/home/tester/other-t.txt"]["exists"] is True, by
+PY40G
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y40 missing target status JSON"; fi
+check "Y40 tinst policy under installed-rootfs state" 'PATH=/home/tester/gone.txt' "$PREFIX/var/lib/lfa/shield/tinst.conf"
+FLAGS40 tinst > "$Y40/tflags.txt"
+check "Y40 tinst flags legacy rootfs alias" "$Y40/mask:$PREFIX/var/lib/proot-distro/installed-rootfs/tinst/home/tester/other-t.txt" "$Y40/tflags.txt"
+check_absent "Y40 sinst flags isolated from tinst" '/home/tester/other-t.txt' "$Y40/flags.txt"
+S40 remove /home/tester/gone.txt -i tinst > "$Y40/tgone-rm.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 remove missing stored path" '[*] Unlocked /home/tester/gone.txt in tinst.' "$Y40/tgone-rm.log" || { fail=$((fail+1)); echo "FAIL: Y40 remove missing exit $rc"; }
+S40 remove /home/tester/other-t.txt -i tinst --json > "$Y40/tother-rm.json" 2>"$Y40/tother-rm.err"; rc=$?
+if [ "$rc" = "0" ] && python3 - "$Y40/tother-rm.json" <<'PY40R'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["ok"] is True and d["action"] == "remove" and d["path"] == "/home/tester/other-t.txt", d
+PY40R
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y40 remove JSON"; fi
+[ ! -e "$TR40/var/lib/lfa/shield/tinst" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 tinst helper dir not cleaned"; }
+S40 list -i tinst --json > "$Y40/tempty.json" 2>"$Y40/tempty.err"
+[ "$(cat "$Y40/tempty.json")" = "[]" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 empty list JSON"; }
+S40 remove /home/tester/not-locked -i sinst > "$Y40/rmnone.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y40 remove unlocked error" 'Path is not locked in sinst: /home/tester/not-locked' "$Y40/rmnone.log" || { fail=$((fail+1)); echo "FAIL: Y40 remove unlocked exit $rc"; }
+
+# Off/on preserve the saved list and clean helper links; dry-run toggles nothing.
+S40 off -i sinst --dry-run --json > "$Y40/offdry.json" 2>"$Y40/offdry.err"; rc=$?
+if [ "$rc" = "0" ] && python3 - "$Y40/offdry.json" <<'PY40OD'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["ok"] is True and d["dry_run"] is True and d["action"] == "off", d
+PY40OD
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y40 off dry-run JSON"; fi
+grep -qF 'ENABLED=1' "$CONF40" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 off dry-run changed policy"; }
+S40 off -i sinst > "$Y40/off.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 off message" 'Shield disabled for sinst; saved paths kept.' "$Y40/off.log" || { fail=$((fail+1)); echo "FAIL: Y40 off exit $rc"; }
+check "Y40 off policy enabled 0" 'ENABLED=0' "$CONF40"
+check "Y40 off keeps paths" 'PATH=/home/tester/private.txt' "$CONF40"
+[ ! -e "$HDIR40" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 off helper dir remains"; }
+FLAGS40 sinst > "$Y40/off-flags.txt"
+[ ! -s "$Y40/off-flags.txt" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 off still emits flags"; }
+S40 status -i sinst --json > "$Y40/off-status.json" 2>"$Y40/off-status.err"
+python3 - "$Y40/off-status.json" <<'PY40OS' && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 off status JSON"; }
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["enabled"] is False and len(d["paths"]) > 0, d
+PY40OS
+S40 on -i sinst --json > "$Y40/on.json" 2>"$Y40/on.err"; rc=$?
+if [ "$rc" = "0" ] && python3 - "$Y40/on.json" <<'PY40ON'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["ok"] is True and d["action"] == "on" and d["enabled"] is True and d["paths"] > 0, d
+PY40ON
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y40 on JSON"; fi
+FLAGS40 sinst > "$Y40/on-flags.txt"
+[ -s "$Y40/on-flags.txt" ] && [ -d "$HDIR40" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 on did not restore helper/flags"; }
+
+# Policy parser hardening: malformed/tampered files are rejected as data.
+printf 'FORMAT=lfa-shield-v1\nENABLED=1\nEVIL=1\n' > "$CONF40"
+S40 status -i sinst > "$Y40/badkey.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y40 bad policy key" "Unknown shield policy key 'EVIL' at line 3" "$Y40/badkey.log" || { fail=$((fail+1)); echo "FAIL: Y40 bad key exit $rc"; }
+printf 'ENABLED=1\nPATH=/home/tester/private.txt\n' > "$CONF40"
+S40 status -i sinst > "$Y40/nofmt.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y40 policy missing format" 'Shield policy is missing FORMAT' "$Y40/nofmt.log" || { fail=$((fail+1)); echo "FAIL: Y40 missing format exit $rc"; }
+printf 'FORMAT=other-v9\nENABLED=1\n' > "$CONF40"
+S40 list -i sinst > "$Y40/badfmt.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y40 policy bad format" "Unsupported shield format 'other-v9'" "$Y40/badfmt.log" || { fail=$((fail+1)); echo "FAIL: Y40 bad format exit $rc"; }
+printf 'FORMAT=lfa-shield-v1\nENABLED=2\n' > "$CONF40"
+S40 status -i sinst > "$Y40/baden.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y40 policy bad enabled" "Invalid shield ENABLED value '2'" "$Y40/baden.log" || { fail=$((fail+1)); echo "FAIL: Y40 bad enabled exit $rc"; }
+printf 'FORMAT=lfa-shield-v1\nENABLED=1\nPATH=relative/path\n' > "$CONF40"
+S40 status -i sinst > "$Y40/badrel.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y40 policy relative path" 'Invalid shield PATH at line 3' "$Y40/badrel.log" || { fail=$((fail+1)); echo "FAIL: Y40 policy relative exit $rc"; }
+printf 'FORMAT=lfa-shield-v1\nENABLED=1\nPATH=/home//tester/private.txt\n' > "$CONF40"
+S40 status -i sinst > "$Y40/noncanon.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y40 policy non-canonical path" 'Non-canonical shield PATH at line 3' "$Y40/noncanon.log" || { fail=$((fail+1)); echo "FAIL: Y40 policy noncanonical exit $rc"; }
+printf 'FORMAT=lfa-shield-v1\nENABLED=1\nPATH=/etc/passwd\n' > "$CONF40"
+S40 status -i sinst > "$Y40/badres.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && check "Y40 policy reserved path" 'Reserved shield PATH at line 3' "$Y40/badres.log" || { fail=$((fail+1)); echo "FAIL: Y40 policy reserved exit $rc"; }
+printf 'FORMAT=lfa-shield-v1\nENABLED=1\nPATH=/home/tester/$(touch PWNED4)\n' > "$CONF40"
+chmod 600 "$CONF40"
+S40 status -i sinst > "$Y40/noteval.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 tampered path shown literally" '/home/tester/$(touch PWNED4) [missing]' "$Y40/noteval.log" || { fail=$((fail+1)); echo "FAIL: Y40 tampered policy exit $rc"; }
+[ ! -e "$Y40/PWNED4" ] && [ ! -e "$REPO/PWNED4" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40 tampered policy evaluated"; }
+rm -f "$CONF40"
+S40 status -i sinst > "$Y40/reset.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y40 missing policy resets empty" 'No paths locked. Add one with: lfa shield add PATH -i sinst' "$Y40/reset.log" || { fail=$((fail+1)); echo "FAIL: Y40 reset status exit $rc"; }
+
+# Y40b: documentation, links and honest limits.
+[ -s "$REPO/docs/SHIELD.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y40b shield guide missing"; }
+check "Y40b guide format" 'lfa-shield-v1' "$REPO/docs/SHIELD.md"
+check "Y40b guide command add" 'lfa shield add' "$REPO/docs/SHIELD.md"
+check "Y40b guide command status" 'lfa shield status' "$REPO/docs/SHIELD.md"
+check "Y40b guide alias" '/storage/emulated/0' "$REPO/docs/SHIELD.md"
+check "Y40b guide policy path" '$PREFIX/var/lib/lfa/shield/<instance>.conf' "$REPO/docs/SHIELD.md"
+check "Y40b guide never sourced" 'never sourced or' "$REPO/docs/SHIELD.md"
+check "Y40b guide new sessions" 'New sessions only' "$REPO/docs/SHIELD.md"
+check "Y40b guide guest only" 'Guest only' "$REPO/docs/SHIELD.md"
+check "Y40b guide not encryption" 'not encryption' "$REPO/docs/SHIELD.md"
+check "Y40b guide hard link caveat" '--force' "$REPO/docs/SHIELD.md"
+check "Y40b guide direct login caveat" 'Direct `proot-distro login` bypasses LFA' "$REPO/docs/SHIELD.md"
+check "Y40b guide mask source" '/data/system/packages.xml' "$REPO/docs/SHIELD.md"
+check "Y40b README link shield" 'docs/SHIELD.md' "$REPO/README.md"
+check "Y40b README shield command" 'lfa shield add /home/user/Private -i ubuntu' "$REPO/README.md"
+check "Y40b README shield limits" 'guest-only access guard' "$REPO/README.md"
+check "Y40b docs index shield" 'SHIELD.md' "$REPO/docs/README.md"
+check "Y40b architecture shield" 'lfa-shield.sh' "$REPO/docs/ARCHITECTURE.md"
+check "Y40b decisions D39" 'D39' "$REPO/docs/DECISIONS.md"
+check "Y40b changelog shield" 'lfa shield' "$REPO/CHANGELOG.md"
+check "Y40b troubleshooting section" '9.13' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y40b troubleshooting shield" 'lfa shield' "$REPO/docs/TROUBLESHOOTING.md"
+check "Y40b incompatible shield" 'SHIELD.md' "$REPO/docs/INCOMPATIBLE.md"
+check "Y40b test report shield" 'Guest path shield' "$REPO/docs/TEST-REPORT.md"
 
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }

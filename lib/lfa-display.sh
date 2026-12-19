@@ -212,9 +212,18 @@ lfa_display_state_set() { # $1=instance, $2=key, $3=value
     fi
 }
 
+lfa_display_pd_flags() { # $1=instance
+    if declare -F pd_login_flags >/dev/null 2>&1; then
+        pd_login_flags "$1" 2>/dev/null || true
+    fi
+}
+
 lfa_display_login() { # $1=instance, rest = guest command
     local _inst="$1"; shift
-    proot-distro login "$_inst" --user "$(lfa_display_user "$_inst")" --shared-tmp -- "$@"
+    local _flags
+    _flags="$(lfa_display_pd_flags "$_inst")"
+    # shellcheck disable=SC2086  # pd_login_flags is a word list
+    proot-distro login $_flags "$_inst" --user "$(lfa_display_user "$_inst")" --shared-tmp -- "$@"
 }
 
 lfa_display_call_guest() { # $1=instance, $2=action, $3=profile, $4=forced dpi; output on stdout
@@ -231,7 +240,10 @@ lfa_display_call_guest() { # $1=instance, $2=action, $3=profile, $4=forced dpi; 
     _screen="$(lfa_display_screen_for "$_inst")"
     _LFA_DISPLAY_GUEST_FILE="$(lfa_display_guest_path)"
     _guest="/tmp${_LFA_DISPLAY_GUEST_FILE#$PREFIX/tmp}"
-    proot-distro login "$_inst" --user "$_user" --shared-tmp -- \
+    local _flags
+    _flags="$(lfa_display_pd_flags "$_inst")"
+    # shellcheck disable=SC2086  # pd_login_flags is a word list
+    proot-distro login $_flags "$_inst" --user "$_user" --shared-tmp -- \
         env HOME="$_home" DISPLAY="$_screen" \
         LFA_DISPLAY_PROFILE="$_profile" LFA_DISPLAY_DPI="$_forced" \
         sh "$_guest" "$_action" "$_profile" "$_forced"
@@ -319,14 +331,16 @@ exec "$@"
 WATCHRUNNER
     chmod 755 "$_runner" 2>/dev/null || true
     _setsid="$(command -v setsid 2>/dev/null || true)"
+    # shellcheck disable=SC2046  # pd_login_flags is a word list
     if [ -n "$_setsid" ]; then
         "$_setsid" sh "$_runner" "$_pidfile" \
-            proot-distro login "$_inst" --user "$_user" --shared-tmp -- \
+            proot-distro login $(lfa_display_pd_flags "$_inst") "$_inst" --user "$_user" --shared-tmp -- \
             env HOME="$_home" DISPLAY="$_screen" \
             sh "$_guest" watch "$_inst" >"$(lfa_display_watch_log "$_inst")" 2>&1 &
     else
+        # shellcheck disable=SC2046  # pd_login_flags is a word list
         sh "$_runner" "$_pidfile" \
-            proot-distro login "$_inst" --user "$_user" --shared-tmp -- \
+            proot-distro login $(lfa_display_pd_flags "$_inst") "$_inst" --user "$_user" --shared-tmp -- \
             env HOME="$_home" DISPLAY="$_screen" \
             sh "$_guest" watch "$_inst" >"$(lfa_display_watch_log "$_inst")" 2>&1 &
     fi

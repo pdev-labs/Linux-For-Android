@@ -136,7 +136,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `3590` checks with 0 failures. The same suite runs on the
+> The test suite runs `3761` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -512,6 +512,19 @@ as experimental only.
   `--yes`; missing desktop packages and low disk space stay manual hints.
   `lfa support-bundle` aliases `lfa diagnostics`. See
   [docs/DOCTOR.md](docs/DOCTOR.md).
+- `lfa shield` locks guest files or folders in place for new LFA-launched
+  sessions by overlaying a host mask the Termux app cannot access over every
+  known guest alias (canonical rootfs path, `$PREFIX` alias, shared storage
+  aliases and `/tmp`); files are not moved, copied or encrypted. `add`/`enable`
+  and `remove`/`disable` manage a small per-instance policy under
+  `$PREFIX/var/lib/lfa/shield/<instance>.conf` (directory `0700`, file
+  `0600`) that is parsed as data and never sourced or `eval`'d. `status`,
+  `list`, `on`, `off`, `--json` and `--dry-run` inspect or batch-change saved
+  locks; system paths, symlink escapes and hard-linked files are refused
+  (hard links require `--force`). Changes apply to new sessions only and
+  direct `proot-distro login` outside LFA does not receive the flags. It is a
+  guest-only access guard, not encryption or protection from Termux itself.
+  See [docs/SHIELD.md](docs/SHIELD.md).
 - `lfa tailscale` is a temporary-only Tailscale userspace spike under
   `$PREFIX/tmp/lfa-tailscale-test`: `spike` downloads the Termux/Android build
   (`bropines/tailscale-termux-cli` release binaries), verifies both against
@@ -665,6 +678,7 @@ repair action keep the original apt/dpkg repair behavior.
 | `lfa fix` (`fx`) | apply the latest manager fixes to one distribution, no menus |
 | `lfa doctor` (`doc`) | self-healing diagnostics: read-only checks, `--fix` safe repairs, `--yes` destructive snap cleanup, `--dry-run`, `--json` |
 | `lfa recipe` | declarative `lfa-recipe-v1` environments: `list`, `show`, `validate`, `apply` (`--dry-run`, `--allow-hooks`), `export` |
+| `lfa shield` | guest-only path locks for new LFA sessions: `add`/`enable`, `remove`/`disable`, `status`, `list`, `on`, `off`, `--json`, `--dry-run`, `--force` hard-link override |
 | `lfa backup` (`bk`) | write `~/<instance>-backup.tar.gz` |
 | `lfa restore` (`rs`) | restore a backup file |
 | `lfa remove` (`rm`) | delete a distribution (`-y` skips the question) |
@@ -769,6 +783,11 @@ lfa recipe export -i ubuntu > ubuntu.recipe
 lfa doctor -i ubuntu --json
 lfa doctor -i ubuntu --fix
 lfa support-bundle
+lfa shield add /home/user/Private -i ubuntu
+lfa shield add "/sdcard/My Documents/Taxes" -i ubuntu
+lfa shield status -i ubuntu --json
+lfa shield off -i ubuntu
+lfa shield remove /home/user/Private -i ubuntu
 lfa tailscale spike
 lfa tailscale status
 lfa tailscale serve --bg http://127.0.0.1:8080
@@ -2663,7 +2682,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=3590 FAIL=0
+./tests/test-all.sh   # expect: PASS=3761 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

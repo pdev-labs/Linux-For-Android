@@ -937,3 +937,51 @@ dpkg-based distro, does not re-audit its own work, does not back up rewritten
 files, inspects home ownership only two levels deep, and treats manual
 desktop/disk findings as hints. `lfa doctor` does not replace the legacy
 installer `--doctor`/menu repair behavior.
+
+## D39: Shield locks guest paths in place with mask binds over every alias
+
+Decision: `lfa shield` (`lib/lfa-shield.sh`) stores a per-instance path list
+in `$PREFIX/var/lib/lfa/shield/<instance>.conf` (directory `0700`, file
+`0600`) as `FORMAT=lfa-shield-v1`, `ENABLED=0|1` and repeated `PATH=` lines.
+The file is parsed line by line as data — never sourced or `eval`'d — with
+unknown keys, malformed lines, non-canonical paths and reserved system paths
+rejected. `add`/`enable PATH` resolves the guest path through the rootfs or
+bind tree, refuses symlink escapes and hard-linked files (unless `--force`),
+consolidates nested locks, and stores the canonical guest path. At launch
+`lfa_shield_flags`, called from `pd_login_flags` and the generated
+`start-linux`/`terminal-linux` wrappers (plus the VNC-stop and direct
+login call sites), emits proot `-b` flags after storage binds. Each lock
+overlays a host file unreadable to the Termux app — `/data/system/packages.xml`
+with fallbacks to `/data/system/users/0.xml`, `/proc/1/mem` or `/proc/kcore`,
+else a mode-000 fallback file under the shield state directory — onto every
+known alias: the canonical rootfs path, the `$PREFIX` host view, `$HOME`,
+shared storage (`/sdcard`, `/mnt/sdcard`, `/storage/emulated/0`,
+`/storage/self/primary`, `/storage`) and `/tmp`/`$PREFIX/tmp`. Paths with
+spaces or `:` use symlink bind destinations under
+`<rootfs>/var/lib/lfa/shield/<instance>/`, dereferenced by proot, and those
+internal links are cleaned up when inactive. `status`/`list` are read-only,
+`--json` is pure JSON, `--dry-run` writes nothing, `on`/`off` toggle a
+per-instance master flag while preserving paths, and `lfa remove` deletes the
+policy file.
+
+Why: proot binds change remounts without copying, encrypting or rewriting the
+user's files, so in-place locks are fast and reversible. Covering every alias
+closes the obvious bypass of reading the same host file through the `$PREFIX`
+or shared-storage guest view, and putting shield binds after storage binds
+prevents proot-distro's default storage mounts from hiding the mask. Using a
+host file the Termux app cannot open as the mask avoids needing root, a new
+daemon or custom kernel support. A plain data policy with validated paths
+avoids shell injection through file names and keeps state inspectable.
+
+Cost: this is a guest-only access guard. Termux and other Android apps run
+as the same app UID and can still read the underlying files directly; it is
+not encryption and not a same-UID security boundary. Proot bindings are fixed
+when a session starts, so running terminals, desktops, headless servers,
+`lfa serve`, guest sshd and recipe/doctor sessions keep their old view until
+restarted, and open descriptors stay open. Direct `proot-distro login`
+bypasses LFA's flags. Locking a folder masks it as a non-directory (its
+contents are unreachable via `ENOTDIR`/`EACCES`), hard links to the same inode
+remain reachable (hence the `--force` requirement), and user-created symlinks
+are resolved at add time. Internal helper symlinks reveal a locked path name
+to the guest when it contains spaces/`:`; the fallback mask file is weaker
+than the system file; status busy detection scans `/proc` and is advisory.
