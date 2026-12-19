@@ -10682,6 +10682,179 @@ check "Y41b troubleshooting features" 'lfa features' "$REPO/docs/TROUBLESHOOTING
 check "Y41b incompatible features" 'FEATURES.md' "$REPO/docs/INCOMPATIBLE.md"
 check "Y41b test report features" 'Feature center' "$REPO/docs/TEST-REPORT.md"
 
+echo "===== Y42: release assets ====="
+Y42="$T/y42"
+rm -rf "$Y42"
+mkdir -p "$Y42"
+Y42_BUILD="$REPO/scripts/release/build-assets.sh"
+Y42_NAME="v9.9.9"
+Y42_ROOT="Linux-For-Android-$Y42_NAME"
+Y42_GIT="$(PATH=/usr/local/bin:/usr/bin:/bin command -v git 2>/dev/null || true)"
+if [ -z "$Y42_GIT" ]; then
+    Y42_GIT="$(PATH="${REAL_PREFIX:+$REAL_PREFIX/bin:}/usr/local/bin:/usr/bin:/bin" command -v git 2>/dev/null || true)"
+fi
+Y42_GIT="${Y42_GIT:-git}"
+
+[ -f "$Y42_BUILD" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y42 builder missing"; }
+[ -x "$Y42_BUILD" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y42 builder is not executable"; }
+bash -n "$Y42_BUILD" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y42 builder has a syntax error"; }
+
+if ( PATH="/usr/local/bin:/usr/bin:/bin"
+     export PATH
+     GIT_BIN="$Y42_GIT" bash "$Y42_BUILD" \
+        --ref HEAD --name "$Y42_NAME" --channel stable \
+        --out "$Y42/dist" --notes-out "$Y42/dist/release-notes.md" \
+        --allow-dirty > "$Y42/build.log" 2>&1 ); then
+    pass=$((pass+1))
+else
+    fail=$((fail+1))
+    echo "FAIL: Y42 asset build failed"
+    tail -n 5 "$Y42/build.log" 2>/dev/null || true
+fi
+
+Y42_DIST="$Y42/dist"
+Y42_FULL="$Y42_DIST/linux-for-android-$Y42_NAME-full.tar.gz"
+Y42_ZIP="$Y42_DIST/linux-for-android-$Y42_NAME-full.zip"
+Y42_MIN="$Y42_DIST/linux-for-android-$Y42_NAME-minimal.tar.gz"
+Y42_INST="$Y42_DIST/install_linux.sh"
+Y42_SUMS="$Y42_DIST/SHA256SUMS"
+Y42_NOTES="$Y42_DIST/release-notes.md"
+
+for _f in "$Y42_FULL" "$Y42_ZIP" "$Y42_MIN" "$Y42_INST" "$Y42_SUMS" "$Y42_NOTES"; do
+    [ -s "$_f" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y42 missing $(basename "$_f")"; }
+done
+
+tar -tzf "$Y42_FULL" > "$Y42/full.list" 2>/dev/null || true
+tar -tzf "$Y42_MIN" > "$Y42/min.list" 2>/dev/null || true
+python3 - "$Y42_ZIP" > "$Y42/zip.list" 2>/dev/null <<'PY' || true
+import sys, zipfile
+for name in zipfile.ZipFile(sys.argv[1]).namelist():
+    print(name)
+PY
+
+check "Y42 full has installer" "$Y42_ROOT/install_linux.sh" "$Y42/full.list"
+check "Y42 full has docs" "$Y42_ROOT/docs/RELEASING.md" "$Y42/full.list"
+check "Y42 full has tests" "$Y42_ROOT/tests/test-all.sh" "$Y42/full.list"
+check "Y42 full has README" "$Y42_ROOT/README.md" "$Y42/full.list"
+check "Y42 full has lib" "$Y42_ROOT/lib/lfa-web.sh" "$Y42/full.list"
+check "Y42 full has builder" "$Y42_ROOT/scripts/release/build-assets.sh" "$Y42/full.list"
+if diff <(LC_ALL=C sort "$Y42/full.list") <(LC_ALL=C sort "$Y42/zip.list") >/dev/null 2>&1; then
+    pass=$((pass+1))
+else
+    fail=$((fail+1)); echo "FAIL: Y42 zip and tar trees differ"
+fi
+check "Y42 minimal has installer" "$Y42_ROOT/install_linux.sh" "$Y42/min.list"
+check "Y42 minimal has lib" "$Y42_ROOT/lib/lfa-web.sh" "$Y42/min.list"
+check "Y42 minimal has plugins" "$Y42_ROOT/plugins/" "$Y42/min.list"
+check "Y42 minimal has assets" "$Y42_ROOT/assets/" "$Y42/min.list"
+check_absent "Y42 minimal excludes docs" "$Y42_ROOT/docs/" "$Y42/min.list"
+check_absent "Y42 minimal excludes tests" "$Y42_ROOT/tests/" "$Y42/min.list"
+check_absent "Y42 full excludes git" "$Y42_ROOT/.git/" "$Y42/full.list"
+check_absent "Y42 full excludes private keys" "id_rsa" "$Y42/full.list"
+check_absent "Y42 full excludes preferences" "preferences.conf" "$Y42/full.list"
+check_absent "Y42 zip excludes git" "$Y42_ROOT/.git/" "$Y42/zip.list"
+
+check "Y42 sums list full" "linux-for-android-$Y42_NAME-full.tar.gz" "$Y42_SUMS"
+check "Y42 sums list zip" "linux-for-android-$Y42_NAME-full.zip" "$Y42_SUMS"
+check "Y42 sums list minimal" "linux-for-android-$Y42_NAME-minimal.tar.gz" "$Y42_SUMS"
+check "Y42 sums list installer" "install_linux.sh" "$Y42_SUMS"
+if ( cd "$Y42_DIST" && sha256sum -c SHA256SUMS > "$Y42/verify.log" 2>&1 ); then
+    pass=$((pass+1))
+else
+    fail=$((fail+1)); echo "FAIL: Y42 checksums do not verify"
+fi
+
+# The same commit must produce the same bytes.
+if ( PATH="/usr/local/bin:/usr/bin:/bin"
+     export PATH
+     GIT_BIN="$Y42_GIT" bash "$Y42_BUILD" \
+        --ref HEAD --name "$Y42_NAME" --channel stable \
+        --out "$Y42/dist2" --allow-dirty > "$Y42/build2.log" 2>&1 ); then
+    if cmp -s "$Y42_SUMS" "$Y42/dist2/SHA256SUMS"; then
+        pass=$((pass+1))
+    else
+        fail=$((fail+1)); echo "FAIL: Y42 build is not deterministic"
+    fi
+else
+    fail=$((fail+1)); echo "FAIL: Y42 second build failed"
+fi
+
+check "Y42 notes mention minimal" "linux-for-android-$Y42_NAME-minimal.tar.gz" "$Y42_NOTES"
+check "Y42 notes mention sums" "SHA256SUMS" "$Y42_NOTES"
+check "Y42 notes mention installer" "install_linux.sh" "$Y42_NOTES"
+
+mkdir -p "$Y42/extract"
+tar -xzf "$Y42_MIN" -C "$Y42/extract" 2>/dev/null || true
+Y42_EXT="$Y42/extract/$Y42_ROOT"
+if [ -f "$Y42_EXT/install_linux.sh" ]; then
+    Y42_VER="$(bash "$Y42_EXT/install_linux.sh" --version 2>&1 || true)"
+    case "$Y42_VER" in
+        *"$LFA_EXPECTED_VERSION"*) pass=$((pass+1)) ;;
+        *) fail=$((fail+1)); echo "FAIL: Y42 extracted minimal version [$Y42_VER]" ;;
+    esac
+    if bash "$Y42_EXT/install_linux.sh" --help 2>&1 | grep -qF 'Usage:'; then
+        pass=$((pass+1))
+    else
+        fail=$((fail+1)); echo "FAIL: Y42 extracted minimal help"
+    fi
+else
+    fail=$((fail+1)); echo "FAIL: Y42 minimal did not extract"
+    fail=$((fail+1))
+fi
+
+# The verify mode must accept a good set and reject a tampered one.
+if ( PATH="/usr/local/bin:/usr/bin:/bin"
+     export PATH
+     GIT_BIN="$Y42_GIT" bash "$Y42_BUILD" --verify "$Y42_DIST" >/dev/null 2>&1 ); then
+    pass=$((pass+1))
+else
+    fail=$((fail+1)); echo "FAIL: Y42 verify rejected a good asset set"
+fi
+cp -R "$Y42_DIST" "$Y42/dist-bad"
+printf 'tampered\n' >> "$Y42/dist-bad/linux-for-android-$Y42_NAME-minimal.tar.gz"
+if ( PATH="/usr/local/bin:/usr/bin:/bin"
+     export PATH
+     GIT_BIN="$Y42_GIT" bash "$Y42_BUILD" --verify "$Y42/dist-bad" >/dev/null 2>&1 ); then
+    fail=$((fail+1)); echo "FAIL: Y42 verify accepted a tampered asset set"
+else
+    pass=$((pass+1))
+fi
+
+# Workflows must publish the same set from Actions.
+Y42_REL="$REPO/.github/workflows/release.yml"
+Y42_ROLL="$REPO/.github/workflows/rolling-release.yml"
+Y42_ALPHA="$REPO/.github/workflows/alpha-release.yml"
+check "Y42 stable workflow exists" "Build the release assets" "$Y42_REL"
+check "Y42 stable tag trigger" "tags: ['v*']" "$Y42_REL"
+check "Y42 stable marks latest" "--latest" "$Y42_REL"
+check "Y42 stable uploads archives" "dist/linux-for-android-*" "$Y42_REL"
+check "Y42 stable has dry run" "dry_run" "$Y42_REL"
+check "Y42 rolling uses builder" "--channel rolling" "$Y42_ROLL"
+check "Y42 rolling uploads minimal" "dist/linux-for-android-*" "$Y42_ROLL"
+check "Y42 rolling stays pre-release" "--latest=false" "$Y42_ROLL"
+check "Y42 CI builds assets" "--channel stable" "$REPO/.github/workflows/ci.yml"
+check "Y42 CI uploads artifacts" "name: release-assets" "$REPO/.github/workflows/ci.yml"
+check "Y42 alpha workflow exists" "source_ref" "$Y42_ALPHA"
+check "Y42 alpha stays pre-release" "--latest=false" "$Y42_ALPHA"
+check "Y42 alpha publishes tag" "alpha-latest" "$Y42_ALPHA"
+
+check "Y42 README mentions minimal" 'linux-for-android-<name>-minimal.tar.gz' "$REPO/README.md"
+check "Y42 README mentions sums" 'SHA256SUMS' "$REPO/README.md"
+check "Y42 README links releasing" 'docs/RELEASING.md' "$REPO/README.md"
+check "Y42 releasing lists minimal" '-minimal.tar.gz' "$REPO/docs/RELEASING.md"
+check "Y42 releasing lists zip" '-full.zip' "$REPO/docs/RELEASING.md"
+check "Y42 releasing lists alpha" 'alpha-latest' "$REPO/docs/RELEASING.md"
+check "Y42 alpha doc links release" 'alpha-latest' "$REPO/docs/ALPHA.md"
+check "Y42 contributing mentions builder" 'build-assets.sh' "$REPO/CONTRIBUTING.md"
+check "Y42 gitignore ignores dist" 'dist/' "$REPO/.gitignore"
+
+if "$Y42_GIT" -C "$REPO" ls-files | grep -qE '(^|/)dist/|\.(tar\.gz|tgz|zip)$'; then
+    fail=$((fail+1)); echo "FAIL: Y42 generated assets are tracked in git"
+else
+    pass=$((pass+1))
+fi
+
+echo ""
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }
 grep -qF 'docs/TROUBLESHOOTING.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z README does not link the troubleshooting guide"; }

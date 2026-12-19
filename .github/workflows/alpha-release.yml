@@ -1,0 +1,122 @@
+name: Alpha release
+
+# Refresh the alpha-latest pre-release from the alpha branch. Dispatch this
+# workflow from main so the workflow and builder come from main while the
+# packaged tree comes from the alpha commit. It is never marked latest.
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 'Branch or ref to package'
+        required: false
+        default: alpha
+        type: string
+      dry_run:
+        description: 'Build and upload run artifacts only; do not publish a release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: alpha-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and publish alpha assets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main for the workflow and builder
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Resolve the source commit
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          ref="${SOURCE_REF:-alpha}"
+          git fetch origin "$ref"
+          sha="$(git rev-parse FETCH_HEAD)"
+          echo "SOURCE_REF=$ref" >> "$GITHUB_ENV"
+          echo "SOURCE_SHA=$sha" >> "$GITHUB_ENV"
+          echo "SOURCE_SHORT=$(git rev-parse --short=12 "$sha")" >> "$GITHUB_ENV"
+
+      - name: Run the host suite on the source tree
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/alpha-src"
+          git worktree add "$RUNNER_TEMP/alpha-src" "$SOURCE_SHA"
+          ( cd "$RUNNER_TEMP/alpha-src" && chmod +x tests/test-all.sh && ./tests/test-all.sh )
+          git worktree remove --force "$RUNNER_TEMP/alpha-src"
+
+      - name: Build the release assets
+        run: |
+          set -euo pipefail
+          chmod +x scripts/release/build-assets.sh
+          ./scripts/release/build-assets.sh \
+            --ref "$SOURCE_SHA" \
+            --name alpha \
+            --channel alpha \
+            --out dist \
+            --notes-out dist/release-notes.md
+          ./scripts/release/build-assets.sh --verify dist
+
+      - name: Upload run artifacts (dry run)
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-alpha
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Move the alpha-latest tag
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f alpha-latest "$SOURCE_SHA"
+          git push --force origin refs/tags/alpha-latest
+
+      - name: Publish the pre-release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          title="Alpha build $(date -u +%Y-%m-%d) ($SOURCE_SHORT)"
+          if gh release view alpha-latest >/dev/null 2>&1; then
+            gh release edit alpha-latest \
+              --title "$title" \
+              --notes-file dist/release-notes.md \
+              --prerelease \
+              --latest=false
+          else
+            gh release create alpha-latest \
+              --title "$title" \
+              --notes-file dist/release-notes.md \
+              --prerelease \
+              --latest=false
+          fi
+          gh release upload alpha-latest \
+            dist/linux-for-android-* \
+            dist/install_linux.sh \
+            dist/SHA256SUMS \
+            --clobber
+
+      - name: Verify the published assets
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/verify"
+          mkdir -p "$RUNNER_TEMP/verify"
+          gh release download alpha-latest --dir "$RUNNER_TEMP/verify"
+          ./scripts/release/build-assets.sh --verify "$RUNNER_TEMP/verify"

@@ -15,6 +15,12 @@ tag names, define the order. See the table at the bottom.
 
 ### Added
 
+- Downloadable release assets for every channel. A stable tag, the rolling
+  build and the alpha snapshot now publish a minimal install archive, a full
+  source tar.gz, a full zip and `SHA256SUMS`, built inside GitHub Actions by
+  `scripts/release/build-assets.sh`. Every release job downloads its published
+  assets again and verifies the checksums. Nothing generated is committed; see
+  [docs/RELEASING.md](docs/RELEASING.md).
 - `lfa features` (`lib/lfa-features.sh`) adds a read-only feature center with
   an interactive TUI on terminals, `--plain` and `--json` output,
   per-instance targeting (`-i` or `i`) and confirmed canonical enable/disable

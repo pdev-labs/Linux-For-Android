@@ -84,7 +84,12 @@ matrix only after a real install.
 `main` is the rolling channel. A green CI run publishes the `rolling` branch and
 the `rolling-latest` pre-release, so a merged feature is installable without a
 manual tag. Do not commit to `rolling`; it is generated. Stable releases are
-tagged `vX.Y.Z` by hand. See [docs/RELEASING.md](docs/RELEASING.md).
+tagged `vX.Y.Z` by hand.
+
+Every channel publishes a minimal archive, a full tar.gz, a full zip and
+`SHA256SUMS`. The assets are built inside GitHub Actions by
+`scripts/release/build-assets.sh`; never commit `dist/` or attach a locally
+built archive. See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Reporting bugs
 

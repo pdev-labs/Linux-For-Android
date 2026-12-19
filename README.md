@@ -631,9 +631,10 @@ chmod +x install_linux.sh
 ```
 
 Update it later with `git -C ~/Linux-For-Android pull --ff-only`. The same build
-is available as a source archive from the
-[`rolling-latest` release](https://github.com/pdev-labs/Linux-For-Android/releases/tag/rolling-latest).
-See [docs/RELEASING.md](docs/RELEASING.md) for both channels.
+is downloadable from the
+[`rolling-latest` release](https://github.com/pdev-labs/Linux-For-Android/releases/tag/rolling-latest)
+as a minimal install archive, a full source archive (tar.gz or zip) and
+`SHA256SUMS`. See [docs/RELEASING.md](docs/RELEASING.md) for both channels.
 
 ### Alpha build
 
@@ -656,21 +657,41 @@ chmod +x install_linux.sh
 ```
 
 Choose Guided setup when the installer starts. To return to the stable release,
-install again with `--branch v1.7.1`.
+install again with `--branch v1.7.1`. The same snapshot is downloadable from the
+[`alpha-latest` pre-release](https://github.com/pdev-labs/Linux-For-Android/releases/tag/alpha-latest).
 
-### Install a release
+### Download from a release
 
-Pin the version when you need a reproducible install. Rolling builds are
-pre-releases and do not replace the stable `latest` release.
+Every release carries a complete, checksummed copy, so you do not need `git`.
+Pick the smallest file that matches what you need.
+
+| Asset | Use it for |
+|---|---|
+| `linux-for-android-<name>-minimal.tar.gz` | install only; smallest download |
+| `linux-for-android-<name>-full.tar.gz` | complete source, docs and tests |
+| `linux-for-android-<name>-full.zip` | the same tree for unzip/Windows users |
+| `SHA256SUMS` | verify any download |
+| `install_linux.sh` | compatibility only; it needs `lib/` |
+
+`<name>` is the stable tag (`v1.7.1`), `rolling` or `alpha`. Stable example;
+replace the tag with the newest one:
 
 ```bash
-pkg update -y && pkg install git -y
-git clone --depth 1 --branch v1.7.1 \
-  https://github.com/pdev-labs/Linux-For-Android.git
-cd Linux-For-Android
+pkg update -y && pkg install curl tar -y
+curl -fLO https://github.com/pdev-labs/Linux-For-Android/releases/download/v1.7.1/linux-for-android-v1.7.1-minimal.tar.gz
+curl -fLO https://github.com/pdev-labs/Linux-For-Android/releases/download/v1.7.1/SHA256SUMS
+sha256sum -c SHA256SUMS
+tar -xzf linux-for-android-v1.7.1-minimal.tar.gz
+cd Linux-For-Android-v1.7.1
 chmod +x install_linux.sh
 ./install_linux.sh
 ```
+
+For rolling use `rolling` in place of the version; for alpha use `alpha`. The
+release page repeats the exact commands for that build. Archives have no
+`.git`, so update by downloading the newer minimal archive and running
+`install_linux.sh` again. The full asset set, build pipeline and limits are in
+[docs/RELEASING.md](docs/RELEASING.md).
 
 ### Command line
 

@@ -2,6 +2,30 @@
 
 > Current development suite: `PASS=3861 FAIL=0`.
 
+## Release assets, 2026-12-19
+
+Host verification of the Actions-only release pipeline. The builder is run by
+GitHub Actions on tags, rolling pushes and alpha dispatches; the host suite
+runs the same script to check what it emits.
+
+| Check | Result |
+|---|---|
+| Host suite (`./tests/test-all.sh`) | `PASS=1201 FAIL=0` (63 Y42 checks) |
+| Full tar.gz | complete tree with `install_linux.sh`, `lib/`, `docs/RELEASING.md`, `tests/test-all.sh`, `scripts/release/build-assets.sh`; no `.git`, keys, preferences or logs |
+| Full zip | same member set as the full tar.gz |
+| Minimal tar.gz | installer, `lib/`, `plugins/`, `assets/`, `web/`, `codec/`, README, LICENSE, AUTHORS; excludes `docs/` and `tests/` |
+| Compatibility installer | `install_linux.sh` copy; documented as incomplete without `lib/` |
+| Checksums | `SHA256SUMS` lists every asset and `sha256sum -c` passes |
+| Determinism | two builds of the same commit produce identical `SHA256SUMS` |
+| Tamper check | builder `--verify` accepts the built set and rejects a modified archive |
+| Extracted minimal | `install_linux.sh --version` matches the installer and `--help` prints usage |
+| Workflows | `release.yml` triggers on `v*`, runs the suite, builds, publishes with `--latest`, uploads the set, verifies after upload, supports `dry_run`; `rolling-release.yml` and `alpha-release.yml` stay `--latest=false`; `ci.yml` builds and verifies the assets and uploads them as run artifacts |
+| Repo hygiene | no archives, `dist/` or checksum files are tracked; `dist/` is ignored |
+| GitHub Actions CI (run `50522910529`, PR #14) | `shellcheck`, `bash -n`, the full host suite (`PASS=1201 FAIL=0`) and the `release assets` job all passed; the job built the full/minimal/zip/installer set in the runner and uploaded it as the `release-assets` artifact |
+| Downloaded CI artifact | `SHA256SUMS` verified with `sha256sum -c` after download |
+| Phone (`temp-test-wireless` over sshd) | copied the CI-built minimal archive and `SHA256SUMS` into `$PREFIX/tmp/lfa-release-test` (mode `0700`), verified the checksum, extracted, `install_linux.sh --version` printed `Linux for Android Manager 1.7.1`, `--help` printed usage, every `lib/*.sh` passed `bash -n`; temp directory removed; active proot PID `31305`, sshd PID `4958` and port `8022` untouched |
+| Publishing workflows | **not run live yet**: `release.yml` and `alpha-release.yml` are dispatchable only after they land on `main`; the next green `main` push and the first `v*` tag exercise rolling and stable |
+
 ## Instance slots, 2026-12-17
 
 Host verification of `lfa slots`, slot-aware launcher templates, runtime

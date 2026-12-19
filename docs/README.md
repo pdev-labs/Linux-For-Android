@@ -12,7 +12,7 @@ Start here to understand the project rather than install it.
 | [DECISIONS.md](DECISIONS.md) | Why proot, why no Wayland, why the sudo shim is a ritual |
 | [TEST-REPORT.md](TEST-REPORT.md) | What was verified, on which device, with which version |
 | [CI-ANDROID.md](CI-ANDROID.md) | Android emulator workflows, matrix tiers, pinned APKs, and gaps |
-| [RELEASING.md](RELEASING.md) | Rolling and stable release channels, and how a build is published |
+| [RELEASING.md](RELEASING.md) | Stable, rolling and alpha release channels, downloadable assets, and how a build is published |
 | [ALPHA.md](ALPHA.md) | Installing and setting up the 2.0.0-alpha snapshot, and returning to stable |
 | [INCOMPATIBLE.md](INCOMPATIBLE.md) | Software that cannot run, and why shims cannot fix kernel limits |
 | [USB.md](USB.md) | Real USB devices in the guest: /dev/bus/usb, /dev/ttyUSB0, esptool, and their limits |

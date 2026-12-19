@@ -30,6 +30,11 @@ chmod +x install_linux.sh
 Choose Guided setup. The wizard asks for a distribution, a desktop, a display
 backend, and storage policies. The default answers work for a first install.
 
+The same snapshot is downloadable from the
+[`alpha-latest` pre-release](https://github.com/pdev-labs/Linux-For-Android/releases/tag/alpha-latest)
+as a minimal install archive, a full source archive and `SHA256SUMS`. That path
+does not need `git`; see [RELEASING.md](RELEASING.md#install-from-a-release).
+
 ## Setup choices
 
 | Choice | What it does |
