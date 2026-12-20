@@ -5,6 +5,11 @@ Runs the real serial bridge against a fake device: a socketpair stands in
 for the bulk endpoints, control requests are accepted and ignored, and the
 child command writes to the pty and reads the echo back.  This exercises the
 pty setup, the fork/inherit hand-off, the relay loop, and the exit path.
+
+Both a CDC ACM report and an FTDI FT232R report are exercised.  The FTDI
+device prepends its two-byte modem/line status header to the bulk-IN echo,
+so the bridge must strip it before handing bytes to the pty, and its control
+requests must use FTDI's vendor requests for 8N1, baud and DTR/RTS.
 """
 
 from __future__ import annotations
@@ -31,15 +36,15 @@ tty.claim = lambda fd, interface: None
 tty.release = lambda fd, interface: None
 
 controls: list = []
+ftdi_status = False
 
 
 def fake_control(fd, request_type, request, value, index, data=b"", length=None):
-    controls.append((request, value))
+    controls.append((request, value, index))
     return b"\x02\x00"
 
 
 tty.desc.control_transfer = fake_control
-
 
 out_attempts = 0
 
@@ -59,13 +64,15 @@ def fake_bulk(fd, endpoint, data, timeout=100):
         out_attempts += 1
         if out_attempts == 1:
             raise OSError(110, "timeout")
-        device.sendall(data)
+        # FTDI prepends a two-byte modem/line status header to every IN
+        # record; the bridge must remove it before handing bytes to the pty.
+        device.sendall((b"\x01\x60" + data) if ftdi_status else data)
     return len(data), b""
 
 
 tty.bulk_transfer = fake_bulk
 
-report = {
+CDC_REPORT = {
     "vid": "303a", "bus": "001", "dev": "002",
     "configurations": [{"interfaces": [
         {"number": 0, "class": "02", "endpoints": []},
@@ -73,6 +80,16 @@ report = {
             {"address": "0x81", "attributes": "0x02"},
             {"address": "0x02", "attributes": "0x02"}]},
     ]}],
+}
+
+FTDI_REPORT = {
+    "vid": "0403", "pid": "6001", "bus": "001", "dev": "002",
+    "configurations": [{"interfaces": [
+        {"number": 0, "class": "ff", "endpoints": [
+            {"address": "0x81", "attributes": "0x02",
+             "max_packet_size": 64},
+            {"address": "0x02", "attributes": "0x02",
+             "max_packet_size": 64}]}]}],
 }
 
 
@@ -113,32 +130,63 @@ if raised.returncode != 0:
 """
 
 
-def main() -> int:
-    with tempfile.TemporaryDirectory() as tmp:
-        node = os.path.join(tmp, "ttyUSB0")
-        child = os.path.join(tmp, "child.py")
+def run_case(tmp: str, name: str, report: dict, ftdi: bool) -> int:
+    global ftdi_status, out_attempts
+    node = os.path.join(tmp, "ttyUSB0-" + name)
+    child = os.path.join(tmp, "child.py")
+    if not os.path.exists(child):
         with open(child, "w", encoding="utf-8") as fh:
             fh.write(CHILD)
-        result = os.path.join(tmp, "reattach.txt")
-        command = [sys.executable, child, node, result, GRANDCHILD]
-        signal.alarm(30)
-        rc = tty.serve(3, report, node, 115200, command)
-        signal.alarm(0)
-        if rc != 0:
-            print("plumbing: bridge exited %d" % rc, file=sys.stderr)
+    result = os.path.join(tmp, "reattach-" + name + ".txt")
+    command = [sys.executable, child, node, result, GRANDCHILD]
+    controls.clear()
+    ftdi_status = ftdi
+    out_attempts = 0
+    signal.alarm(30)
+    rc = tty.serve(3, report, node, 115200, command)
+    signal.alarm(0)
+    if rc != 0:
+        print("plumbing %s: bridge exited %d" % (name, rc), file=sys.stderr)
+        return 1
+    if ftdi:
+        # Ftdi.open sets 8N1 and no flow control; the session baud is sent
+        # as the 115200 divisor; DTR set/clear comes from the control pipe
+        # and RTS from the grandchild's line report.
+        expected = [
+            (0x04, 0x0008, 0),
+            (0x02, 0x0000, 0),
+            (0x03, 0x001A, 0),
+            (0x01, 0x0101, 0),
+            (0x01, 0x0100, 0),
+            (0x01, 0x0202, 0),
+        ]
+        if controls != expected:
+            print("plumbing ftdi: control requests %r != %r" % (
+                controls, expected), file=sys.stderr)
             return 1
-        line_states = [value for request, value in controls if request == 0x22]
+    else:
+        line_states = [value for request, value, _index in controls
+                       if request == 0x22]
         # DTR set, DTR clear from the control pipe, then RTS from the
         # grandchild's line-file report.
         if line_states != [1, 0, 2]:
-            print("plumbing: line control not forwarded: %r" % (controls,),
+            print("plumbing cdc: line control not forwarded: %r" % (controls,),
                   file=sys.stderr)
             return 1
-        with open(result, encoding="utf-8") as fh:
-            pty = fh.read().strip()
-        if not pty.startswith("/dev/pts/"):
-            print("plumbing: grandchild had no usable pty path: %r" % (pty,),
-                  file=sys.stderr)
+    with open(result, encoding="utf-8") as fh:
+        pty = fh.read().strip()
+    if not pty.startswith("/dev/pts/"):
+        print("plumbing %s: grandchild had no usable pty path: %r" % (
+            name, pty), file=sys.stderr)
+        return 1
+    return 0
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory() as tmp:
+        if run_case(tmp, "cdc", CDC_REPORT, False) != 0:
+            return 1
+        if run_case(tmp, "ftdi", FTDI_REPORT, True) != 0:
             return 1
     print("plumbing: ok")
     return 0

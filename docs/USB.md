@@ -351,8 +351,18 @@ The bridge understands the usual USB-UART chips:
 |---|---|---|
 | CDC ACM | interface class `02`/`0a` | standard `SET_LINE_CODING` / `SET_CONTROL_LINE_STATE` |
 | CP210x | `10c4:*` | `SET_BAUDRATE`, `SET_LINE_CTL`, `SET_MHS` |
+| FTDI | `0403:6001` (FT232R), `0403:6015` (FT231X) | `SIO_SET_DATA` 8N1, `SIO_SET_FLOW_CTRL` off, `SIO_SET_BAUDRATE`, `SIO_SET_MODEM_CTRL` for DTR/RTS; strips the 2-byte status prefix from each bulk-IN record |
 | CH340 | `1a86:7523` | WCH divisor registers and `MODEM_CTRL` |
 | other | any | raw 8N1 pipe, no baud changes (use 115200 if the chip defaults to it) |
+
+For single-channel FTDI boards (FT232R, FT231X) the bridge sets 8N1,
+disables flow control, sends the divisor through `SIO_SET_BAUDRATE`
+(`0x03`), and drives DTR/RTS with `SIO_SET_MODEM_CTRL` (`0x01`). Every
+bulk-IN packet or short record begins with two modem/line status bytes; the
+bridge strips that prefix from each record before forwarding serial bytes to
+the pty, so esptool does not see `01 60` noise and its DTR/RTS automatic reset
+works without holding BOOT. Multi-channel FT2232/4232/FT232H channel offsets
+are not implemented.
 
 Baud changes made by the client are read from the pty termios and forwarded to
 the real chip. DTR/RTS changes (`TIOCMBIS`/`TIOCMBIC`/`TIOCMSET`) are caught by
@@ -938,7 +948,9 @@ The host suite fakes `termux-usb` and `proot-distro` and checks enumeration,
 the bridge files, the descriptor cache, guest `lsusb`, `lfa-usb`, `exec`,
 `attach`, `tty`, `flash`, `watch`, enable/disable, missing clients and
 malformed output. The descriptor parser and the serial bridge have self-tests
-that need no hardware:
+that need no hardware, including FTDI divisor encoding (9600 and 115200),
+modem-control requests, and stripping multiple status-prefixed records from
+one bulk-IN URB:
 
 ```bash
 python3 lib/usb-desc.py --selftest

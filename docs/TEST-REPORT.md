@@ -412,7 +412,7 @@ phone with an OTG adapter; do not claim them before that run.
 |---|---|
 | Host suite (`./tests/test-all.sh`) | `PASS=872 FAIL=0` |
 | Descriptor parser (`python3 lib/usb-desc.py --selftest`) | device and configuration descriptors parsed; sysfs blob built |
-| Serial bridge (`python3 lib/lfa-usb-tty.py --selftest`) | CH340 divisor encoding, CDC/CP210x detection, endpoint selection |
+| Serial bridge (`python3 lib/lfa-usb-tty.py --selftest`) | CH340 and FTDI divisor encoding, CDC/CP210x/FTDI detection, endpoint selection, FTDI modem-control requests and multi-packet status stripping |
 | Preload build | `lib/lfa-usb-node.c` built for the guest architecture, no `DT_NEEDED`; aarch64 prebuilt bundled |
 | Preload map | `open()` on a mapped node returns a duplicate of the inherited fd; reads and writes reach it; an unmapped node is untouched; DTR/RTS ioctls succeed and are forwarded to the bridge |
 | Enumeration | `termux-usb -l` JSON parsed into `devices.tsv`, `sys/`, and `state.env` |
