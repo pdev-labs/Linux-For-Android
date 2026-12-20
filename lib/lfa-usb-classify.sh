@@ -372,7 +372,7 @@ lfa_usb_class_known_type() {  # $1 vid, $2 pid
         0403:6010) printf 'FT2232 USB-UART bridge' ;;
         0403:6011) printf 'FT4232 USB-UART bridge' ;;
         0403:6014) printf 'FT232H USB-UART bridge' ;;
-        0403:6015) printf 'FT230X USB-UART bridge' ;;
+        0403:6015) printf 'FT230X/FT231X USB-UART bridge' ;;
         067b:2303) printf 'PL2303 USB-UART bridge' ;;
         303a:1001) printf 'Espressif ESP32 USB-JTAG serial' ;;
         303a:*) printf 'Espressif ESP32 USB device' ;;
@@ -711,7 +711,7 @@ lfa_usb_classify() {
         08) _has_msc=1 ;;
         02) _has_cdc=1 ;;
         03) _has_hid=1 ;;
-        01|07|09|0b|0d|0e|0f|10|dc|e0|11|12|13|14|dc|fe) ;;
+        01|07|09|0b|0d|0e|0f|10|dc|e0|11|12|13|14|fe) ;;
         06) ;;
         ff|00|'') ;;
     esac

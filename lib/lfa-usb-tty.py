@@ -12,7 +12,11 @@ devpts of its own.
 Supported bridges:
   CDC ACM   (class 0x02/0x0a: ESP32-S2/S3/C3 native USB bootloader)
   CP210x    (0x10c4: ESP32 DevKit, many boards)
+  FTDI      (0x0403:6001 FT232R, 0x0403:6015 FT231X)
   CH340     (0x1a86:7523: cheap ESP32/Arduino boards)
+
+FTDI single-channel bridges need their two-byte bulk-IN status prefix
+stripped; the bridge removes it before forwarding data to the pty.
 
 Baud changes made by the client (termios on the pty) are forwarded to the
 real chip, and DTR/RTS changes are forwarded through the session preload so
@@ -266,6 +270,71 @@ class Cp210x:
         control(self.fd, 0x41, 0x07, value, self.interface)         # SET_MHS
 
 
+class Ftdi:
+    """FTDI FT232R/FT231X single-channel USB-UART bridge.
+
+    Control requests are FTDI vendor requests (bmRequestType 0x40).  A
+    bulk-IN packet starts with two status bytes (modem, line) that must be
+    removed before the bytes are handed to the pty; status stripping is
+    handled for each bulk-IN completion in BulkIn or serve()'s fallback.
+    """
+
+    name = "ftdi"
+    CLKRATE = 48000000
+    DIVFRAC = (0, 3, 2, 4, 1, 5, 6, 7)
+
+    def __init__(self, fd: int, interface: int) -> None:
+        self.fd = fd
+        self.interface = interface
+        self.baud = 0
+        self.dtr = False
+        self.rts = False
+
+    def open(self) -> None:
+        # SIO_SET_DATA: 8N1, SIO_SET_FLOW_CTRL: none. Leave the latency
+        # timer at its default (16 ms) to avoid unnecessary status-only IN
+        # traffic. Do not send SIO_RESET at open: it clears DTR/RTS and can
+        # pulse the board's auto-reset circuit.
+        control(self.fd, 0x40, 0x04, 0x0008, 0)          # SET_DATA 8N1
+        control(self.fd, 0x40, 0x02, 0x0000, 0)          # SET_FLOW_CTRL none
+
+    @staticmethod
+    def divisor(baud: int) -> int:
+        """FT232R divisor with fraction bits, as Linux ftdi_sio encodes it."""
+        if baud <= 0:
+            raise BridgeError("ftdi: unsupported baud %r" % baud)
+        # DIV_ROUND_CLOSEST(48000000, 2 * baud)
+        divisor3 = (Ftdi.CLKRATE + baud) // (2 * baud)
+        value = divisor3 >> 3
+        value |= Ftdi.DIVFRAC[divisor3 & 7] << 14
+        if value == 1:
+            value = 0
+        elif value == 0x4001:
+            value = 1
+        return value
+
+    def set_baud(self, baud: int) -> None:
+        if baud <= 0 or baud == self.baud:
+            return
+        value = self.divisor(baud)
+        control(self.fd, 0x40, 0x03, value & 0xFFFF, (value >> 16) & 0xFFFF)
+        self.baud = baud
+
+    def set_lines(self, set_bits: int, clear_bits: int) -> None:
+        if set_bits & TIOCM_DTR:
+            self.dtr = True
+            control(self.fd, 0x40, 0x01, 0x0101, 0)      # DTR high
+        if clear_bits & TIOCM_DTR:
+            self.dtr = False
+            control(self.fd, 0x40, 0x01, 0x0100, 0)      # DTR low
+        if set_bits & TIOCM_RTS:
+            self.rts = True
+            control(self.fd, 0x40, 0x01, 0x0202, 0)      # RTS high
+        if clear_bits & TIOCM_RTS:
+            self.rts = False
+            control(self.fd, 0x40, 0x01, 0x0200, 0)      # RTS low
+
+
 class Ch340:
     name = "ch340"
     CLKRATE = 48000000
@@ -484,6 +553,8 @@ def pick_bridge(result: Dict[str, Any]) -> Tuple[str, int, Optional[Any]]:
             endpoints = iface.get("endpoints", [])
             bulk = [ep for ep in endpoints
                     if int(str(ep.get("attributes", "0x0")), 0) & 3 == 2]
+            if vid == "0403" and len(bulk) >= 2:
+                return "ftdi", int(iface.get("number", 0)), None
             if vid == "10c4" and len(bulk) >= 2:
                 return "cp210x", int(iface.get("number", 0)), None
             if vid == "1a86" and len(bulk) >= 2:
@@ -519,6 +590,53 @@ def find_endpoints(result: Dict[str, Any], interface: int,
     raise BridgeError("no bulk IN/OUT endpoint pair on this device")
 
 
+def find_endpoint_max_packet(result: Dict[str, Any], interface: int,
+                             address: int, cdc: bool) -> int:
+    """Return the IN endpoint's wMaxPacketSize, with a conservative default."""
+    for config in result.get("configurations", []):
+        for iface in config.get("interfaces", []):
+            if cdc:
+                if iface.get("class") != "0a":
+                    continue
+            elif int(iface.get("number", -1)) != interface:
+                continue
+            for ep in iface.get("endpoints", []):
+                try:
+                    if int(str(ep.get("address", "0x0")), 0) != address:
+                        continue
+                    packet = int(str(ep.get("max_packet_size", 0)), 0)
+                except (TypeError, ValueError):
+                    continue
+                if packet > 0:
+                    return packet & 0x7FF
+    return 64
+
+
+def strip_ftdi_status(data: bytes, max_packet: int) -> bytes:
+    """Strip FTDI's two-byte status prefix from each bulk-IN record.
+
+    A single URB completion can contain several max-packet-size records,
+    each with its own [modem_status, line_status] prefix, followed by a
+    short record.  Status-only records contribute no payload bytes.
+    """
+    if max_packet <= 2 or not data:
+        return b""
+    out = bytearray()
+    offset = 0
+    total = len(data)
+    while offset < total:
+        remaining = total - offset
+        if remaining >= max_packet:
+            out.extend(data[offset + 2:offset + max_packet])
+            offset += max_packet
+        elif remaining >= 2:
+            out.extend(data[offset + 2:offset + remaining])
+            break
+        else:
+            break
+    return bytes(out)
+
+
 def bulk_transfer(fd: int, endpoint: int, data: Any, timeout: int = 100) -> Tuple[int, bytes]:
     """Transfer bytes, or read up to `data` bytes when it is an int."""
     if isinstance(data, int):
@@ -551,10 +669,15 @@ class BulkIn:
 
     QUEUE_LIMIT = 131072
 
-    def __init__(self, fd: int, endpoint: int, size: int = 4096) -> None:
+    def __init__(self, fd: int, endpoint: int, size: int = 4096,
+                 ftdi_max_packet: int = 0) -> None:
         self.fd = fd
         self.endpoint = endpoint
         self.size = size
+        # FTDI chips prefix every bulk-IN record with two status bytes.
+        # Strip and drop status-only records here, before waking the relay
+        # loop, so a burst of idle status records cannot delay real data.
+        self.ftdi_max_packet = ftdi_max_packet
         self.buffer = ctypes.create_string_buffer(size)
         # The kernel writes the completion back into this exact address
         # after REAPURB, so keep the URB in a plain byte buffer and submit
@@ -628,17 +751,21 @@ class BulkIn:
             if status == 0:
                 if self.urb.actual_length > 0:
                     data = bytes(self.buffer.raw[:self.urb.actual_length])
-                    if os.environ.get("LFA_USB_DEBUG"):
-                        print("lfa-usb-tty: bulk-in %d %s" % (
-                            len(data), data[:24].hex()),
-                            file=sys.stderr, flush=True)
-                    with self.lock:
-                        self.chunks.append(data)
-                        self.queued += len(data)
-                    try:
-                        os.write(self.notify_w, b"x")
-                    except OSError:
-                        pass
+                    if self.ftdi_max_packet:
+                        data = strip_ftdi_status(data,
+                                                 self.ftdi_max_packet)
+                    if data:
+                        if os.environ.get("LFA_USB_DEBUG"):
+                            print("lfa-usb-tty: bulk-in %d %s" % (
+                                len(data), data[:24].hex()),
+                                file=sys.stderr, flush=True)
+                        with self.lock:
+                            self.chunks.append(data)
+                            self.queued += len(data)
+                        try:
+                            os.write(self.notify_w, b"x")
+                        except OSError:
+                            pass
             elif status in (-errno.ENODEV, -errno.ESHUTDOWN):
                 self.failed = True
                 return
@@ -823,6 +950,8 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
         bridge = Ch343(fd, interface)
     elif kind == "cp210x":
         bridge = Cp210x(fd, interface)
+    elif kind == "ftdi":
+        bridge = Ftdi(fd, interface)
     elif kind == "ch340":
         bridge = Ch340(fd, interface)
     else:
@@ -953,7 +1082,10 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
 
         clear_halt(fd, ep_in)
         clear_halt(fd, ep_out)
-        reader = BulkIn(fd, ep_in)
+        ftdi_max_packet = (
+            find_endpoint_max_packet(result, interface, ep_in, False)
+            if kind == "ftdi" else 0)
+        reader = BulkIn(fd, ep_in, ftdi_max_packet=ftdi_max_packet)
         if not reader.start():
             reader = None
 
@@ -1112,10 +1244,15 @@ def serve(fd: int, result: Dict[str, Any], node: str, baud: int,
                             break
                         if count <= 0:
                             break
+                        if kind == "ftdi":
+                            payload = strip_ftdi_status(
+                                payload, ftdi_max_packet)
+                        if not payload:
+                            continue
                         output += payload
                         if os.environ.get("LFA_USB_DEBUG"):
                             print("lfa-usb-tty: in %d %s" % (
-                                count, payload[:24].hex()),
+                                len(payload), payload[:24].hex()),
                                 file=sys.stderr, flush=True)
                         try:
                             written = os.write(master, output)
@@ -1245,6 +1382,97 @@ def selftest() -> int:
         calls.clear()
         reset_chip(cdc)
         assert [value for _req, value in calls] == [0, 2, 0], calls
+
+        # FTDI FT232R: endpoint classification, divisor encoding, 8N1/open
+        # requests, modem-control sequences, and multi-packet status stripping.
+        ftdi_report = {
+            "vid": "0403", "pid": "6001",
+            "configurations": [{"interfaces": [
+                {"number": 0, "class": "ff", "endpoints": [
+                    {"address": "0x81", "attributes": "0x02",
+                     "max_packet_size": 64},
+                    {"address": "0x02", "attributes": "0x02",
+                     "max_packet_size": 64}]}]}]}
+        assert pick_bridge(ftdi_report)[0] == "ftdi"
+        assert find_endpoints(ftdi_report, 0, False) == (0x81, 0x02, 0)
+        assert find_endpoint_max_packet(
+            ftdi_report, 0, 0x81, False) == 64
+        ftdi_report_231 = dict(ftdi_report, pid="6015")
+        assert pick_bridge(ftdi_report_231)[0] == "ftdi"
+        assert Ftdi.divisor(115200) == 0x001A, Ftdi.divisor(115200)
+        assert Ftdi.divisor(9600) == 0x4138, Ftdi.divisor(9600)
+
+        full_calls = []
+
+        def fake_full(fd, request_type, request, value, index,
+                      data=b"", length=None):
+            full_calls.append((request_type, request, value, index))
+
+        globals()["control"] = fake_full
+        ftdi = Ftdi(-1, 0)
+        ftdi.open()
+        assert full_calls == [
+            (0x40, 0x04, 0x0008, 0),
+            (0x40, 0x02, 0x0000, 0),
+        ], full_calls
+        full_calls.clear()
+        ftdi.set_baud(115200)
+        ftdi.set_baud(9600)
+        assert full_calls == [
+            (0x40, 0x03, 0x001A, 0),
+            (0x40, 0x03, 0x4138, 0),
+        ], full_calls
+        full_calls.clear()
+        ftdi.set_lines(TIOCM_DTR | TIOCM_RTS, 0)
+        ftdi.set_lines(0, TIOCM_DTR | TIOCM_RTS)
+        assert full_calls == [
+            (0x40, 0x01, 0x0101, 0),
+            (0x40, 0x01, 0x0202, 0),
+            (0x40, 0x01, 0x0100, 0),
+            (0x40, 0x01, 0x0200, 0),
+        ], full_calls
+
+        rec1 = b"\x01\x60" + bytes(range(1, 63))
+        rec2 = b"\x01\x60" + bytes(range(63, 125))
+        short = b"\x01\x60hello"
+        assert len(rec1) == 64 and len(rec2) == 64 and len(short) == 7
+        assert strip_ftdi_status(rec1 + rec2 + short, 64) == (
+            bytes(range(1, 125)) + b"hello")
+        assert strip_ftdi_status(b"\x01\x60", 64) == b""
+
+        # BulkIn drops status-only completions and strips each record before
+        # waking the relay loop, using the same per-record boundaries.
+        payload = bytes(i % 251 for i in range(96))
+        records = [b"\x01\x60" + payload[:62], b"\x01\x60",
+                   b"\x01\x60" + payload[62:]]
+        reader = BulkIn(-1, 0x81, ftdi_max_packet=64)
+        saved_ioctl = globals()["ioctl_addr"]
+        seen = [0]
+
+        def fake_ioctl(fd, request, address):
+            if request == USBDEVFS_SUBMITURB:
+                return 0
+            if request != USBDEVFS_REAPURB:
+                raise AssertionError(hex(request))
+            if seen[0] >= len(records):
+                raise OSError(errno.EIO, "done")
+            data = records[seen[0]]
+            seen[0] += 1
+            reader.urb.status = 0
+            reader.urb.actual_length = len(data)
+            ctypes.memmove(reader.buffer, data, len(data))
+            return 0
+
+        globals()["ioctl_addr"] = fake_ioctl
+        try:
+            reader._run()
+        finally:
+            globals()["ioctl_addr"] = saved_ioctl
+            os.close(reader.notify_r)
+            os.close(reader.notify_w)
+        chunks = reader.take()
+        assert [len(chunk) for chunk in chunks] == [62, 34], chunks
+        assert b"".join(chunks) == payload
     finally:
         globals()["control"] = saved
     print("selftest: ok")
