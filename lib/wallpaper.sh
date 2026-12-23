@@ -123,7 +123,17 @@ set_xfconf() { # channel property type value
 }
 
 # ---- XFCE ---------------------------------------------------------------
-if command -v xfconf-query >/dev/null 2>&1; then
+# Debian's LXDE metapackage can pull in xfconf-query; calling it without an
+# xfconfd session blocks forever. Only take the XFCE path for a real XFCE
+# session (XDG_CURRENT_DESKTOP is set by startxfce4/startlxde).
+_is_lxde=0
+if [ "${XDG_CURRENT_DESKTOP:-}" = "LXDE" ]; then
+    _is_lxde=1
+fi
+if command -v pgrep >/dev/null 2>&1 && pgrep -x lxpanel >/dev/null 2>&1; then
+    _is_lxde=1
+fi
+if command -v xfconf-query >/dev/null 2>&1 && [ "$_is_lxde" = "0" ]; then
     props="$(xfconf-query -c xfce4-desktop -l 2>/dev/null \
         | grep -E '/backdrop/.*/(last-image|last-single-image)$' || true)"
     if [ -n "$props" ]; then
