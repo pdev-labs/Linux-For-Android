@@ -621,6 +621,7 @@ lfa_containers_disable() {
             *) lfa_containers_error "Unknown option: $1"; return 2 ;;
         esac
     done
+    # shellcheck disable=SC2034  # read by select_installed_instance (sourced)
     CLI_INSTANCE="$_inst"
     require_proot_distro || return 1
     if [ -z "$(pd_instances 2>/dev/null)" ]; then
