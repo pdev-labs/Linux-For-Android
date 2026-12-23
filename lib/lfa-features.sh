@@ -571,6 +571,7 @@ _lf_tui_size() {
                 case "$_l" in ''|*[!0-9]*) _l=0 ;; esac
                 case "$_c" in ''|*[!0-9]*) _c=0 ;; esac
                 [ "$_l" -ge 10 ] 2>/dev/null && LF_TUI_LINES="$_l"
+                # shellcheck disable=SC2034  # TUI layout state
                 [ "$_c" -ge 40 ] 2>/dev/null && LF_TUI_COLS="$_c"
                 ;;
         esac
@@ -944,6 +945,7 @@ lfa_features_tui() {
     LF_TUI_FILTER=""
     LF_TUI_MSG=""
     LF_TUI_CONFIRM=""
+    # shellcheck disable=SC2034  # TUI overlay state
     LF_TUI_HELP=0
     LF_TUI_ACTIVE=1
     printf '\033[?1049h\033[?25l'

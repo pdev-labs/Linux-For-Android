@@ -12080,7 +12080,7 @@ elif [ "$SERVER" == "vnc" ]; then
         [ "$DE" = "lxde" ] && VNC_SES="startlxde"
         [ "$DE" = "mate" ] && VNC_SES="mate-session"
         [ "$DE" = "gnome" ] && VNC_SES="/usr/local/bin/start-gnome-session"
-        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}export PULSE_SERVER=$_slot_pulse_server; mkdir -p \$HOME/.vnc \$HOME/.config/tigervnc; printf 'geometry=%s\n' '$RESOLUTION' > \$HOME/.vnc/config; printf 'geometry=%s\n' '$RESOLUTION' > \$HOME/.config/tigervnc/config; if command -v vncserver >/dev/null 2>&1; then $VIRGL_ENV vncserver $_slot_display; rc=\$?; [ \$rc -eq 0 ] || exit \$rc; else $VIRGL_ENV Xvnc $_slot_display -geometry $RESOLUTION -depth 24 -rfbauth \$HOME/.config/tigervnc/passwd -SecurityTypes VncAuth > \$HOME/.vnc-xvnc.log 2>&1 & sleep 2; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; DISPLAY=$_slot_display dbus-run-session -- $VNC_SES > \$HOME/start-linux-session.log 2>&1; fi; exec sleep 2147483647" > "$VNC_LOG" 2>&1 ) >/dev/null 2>&1 &
+        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}export PULSE_SERVER=$_slot_pulse_server; mkdir -p \$HOME/.vnc \$HOME/.config/tigervnc; echo geometry=$RESOLUTION > \$HOME/.vnc/config; echo geometry=$RESOLUTION > \$HOME/.config/tigervnc/config; if command -v vncserver >/dev/null 2>&1; then $VIRGL_ENV vncserver $_slot_display; rc=\$?; [ \$rc -eq 0 ] || exit \$rc; else $VIRGL_ENV Xvnc $_slot_display -geometry $RESOLUTION -depth 24 -rfbauth \$HOME/.config/tigervnc/passwd -SecurityTypes VncAuth > \$HOME/.vnc-xvnc.log 2>&1 & sleep 2; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; DISPLAY=$_slot_display dbus-run-session -- $VNC_SES > \$HOME/start-linux-session.log 2>&1; fi; exec sleep 2147483647" > "$VNC_LOG" 2>&1 ) >/dev/null 2>&1 &
         SESSION_PID=$!
         echo $! > "$VNC_PIDFILE"
         printf 'Waiting for VNC on port %s' "$_slot_vncport"
@@ -13180,7 +13180,10 @@ install_linux() {
             fi
             INSTALL_CMD="apk add"
             LXDE_PKG="xfce4 xfce4-terminal dbus"
-            MATE_PKG="mate-desktop mate-session-manager marco mate-settings-daemon dbus"
+            # Alpine's meta-package brings the panel, caja, terminal, media
+            # applets and fonts; the bare session+marco list rendered a
+            # tofu dialog on the Oppo A37fw (no fonts, no panel).
+            MATE_PKG="mate-desktop-environment dbus-x11 font-dejavu"
             VNC_PKG="tigervnc"
             # shadow=useradd, bash=guest login shell (Alpine base lacks both).
             # No real sudo package: setuid elevation is impossible inside
