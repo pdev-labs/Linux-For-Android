@@ -12011,7 +12011,10 @@ install_linux() {
             fi
             INSTALL_CMD="apk add"
             LXDE_PKG="xfce4 xfce4-terminal dbus"
-            MATE_PKG="mate-desktop mate-session-manager marco mate-settings-daemon dbus"
+            # Alpine's meta-package brings the panel, caja, terminal, media
+            # applets and fonts; the bare session+marco list rendered a
+            # tofu dialog on the Oppo A37fw (no fonts, no panel).
+            MATE_PKG="mate-desktop-environment dbus-x11 font-dejavu"
             VNC_PKG="tigervnc"
             # shadow=useradd, bash=guest login shell (Alpine base lacks both).
             # No real sudo package: setuid elevation is impossible inside
