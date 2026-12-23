@@ -310,7 +310,7 @@ lfa_camera_pump_bin() {
 
 lfa_camera_guest_so() {  # $1 = instance, $2 = rootfs
     local _id="$1" _root="$2" _arch _pre _dst="/usr/local/lib/liblfa-camera-v4l2.so"
-    local _marker="/usr/local/lib/liblfa-camera-v4l2.lfa"
+    local _marker="$LFA_CAMERA_MARKER"
     local _tmp="$PREFIX/tmp/lfa-camera/lfa-camera-v4l2.c"
 
     if [ -e "$_root$_dst" ] && [ ! -e "$_root$_marker" ]; then
@@ -833,7 +833,7 @@ lfa_camera_enable() {
 
 lfa_camera_disable() {
     local _inst="" _do_stop=0 _root _dst="/usr/local/lib/liblfa-camera-v4l2.so"
-    local _marker="/usr/local/lib/liblfa-camera-v4l2.lfa" _removed="no"
+    local _marker="$LFA_CAMERA_MARKER" _removed="no"
     while [ $# -gt 0 ]; do
         case "$1" in
             -i|--instance) _inst="${2:-}"; shift 2 ;;

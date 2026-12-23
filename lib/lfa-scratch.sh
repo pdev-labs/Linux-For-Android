@@ -246,17 +246,10 @@ lfa_scratch_load() { # $1=id; sets LS_* variables from the manifest
     LS_ID="$1"
     LS_INSTANCE="$(lfa_scratch_manifest_get "$_f" INSTANCE)"
     LS_MODE="$(lfa_scratch_manifest_get "$_f" MODE)"
-    LS_USER="$(lfa_scratch_manifest_get "$_f" USER)"
     LS_TREE="$(lfa_scratch_manifest_get "$_f" TREE)"
-    LS_CONTAINER="$(lfa_scratch_manifest_get "$_f" CONTAINER)"
-    LS_ROOTFS="$(lfa_scratch_manifest_get "$_f" ROOTFS)"
-    LS_HOME_HOST="$(lfa_scratch_manifest_get "$_f" HOME_HOST)"
-    LS_HOME_GUEST="$(lfa_scratch_manifest_get "$_f" HOME_GUEST)"
     LS_PID="$(lfa_scratch_manifest_get "$_f" PID)"
-    LS_MONITOR_PID="$(lfa_scratch_manifest_get "$_f" MONITOR_PID)"
     LS_KEEP="$(lfa_scratch_manifest_get "$_f" KEEP)"
     LS_CREATED="$(lfa_scratch_manifest_get "$_f" CREATED)"
-    LS_PRELOAD="$(lfa_scratch_manifest_get "$_f" PRELOAD)"
     [ -n "$LS_KEEP" ] || LS_KEEP=0
     return 0
 }
@@ -482,6 +475,7 @@ lfa_scratch_prepare() { # $1=instance, $2=user, $3=mode (home|system|fast), $4=k
         done
         _login="lfa-scratch-$_id"
         _rootfs="$_tree/rootfs"
+        # shellcheck disable=SC2034  # consumed by the launcher template
         LFA_SCRATCH_BIND=(--isolated)
     fi
 
