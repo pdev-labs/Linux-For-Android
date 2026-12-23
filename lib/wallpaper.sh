@@ -167,7 +167,29 @@ fi
 
 # ---- LXDE ---------------------------------------------------------------
 if command -v pcmanfm >/dev/null 2>&1; then
-    [ -n "${DISPLAY:-}" ] && pcmanfm --set-wallpaper="$WALL" >/dev/null 2>&1 || true
+    if [ -n "${DISPLAY:-}" ]; then
+        # pcmanfm --set-wallpaper talks to the running desktop manager. At
+        # login it may start before pcmanfm --desktop is ready, and under
+        # proot the client can stay alive after setting the pixmap, so wait
+        # for the desktop process and cap the client with timeout.
+        if [ "${1:-}" = "--autostart" ]; then
+            _i=0
+            while [ "$_i" -lt 15 ]; do
+                if command -v pgrep >/dev/null 2>&1 \
+                    && pgrep -x pcmanfm >/dev/null 2>&1; then
+                    break
+                fi
+                sleep 1
+                _i=$((_i + 1))
+            done
+            sleep 1
+        fi
+        if command -v timeout >/dev/null 2>&1; then
+            timeout 8 pcmanfm --set-wallpaper="$WALL" >/dev/null 2>&1 || true
+        else
+            pcmanfm --set-wallpaper="$WALL" >/dev/null 2>&1 &
+        fi
+    fi
 fi
 
 # ---- MATE / GNOME -------------------------------------------------------
@@ -244,7 +266,42 @@ if [ "$DE" = "lxde" ]; then
         fi
         chmod 644 "$PCONF" 2>/dev/null || true
     done
-    echo "[*] Wallpaper: LXDE pcmanfm config seeded."
+    # On Debian/proot lxsession did not run its LXDE autostart file, so the
+    # panel and desktop never appeared. XDG autostart entries do run; use
+    # them and replace the session autostart file so normal systems do not
+    # start the panel or pcmanfm twice.
+    mkdir -p "$HOME_DIR/.config/lxsession/LXDE" "$HOME_DIR/.config/autostart" || exit 1
+    cat > "$HOME_DIR/.config/lxsession/LXDE/autostart" <<'LFA_LXDE_AS_EOF'
+# Linux-for-Android: panel/desktop are started from XDG autostart entries.
+LFA_LXDE_AS_EOF
+    cat > "$HOME_DIR/.config/autostart/lfa-lxde-panel.desktop" <<'LFA_LXDE_PANEL_EOF'
+[Desktop Entry]
+Type=Application
+Name=LXDE Panel
+Exec=lxpanel --profile LXDE
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+LFA_LXDE_PANEL_EOF
+    cat > "$HOME_DIR/.config/autostart/lfa-lxde-desktop.desktop" <<'LFA_LXDE_DESKTOP_EOF'
+[Desktop Entry]
+Type=Application
+Name=LXDE Desktop
+Exec=pcmanfm --desktop --profile LXDE
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+LFA_LXDE_DESKTOP_EOF
+    chmod 644 "$HOME_DIR/.config/lxsession/LXDE/autostart" \
+        "$HOME_DIR/.config/autostart/lfa-lxde-panel.desktop" \
+        "$HOME_DIR/.config/autostart/lfa-lxde-desktop.desktop" 2>/dev/null || true
+    # PolicyKit/logind are unavailable in proot: lxpolkit shows a "No session
+    # for pid" error dialog on login and uses ~13 MB RAM.
+    DESKCONF="$ROOT/etc/xdg/lxsession/LXDE/desktop.conf"
+    if [ -f "$DESKCONF" ]; then
+        sed -i 's|^polkit/command=.*|polkit/command=|' "$DESKCONF" 2>/dev/null || true
+    fi
+    echo "[*] Wallpaper: LXDE session autostart configured."
 fi
 
 echo "[*] Wallpaper: $DE autostart entry installed for '$USER_NAME'."
