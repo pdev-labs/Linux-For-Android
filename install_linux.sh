@@ -7313,14 +7313,26 @@ lfa_cli_usb() {
 # lfa-lib.sh. Keep these two helpers here as well so `lfa status` works on a
 # fresh install (they are also written into lfa-lib.sh for the launchers).
 lfa_pid_matches() {   # $1 = pid, rest = patterns that must appear in cmdline
-    local _pid="$1" _cmd _pat
+    local _pid="$1" _cmd _pat _kids _kid _kc
     shift
     [ -n "$_pid" ] || return 1
     kill -0 "$_pid" 2>/dev/null || return 1
-    _cmd="$(tr '\0' ' ' < "/proc/$_pid/cmdline" 2>/dev/null)" || return 1
-    [ -n "$_cmd" ] || return 1
-    for _pat in "$@"; do
-        case "$_cmd" in *"$_pat"*) return 0 ;; esac
+    _cmd="$(tr '\0' ' ' < "/proc/$_pid/cmdline" 2>/dev/null)"
+    if [ -n "$_cmd" ]; then
+        for _pat in "$@"; do
+            case "$_cmd" in *"$_pat"*) return 0 ;; esac
+        done
+    fi
+    # A background session launcher is a subshell of start-linux; the
+    # managed proot/Xvnc process is its child. Match one level down so a
+    # pidfile recorded from $! still identifies the session.
+    _kids="$(pgrep -P "$_pid" 2>/dev/null || true)"
+    for _kid in $_kids; do
+        _kc="$(tr '\0' ' ' < "/proc/$_kid/cmdline" 2>/dev/null)" || continue
+        [ -n "$_kc" ] || continue
+        for _pat in "$@"; do
+            case "$_kc" in *"$_pat"*) return 0 ;; esac
+        done
     done
     return 1
 }
@@ -11232,14 +11244,26 @@ lfa_virgl_watch() {  # $1=instance $2=backend $3...=logs
 # belong to something completely unrelated. Verify the command line before
 # signalling anything.
 lfa_pid_matches() {   # $1 = pid, rest = patterns that must appear in cmdline
-    local _pid="$1" _cmd _pat
+    local _pid="$1" _cmd _pat _kids _kid _kc
     shift
     [ -n "$_pid" ] || return 1
     kill -0 "$_pid" 2>/dev/null || return 1
-    _cmd="$(tr '\0' ' ' < "/proc/$_pid/cmdline" 2>/dev/null)" || return 1
-    [ -n "$_cmd" ] || return 1
-    for _pat in "$@"; do
-        case "$_cmd" in *"$_pat"*) return 0 ;; esac
+    _cmd="$(tr '\0' ' ' < "/proc/$_pid/cmdline" 2>/dev/null)"
+    if [ -n "$_cmd" ]; then
+        for _pat in "$@"; do
+            case "$_cmd" in *"$_pat"*) return 0 ;; esac
+        done
+    fi
+    # A background session launcher is a subshell of start-linux; the
+    # managed proot/Xvnc process is its child. Match one level down so a
+    # pidfile recorded from $! still identifies the session.
+    _kids="$(pgrep -P "$_pid" 2>/dev/null || true)"
+    for _kid in $_kids; do
+        _kc="$(tr '\0' ' ' < "/proc/$_kid/cmdline" 2>/dev/null)" || continue
+        [ -n "$_kc" ] || continue
+        for _pat in "$@"; do
+            case "$_kc" in *"$_pat"*) return 0 ;; esac
+        done
     done
     return 1
 }
@@ -11457,7 +11481,7 @@ else
     lfa_rootfs() { echo "$PREFIX/var/lib/proot-distro/installed-rootfs/$1"; }
     lfa_conf() { echo "$(lfa_rootfs "$1")/etc/termux-linux-manager.conf"; }
     lfa_clear_stale_display() { local _d="${1:-1}"; local _p=999999; [ -f "$PREFIX/tmp/.X${_d}-lock" ] && _p=$(tr -dc '0-9' < "$PREFIX/tmp/.X${_d}-lock" 2>/dev/null); [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && return 0; rm -f "$PREFIX/tmp/.X11-unix/X${_d}" "$PREFIX/tmp/.X${_d}-lock" 2>/dev/null; }; lfa_clear_stale_x1() { lfa_clear_stale_display "${1:-1}"; }
-    lfa_pid_matches() { local _p="$1" _c; shift; [ -n "$_p" ] || return 1; kill -0 "$_p" 2>/dev/null || return 1; _c="$(tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null)" || return 1; for _pat in "$@"; do case "$_c" in *"$_pat"*) return 0 ;; esac; done; return 1; }
+    lfa_pid_matches() { local _p="$1" _c _k _kc; shift; [ -n "$_p" ] || return 1; kill -0 "$_p" 2>/dev/null || return 1; _c="$(tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null)"; for _pat in "$@"; do case "$_c" in *"$_pat"*) return 0 ;; esac; done; for _k in $(pgrep -P "$_p" 2>/dev/null || true); do _kc="$(tr '\0' ' ' < "/proc/$_k/cmdline" 2>/dev/null)" || continue; for _pat in "$@"; do case "$_kc" in *"$_pat"*) return 0 ;; esac; done; done; return 1; }
 fi
 
 # Scratch session helper (temporary home/rootfs).
@@ -12301,18 +12325,33 @@ if [ "$SERVER" = "vnc" ] || [ "$SERVER" = "both" ]; then
         VNC_PID="$(cat "$VNC_PIDFILE" 2>/dev/null || true)"
         if [ -n "$VNC_PID" ]; then
             if lfa_pid_matches "$VNC_PID" "proot-distro" "proot" "Xvnc"; then
-                kill "$VNC_PID" 2>/dev/null || true
-                # The login wrapper runs `exec sleep`, so TERM reaches it
-                # directly. Escalate for a wedged proot: kill its children
-                # first, then the tracer, or an orphan keeps the session.
+                # The pidfile can point at the background start-linux
+                # subshell; its proot child is what holds the guest.
+                # Collect the tree first, otherwise TERM to the shell
+                # orphans proot and the session lingers.
+                _vnc_tree="$VNC_PID"
+                for _kid in $(pgrep -P "$VNC_PID" 2>/dev/null || true); do
+                    _vnc_tree="$_vnc_tree $_kid"
+                    for _grand in $(pgrep -P "$_kid" 2>/dev/null || true); do
+                        _vnc_tree="$_vnc_tree $_grand"
+                    done
+                done
+                # shellcheck disable=SC2086  # whitespace-separated pid list
+                kill $_vnc_tree 2>/dev/null || true
                 for _i in 1 2 3 4 5; do
-                    kill -0 "$VNC_PID" 2>/dev/null || break
+                    _vnc_alive=0
+                    for _vp in $_vnc_tree; do
+                        kill -0 "$_vp" 2>/dev/null && _vnc_alive=1
+                    done
+                    [ "$_vnc_alive" = "0" ] && break
                     sleep 1
                 done
-                if kill -0 "$VNC_PID" 2>/dev/null; then
-                    pkill -9 -P "$VNC_PID" 2>/dev/null || true
-                    kill -9 "$VNC_PID" 2>/dev/null || true
-                fi
+                for _vp in $_vnc_tree; do
+                    if kill -0 "$_vp" 2>/dev/null; then
+                        pkill -9 -P "$_vp" 2>/dev/null || true
+                        kill -9 "$_vp" 2>/dev/null || true
+                    fi
+                done
             else
                 echo "  (stale pidfile: PID $VNC_PID is not the managed VNC session, ignored)"
             fi
