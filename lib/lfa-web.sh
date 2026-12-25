@@ -63,7 +63,11 @@ lfa_web_prefix() {
 }
 
 lfa_web_state_dir() {
-    printf '%s/var/lib/lfa-web\n' "$(lfa_web_prefix)"
+    if [ -n "${LFA_WEB_STATE_DIR:-}" ]; then
+        printf '%s\n' "$LFA_WEB_STATE_DIR"
+    else
+        printf '%s/var/lib/lfa-web\n' "$(lfa_web_prefix)"
+    fi
 }
 
 lfa_web_conf_dir() {
@@ -534,7 +538,9 @@ lfa_web_doctor() {
     local _rc=0 _bind _py _ff _go _arch _x _inst="" _grab _display
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             -h|--help) lfa_web_usage; return 0 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
@@ -652,18 +658,26 @@ lfa_web_start() {
 
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            --bind) _bind="${2:-}"; shift 2 ;;
-            --port) _port="${2:-}"; shift 2 ;;
-            --ws-port) _wsport="${2:-}"; shift 2 ;;
-            --size) _size="${2:-}"; shift 2 ;;
-            --fps) _fps="${2:-}"; shift 2 ;;
-            --encoder) _encoder="${2:-}"; shift 2 ;;
-            --transport) _transport="${2:-}"; shift 2 ;;
+            -i|--instance|--bind|--port|--ws-port|--size|--fps|--encoder|--transport|--display)
+                if [ $# -lt 2 ]; then
+                    echo "[!] Missing value for $1." >&2
+                    return 2
+                fi
+                case "$1" in
+                    -i|--instance) _inst="$2" ;;
+                    --bind) _bind="$2" ;;
+                    --port) _port="$2" ;;
+                    --ws-port) _wsport="$2" ;;
+                    --size) _size="$2" ;;
+                    --fps) _fps="$2" ;;
+                    --encoder) _encoder="$2" ;;
+                    --transport) _transport="$2" ;;
+                    --display) _display="$2" ;;
+                esac
+                shift 2 ;;
             --view-only) _view_only=1; shift ;;
             --http) _http=1; shift ;;
             --detach) _detach=1; shift ;;
-            --display) _display="${2:-}"; shift 2 ;;
             -h|--help) lfa_web_usage; return 0 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
@@ -894,7 +908,9 @@ lfa_web_status() {
     local _inst="" _pid _state _url _enc _transport _viewers _started _uptime _now
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             -h|--help) lfa_web_usage; return 0 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
@@ -906,6 +922,9 @@ lfa_web_status() {
     _state="$(lfa_web_state_file "$_inst")"
     _pid="$(lfa_web_running_pid "$_inst" 2>/dev/null || true)"
     if [ -z "$_pid" ]; then
+        # A hard-killed server cannot stop its go2rtc child; clean it up
+        # before discarding the state that records its PID.
+        lfa_web_kill_orphan_go2rtc "$_state"
         rm -f "$_state" "$(lfa_web_pid_file "$_inst")" 2>/dev/null || true
         printf '%s: web desktop is not running.\n' "$_inst"
         return 0
@@ -938,7 +957,9 @@ lfa_web_stop() {
     local _inst="" _all=0 _i
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --all) _all=1; shift ;;
             -h|--help) lfa_web_usage; return 0 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;

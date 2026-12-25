@@ -1123,7 +1123,7 @@ check "V clean PATH" 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/
 check "V password gate" 'vnc-password' "$VS"
 check "V noninteractive vncpasswd" 'vncpasswd -f' "$VS"
 check "V keepalive launcher" 'exec sleep 2147483647' "$T/prefix/bin/start-linux"
-check "V stop escalates stuck wrapper" 'pkill -9 -P "$VNC_PID"' "$T/prefix/bin/stop-linux"
+check "V stop escalates stuck wrapper" 'pkill -9 -P "$_vp"' "$T/prefix/bin/stop-linux"
 check "V legacy Xvnc kill fallback" 'pkill -f "^/usr/bin/Xvnc $_slot_display( |\$)"' "$T/prefix/bin/stop-linux"
 check "V vnc config geometry" '.config/tigervnc/config' "$T/prefix/bin/start-linux"
 check "V xvnc fallback" 'Xvnc $_slot_display -geometry' "$T/prefix/bin/start-linux"
@@ -7918,8 +7918,8 @@ D36 worker start -i nope > "$Y36/guest-nope.log" 2>&1; rc=$?
 D36 worker start -i ubuntu > "$Y36/guest-start.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 guest start exit $rc"; cat "$Y36/guest-start.log" >&2; }
 check "Y36 guest start message" 'Distcc worker started for guest ubuntu (pid ' "$Y36/guest-start.log"
-check "Y36 guest proot user args" 'PROOT login ubuntu --user user --shared-tmp -- sh -c command -v distccd' "$A36_CALLS"
-check "Y36 guest proot worker args" 'PROOT login ubuntu --user user --shared-tmp -- sh -c exec distccd "$@" sh --daemon --no-detach --log-stderr --listen 127.0.0.1 --port 3635 --jobs 2 --allow 127.0.0.1' "$A36_CALLS"
+check "Y36 guest proot user args" 'PROOT login ubuntu --user user --shared-tmp -- sh -c PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH; command -v distccd' "$A36_CALLS"
+check "Y36 guest proot worker args" 'PROOT login ubuntu --user user --shared-tmp -- sh -c PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH; exec distccd "$@" sh --daemon --no-detach --log-stderr --listen 127.0.0.1 --port 3635 --jobs 2 --allow 127.0.0.1' "$A36_CALLS"
 [ -f "$rt36/worker-guest-ubuntu.pid" ] && [ "$(stat -c %a "$rt36/worker-guest-ubuntu.pid")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 guest pidfile"; }
 gpid="$(awk '{print $1}' "$rt36/worker-guest-ubuntu.pid" 2>/dev/null || true)"
 [ -n "$gpid" ] && kill -0 "$gpid" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y36 guest pid not alive"; }
@@ -11385,6 +11385,207 @@ PD_V5=1 "$LFA" restore "$T/y45-old.tar.gz" -i oldinst > "$T/y45-restore-same.log
 PD_V5=1 "$LFA" restore "$T/y45-old.tar.gz" > "$T/y45-restore-noargname.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y45 restore without -i exit $rc"; }
 check "Y45 restore without -i uses archive" "restore $T/y45-old.tar.gz" "$HOME/pd-calls.log"
+
+echo "===== Y46: audit hardening regressions ====="
+fresh_env
+Y46="$T/y46"
+mkdir -p "$Y46"
+AR46="$PREFIX/var/lib/proot-distro"
+R46="$AR46/containers/sinst/rootfs"
+mkdir -p "$R46/etc" "$R46/var" "$R46/usr" "$R46/bin" \
+    "$AR46/installed-rootfs/stub/etc" "$HOME/.config/linux-for-android"
+printf 'DISTRO="debian"\nDE="xfce4"\nSERVER="vnc"\n' > "$R46/etc/termux-linux-manager.conf"
+
+# Feature center: legacy conf-only stubs are not real instances.
+( . "$REPO/lib/lfa-features.sh"; lfa_features_instances ) > "$Y46/instances.txt" 2>/dev/null
+if grep -qx 'sinst' "$Y46/instances.txt" && ! grep -qx 'stub' "$Y46/instances.txt"; then
+    pass=$((pass+1))
+else
+    fail=$((fail+1)); echo "FAIL: Y46 features instances exclude legacy stub"
+fi
+# Feature center: android reports enabled for open/share-only configs too.
+printf 'open="1"\n' > "$HOME/.config/linux-for-android/android.conf"
+( . "$REPO/lib/lfa-features.sh"; lfa_features_eval_row android sinst ""; printf '%s\n' "$LF_EVAL_STATE" ) > "$Y46/android.state" 2>/dev/null
+check "Y46 features android open/share state" 'enabled' "$Y46/android.state"
+
+# Feature center: web enable uses --detach so the TUI does not block.
+timeout 45 bash "$REPO/install_linux.sh" --cli features --json -i sinst > "$Y46/features.json" 2> "$Y46/features.err"; rc=$?
+if [ "$rc" = "0" ] && python3 - "$Y46/features.json" <<'PY46J'
+import json, sys
+by = {r["id"]: r for r in json.load(open(sys.argv[1], encoding="utf-8"))}
+assert by["web"]["enable_command"] == "lfa web start -i sinst --detach", by["web"]
+assert by["web"]["disable_command"] == "lfa web stop -i sinst", by["web"]
+PY46J
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y46 features web detach command"; fi
+
+# Feature center TUI: a failing delegated command must not exit under set -e,
+# must keep the one-time passcode/URL lines, and must not consume TUI stdin.
+cat > "$Y46/fake-lfa" <<'EOF'
+#!/bin/bash
+printf 'Linux for Android - web desktop\n  URL:      https://127.0.0.1:8443\n  Passcode: ABCD1234\n  Encoder:  libx264 ultrafast\n'
+echo '[!] simulated web failure'
+exit 1
+EOF
+chmod +x "$Y46/fake-lfa"
+cat > "$Y46/tui-failure.sh" <<'EOF'
+set -e
+. "$REPO/lib/lfa-features.sh"
+lfa_features_lfa_bin() { printf '%s\n' "$FAKE_LFA"; }
+_lf_tui_render() { return 0; }
+_lf_tui_read_key() { LF_TUI_KEY=y; return 0; }
+LF_INSTANCE=sinst
+LF_TUI_CONFIRM=""; LF_TUI_MSG=""; LF_TUI_TMPFILE=""
+mkdir -p "$Y46_TMP"
+LF_ROW_IDS=(web)
+LF_ROW_ENS=("web start %I --detach")
+LF_ROW_DISS=("web stop %I")
+LF_ROW_STCMD=("web status %I")
+_lf_tui_execute_row enable 0 toggle
+printf 'MSG=%s\n' "$LF_TUI_MSG"
+printf 'ALIVE=yes\n'
+EOF
+REPO="$REPO" FAKE_LFA="$Y46/fake-lfa" Y46_TMP="$Y46/tmp" bash "$Y46/tui-failure.sh" > "$Y46/tui-failure.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y46 TUI failure aborted ($rc)"; cat "$Y46/tui-failure.log" >&2; }
+check "Y46 TUI failure stays alive" 'ALIVE=yes' "$Y46/tui-failure.log"
+check "Y46 TUI failure reports command" 'Command failed: $ lfa web start -i sinst --detach (exit 1)' "$Y46/tui-failure.log"
+check "Y46 TUI failure keeps passcode" 'Passcode: ABCD1234' "$Y46/tui-failure.log"
+check "Y46 TUI failure keeps URL" 'URL:      https://127.0.0.1:8443' "$Y46/tui-failure.log"
+if ls "$Y46/tmp"/lfa-features-* >/dev/null 2>&1; then
+    fail=$((fail+1)); echo "FAIL: Y46 TUI left output tempfile"
+else
+    pass=$((pass+1))
+fi
+
+# Web status cleans up an orphaned go2rtc before dropping the state file.
+mkdir -p "$PREFIX/var/lib/lfa-web"
+( exec -a go2rtc sleep 30 ) & _g46=$!
+wait_cmdline "$_g46" 'go2rtc' || true
+printf '{"pid":999999,"go2rtc_pid":%s}\n' "$_g46" > "$PREFIX/var/lib/lfa-web/sinst.json"
+( . "$REPO/lib/lfa-web.sh"; lfa_web_status -i sinst ) > "$Y46/web-status.log" 2>&1; rc=$?
+sleep 0.4
+if [ "$rc" = "0" ] && ! kill -0 "$_g46" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y46 web status left orphan go2rtc"; fi
+[ ! -e "$PREFIX/var/lib/lfa-web/sinst.json" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y46 web status left stale state"; }
+kill "$_g46" 2>/dev/null || true; wait "$_g46" 2>/dev/null || true
+
+# LFA_WEB_STATE_DIR is honored by lfa-web itself, matching the feature center.
+_ws46="$(PREFIX="$PREFIX" LFA_WEB_STATE_DIR="$Y46/ws" bash -c '. "$1"; lfa_web_state_file sinst' _ "$REPO/lib/lfa-web.sh")"
+[ "$_ws46" = "$Y46/ws/sinst.json" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y46 web state dir override ($_ws46)"; }
+
+# SSH stop must validate PID identity before signalling; stale/foreign PIDs
+# are only cleaned from the pidfiles, never killed.
+mkdir -p "$PREFIX/var/lib/lfa/instances/sinst.ssh"
+( exec -a unrelated-sleep sleep 30 ) & _u46=$!
+( exec -a /data/data/com.termux/files/usr/bin/sshd sleep 30 ) & _f46=$!
+wait_cmdline "$_u46" 'unrelated-sleep' || true
+wait_cmdline "$_f46" 'sshd' || true
+printf '%s\n' "$_u46" > "$PREFIX/var/lib/lfa/instances/sinst.ssh/wrapper.pid"
+printf '%s\n' "$_f46" > "$PREFIX/var/lib/lfa/instances/sinst.ssh/sshd.pid"
+( . "$REPO/lib/lfa-slots.sh"; lfa_slots_ssh_stop sinst ) > "$Y46/ssh-stop-stale.log" 2>&1; rc=$?
+if [ "$rc" = "0" ] && kill -0 "$_u46" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y46 ssh stop killed stale wrapper pid"; fi
+if kill -0 "$_f46" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y46 ssh stop killed foreign sshd"; fi
+if [ ! -e "$PREFIX/var/lib/lfa/instances/sinst.ssh/wrapper.pid" ] && [ ! -e "$PREFIX/var/lib/lfa/instances/sinst.ssh/sshd.pid" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y46 ssh stop left stale pidfiles"; fi
+kill "$_u46" "$_f46" 2>/dev/null || true; wait "$_u46" "$_f46" 2>/dev/null || true
+
+# Headless remove stops the whole wrapper/guest descendant tree.
+mkdir -p "$PREFIX/var/lib/lfa/headless/sinst" "$HOME/.termux/boot"
+( bash -c 'sleep 30 & wait' ) & _h46=$!
+_i46=0
+while [ "$_i46" -lt 50 ] && ! pgrep -P "$_h46" >/dev/null 2>&1; do sleep 0.1; _i46=$((_i46 + 1)); done
+_c46="$(pgrep -P "$_h46" 2>/dev/null | head -n 1)"
+_st46="$(sed 's/.*) //' "/proc/$_h46/stat" 2>/dev/null | awk '{print $20}')"
+printf '%s %s\n' "$_h46" "${_st46:-0}" > "$PREFIX/var/lib/lfa/headless/sinst/server.pid"
+( . "$REPO/lib/lfa-headless.sh"; lfa_headless_remove sinst ) > "$Y46/headless-remove.log" 2>&1; rc=$?
+sleep 0.3
+if [ "$rc" = "0" ] && ! kill -0 "$_h46" 2>/dev/null && { [ -z "$_c46" ] || ! kill -0 "$_c46" 2>/dev/null; }; then
+    pass=$((pass+1))
+else
+    fail=$((fail+1)); echo "FAIL: Y46 headless remove left process tree"; kill -9 "$_h46" "$_c46" 2>/dev/null || true
+fi
+[ ! -e "$PREFIX/var/lib/lfa/headless/sinst" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y46 headless remove left state"; }
+
+# Failed audio enable restores the previous working preference.
+cat > "$Y46/audio-restore.sh" <<'EOF'
+set -e
+. "$REPO/lib/lfa-audio.sh"
+lfa_audio_have() { return 0; }
+lfa_audio_module_path() { printf '/fake/%s.so\n' "$1"; }
+lfa_audio_instance_exists() { return 0; }
+lfa_audio_target_server() { :; }
+lfa_audio_target_label() { printf 'default PulseAudio\n'; }
+lfa_audio_reachable() { return 0; }
+lfa_audio_apply_core() { return 1; }
+lfa_audio_conf_write "" aaudio 20 48000 1
+if lfa_audio_enable --backend sles --latency-ms 40; then
+    echo UNEXPECTED_SUCCESS
+    exit 1
+fi
+grep -q '^BACKEND=aaudio$' "$LFA_AUDIO_CONFIG_DIR/default.conf"
+grep -q '^LATENCY_MS=20$' "$LFA_AUDIO_CONFIG_DIR/default.conf"
+! grep -q '^BACKEND=sles$' "$LFA_AUDIO_CONFIG_DIR/default.conf"
+[ -z "$(ls "$LFA_AUDIO_CONFIG_DIR"/*.lfa-old.* 2>/dev/null)" ]
+printf 'RESTORED\n'
+EOF
+mkdir -p "$Y46/audio-conf" "$Y46/audio-run"
+REPO="$REPO" LFA_AUDIO_CONFIG_DIR="$Y46/audio-conf" LFA_AUDIO_DIR="$Y46/audio-run" \
+    bash "$Y46/audio-restore.sh" > "$Y46/audio-restore.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y46 audio failed enable restores preference" 'RESTORED' "$Y46/audio-restore.log" || { fail=$((fail+1)); echo "FAIL: Y46 audio restore rc=$rc"; cat "$Y46/audio-restore.log" >&2; }
+
+# Codec test tolerates a failing decode pipeline instead of aborting via set -e.
+if [ "$(grep -cF 'tail -1)" || true' "$REPO/lib/lfa-codec.sh")" = "2" ]; then
+    pass=$((pass+1))
+else
+    fail=$((fail+1)); echo "FAIL: Y46 codec test pipeline guarded"
+fi
+
+# Missing option values return usage errors instead of exiting silently.
+run46() {  # $1=label, rest=cli args
+    local _n="$1"; shift
+    timeout 30 bash "$REPO/install_linux.sh" --cli "$@" > "$Y46/$_n.log" 2>&1
+    _rc=$?
+    [ "$_rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y46 $_n rc=$_rc"; }
+    if grep -qF 'Missing value' "$Y46/$_n.log"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y46 $_n missing-value message"; fi
+}
+run46 web-missing web start -i
+run46 audio-missing audio enable --backend
+run46 headless-missing headless start --command
+run46 codec-missing codec enable -i
+
+# Installer falls back to VNC when Termux:X11 really fails to install.
+fresh_env
+mkdir -p "$Y46/bin"
+cat > "$Y46/bin/pkg" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >> "${Y46_PKG_LOG:-/dev/null}"
+case "$*" in
+    *termux-x11-nightly*) exit 1 ;;
+esac
+exit 0
+EOF
+chmod +x "$Y46/bin/pkg"
+printf '%s\n' 1 '' 13 | PATH="$Y46/bin:$T/fakebin:/usr/bin:/bin" \
+    Y46_PKG_LOG="$Y46/pkg.log" timeout 60 bash "$REPO/install_linux.sh" > "$Y46/x11-fallback.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y46 x11 fallback install exit $rc"; }
+check "Y46 x11 fallback message" 'Termux:X11 is unavailable; falling back to VNC' "$Y46/x11-fallback.log"
+check "Y46 x11 fallback config" 'SERVER="vnc"' "$PREFIX/var/lib/proot-distro/installed-rootfs/debian/etc/termux-linux-manager.conf"
+S46="$(setup_sh_of)"
+check "Y46 x11 fallback installs vnc" 'tigervnc-standalone-server' "$S46"
+check "Y46 x11 fallback vnc password" 'Configuring VNC password' "$S46"
+
+# Menu "Install / Re-install" after a quick install must ask fresh questions
+# instead of reusing the previous answers/instance name.
+fresh_env
+printf '%s\n' 1 '' 1 2 4 '' secondinst '' 13 \
+    | timeout 90 bash "$REPO/install_linux.sh" > "$Y46/menu-reinstall.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y46 menu reinstall exit $rc"; }
+if [ "$(grep -cF 'Installation complete!' "$Y46/menu-reinstall.log")" = "2" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y46 menu reinstall did not complete twice"; fi
+check "Y46 menu reinstall asks again" 'Choose Linux Distribution' "$Y46/menu-reinstall.log"
+if [ -d "$PREFIX/var/lib/proot-distro/installed-rootfs/secondinst/etc" ] && \
+   grep -qF 'DISTRO="debian"' "$PREFIX/var/lib/proot-distro/installed-rootfs/secondinst/etc/termux-linux-manager.conf"; then
+    pass=$((pass+1))
+else
+    fail=$((fail+1)); echo "FAIL: Y46 menu reinstall new instance missing"
+fi
+if grep -qF 'already exists' "$Y46/menu-reinstall.log"; then fail=$((fail+1)); echo "FAIL: Y46 menu reinstall reused stale instance"; else pass=$((pass+1)); fi
 
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }

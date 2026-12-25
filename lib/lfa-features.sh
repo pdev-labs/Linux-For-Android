@@ -21,7 +21,7 @@ bridge|Guest /proc bridge|services|device|bridge on|bridge off|bridge status|Per
 ssh|Guest SSH server|services|instance|ssh enable %I|ssh disable %I|ssh status %I|Opt-in guest sshd on the instance slot port.
 headless|Headless server mode|services|instance|headless enable %I|headless disable %I|headless status %I|Background server without desktop, X11, VNC or PulseAudio.
 serve|Phone-as-server mode|services|instance|serve enable %I|serve disable %I|serve status %I|Phone-as-server mode composing headless, guest SSH and web desktop.
-web|Browser web desktop|services|instance|web start %I|web stop %I|web status %I|Share the desktop with a browser on the LAN.
+web|Browser web desktop|services|instance|web start %I --detach|web stop %I|web status %I|Share the desktop with a browser on the LAN.
 codec|Hardware video decode|services|instance|codec enable %I|codec disable %I|codec status %I|Hardware video decode with Android MediaCodec (VA-API).
 gpu|GPU acceleration (VirGL)|services|instance|gpu on %I|gpu off %I|gpu status %I|VirGL GPU acceleration for the desktop.
 audio|Low-latency audio|services|instance|audio enable %I|audio disable %I|audio status %I|Low-latency Android audio sink (AAudio/OpenSL ES).
@@ -131,6 +131,8 @@ lfa_features_instances() {
     done
     for _d in "$_p/var/lib/proot-distro/installed-rootfs"/*; do
         [ -d "$_d" ] || continue
+        # Match pd_instances: legacy conf-only stubs are not real distros.
+        { [ -d "$_d/var" ] || [ -d "$_d/usr" ] || [ -d "$_d/bin" ]; } || continue
         _n="${_d##*/}"
         case "$_n" in ''|.|..|*[!A-Za-z0-9._-]*) continue ;; esac
         _all+=("$_n")
@@ -147,7 +149,10 @@ lfa_features_rootfs() {  # $1 = instance
         printf '%s\n' "$_p/var/lib/proot-distro/containers/$_inst/rootfs"
         return 0
     fi
-    if [ -d "$_p/var/lib/proot-distro/installed-rootfs/$_inst" ]; then
+    if [ -d "$_p/var/lib/proot-distro/installed-rootfs/$_inst" ] && \
+       { [ -d "$_p/var/lib/proot-distro/installed-rootfs/$_inst/var" ] || \
+         [ -d "$_p/var/lib/proot-distro/installed-rootfs/$_inst/usr" ] || \
+         [ -d "$_p/var/lib/proot-distro/installed-rootfs/$_inst/bin" ]; }; then
         printf '%s\n' "$_p/var/lib/proot-distro/installed-rootfs/$_inst"
         return 0
     fi
@@ -249,7 +254,7 @@ lfa_features_eval_row() {  # $1 = id, $2 = instance, $3 = catalog detail
             _state=0
             if [ -x "$_file" ]; then
                 [ -s "${LFA_SLOTS_DIR:-$_p/var/lib/lfa/instances}/$_inst.ssh/sshd_config" ] && _state=1
-                [ -f "$_p/var/lib/lfa-web/$_inst.json" ] && _state=1
+                [ -f "${LFA_WEB_STATE_DIR:-$_p/var/lib/lfa-web}/$_inst.json" ] && _state=1
                 grep -qF "serve:$_inst" "${LFA_SERVE_ROOT:-$_p/var/lib/lfa/serve}/wake.holders" 2>/dev/null && _state=1
             fi
             if [ "$_state" = "1" ]; then LF_EVAL_ENABLED=1; LF_EVAL_STATE="enabled"; else LF_EVAL_ENABLED=0; LF_EVAL_STATE="disabled"; fi
@@ -310,7 +315,7 @@ lfa_features_eval_row() {  # $1 = id, $2 = instance, $3 = catalog detail
             ;;
         android)
             _conf="$HOME/.config/linux-for-android/android.conf"
-            if [ -r "$_conf" ] && grep -Eq '^(battery|location|clipboard|notifications)="?1"?[[:space:]]*$' "$_conf" 2>/dev/null; then
+            if [ -r "$_conf" ] && grep -Eq '^(battery|location|clipboard|notifications|open|share)="?1"?[[:space:]]*$' "$_conf" 2>/dev/null; then
                 LF_EVAL_ENABLED=1; LF_EVAL_STATE="enabled"
             else
                 LF_EVAL_ENABLED=0; LF_EVAL_STATE="disabled"
@@ -840,7 +845,7 @@ _lf_tui_message() {
 }
 
 _lf_tui_execute_row() {  # $1 = mode enable|disable, $2 = row idx, $3 = label
-    local _mode="${1:-}" _idx="${2:-}" _label="${3:-${1:-} toggle}" _spec _cmd _lfa _rc _out _last _tmpdir
+    local _mode="${1:-}" _idx="${2:-}" _label="${3:-${1:-} toggle}" _spec _cmd _lfa _rc _out _last _summary _tmpdir
     local -a _args=()
     if [ "$_mode" = "enable" ]; then
         _spec="${LF_ROW_ENS[$_idx]}"
@@ -878,10 +883,22 @@ _lf_tui_execute_row() {  # $1 = mode enable|disable, $2 = row idx, $3 = label
         mkdir -p "$_tmpdir" 2>/dev/null || _out="/tmp/lfa-features-$$.out"
     fi
     LF_TUI_TMPFILE="$_out"
-    "$_lfa" "${_args[@]}" > "$_out" 2>&1
-    _rc=$?
+    # Guard the call so a failed toggle shows its error in the TUI instead
+    # of exiting it under set -e, and detach stdin so a delegated command
+    # cannot block on an invisible prompt while the terminal is in raw mode.
+    if LFA_NONINTERACTIVE=1 "$_lfa" "${_args[@]}" < /dev/null > "$_out" 2>&1; then
+        _rc=0
+    else
+        _rc=$?
+    fi
     _last="$(tail -n 1 "$_out" 2>/dev/null | tr -d '\r' | tr -cd '\40-\176' || true)"
     [ "${#_last}" -gt 100 ] && _last="${_last:0:100}"
+    # Keep the useful lines (URL, one-time passcode, warnings) instead of
+    # only the final line, so enabling web detach does not lose the passcode.
+    _summary="$(sed -n 's/^[[:space:]]*\(URL:.*\|Passcode:.*\|Running in the background.*\|\[!\].*\|\[ok\].*\)$/\1/p' "$_out" 2>/dev/null | tr '\n' ' ' | tr -d '\r' | tr -cd '\40-\176' || true)"
+    _summary="${_summary% }"
+    [ -n "$_summary" ] && _last="$_summary"
+    [ "${#_last}" -gt 300 ] && _last="${_last:0:300}"
     rm -f "$_out" 2>/dev/null || true
     LF_TUI_TMPFILE=""
     if [ "$_rc" = "0" ]; then

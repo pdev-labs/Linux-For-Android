@@ -508,6 +508,16 @@ lfa_slots_ssh_ensure() {  # $1 = instance, $2 = lan 0/1 (default keep/0)
     return 0
 }
 
+lfa_slots_pid_not_zombie() {  # $1 = pid; true when alive and not a zombie
+    local _p="$1" _st
+    kill -0 "$_p" 2>/dev/null || return 1
+    if [ -r "/proc/$_p/stat" ]; then
+        _st="$(sed 's/.*) //' "/proc/$_p/stat" 2>/dev/null | awk '{print $1}')"
+        case "$_st" in Z|X) return 1 ;; esac
+    fi
+    return 0
+}
+
 lfa_slots_ssh_running_pid() {  # $1 = instance; print wrapper PID when alive
     local _inst="${1:-}" _dir _pf _pid _cmd
     lfa_slots_valid_name "$_inst" || return 1
@@ -516,7 +526,7 @@ lfa_slots_ssh_running_pid() {  # $1 = instance; print wrapper PID when alive
     [ -r "$_pf" ] || return 1
     _pid="$(cat "$_pf" 2>/dev/null || true)"
     case "$_pid" in ''|*[!0-9]*) return 1 ;; esac
-    kill -0 "$_pid" 2>/dev/null || return 1
+    lfa_slots_pid_not_zombie "$_pid" || return 1
     _cmd="$(tr '\0' ' ' < "/proc/$_pid/cmdline" 2>/dev/null || true)"
     case "$_cmd" in
         *"$_inst"*) ;;
@@ -524,6 +534,22 @@ lfa_slots_ssh_running_pid() {  # $1 = instance; print wrapper PID when alive
     esac
     case "$_cmd" in
         *proot*|*sshd*) printf '%s\n' "$_pid"; return 0 ;;
+    esac
+    return 1
+}
+
+lfa_slots_ssh_is_guest_sshd() {  # $1 = instance, $2 = pid
+    local _inst="${1:-}" _pid="$2" _dir _cmd
+    lfa_slots_valid_name "$_inst" || return 1
+    lfa_slots_pid_not_zombie "$_pid" || return 1
+    _dir="$(lfa_slots_ssh_dir "$_inst")"
+    _cmd="$(tr '\0' ' ' < "/proc/$_pid/cmdline" 2>/dev/null || true)"
+    case "$_cmd" in
+        *sshd*) ;;
+        *) return 1 ;;
+    esac
+    case "$_cmd" in
+        *"/tmp/lfa-ssh/sshd_config"*|*"$_dir"*) return 0 ;;
     esac
     return 1
 }
@@ -608,40 +634,39 @@ lfa_slots_ssh_descendants() {  # $1 = pid; print descendant PIDs recursively
 }
 
 lfa_slots_ssh_stop() {  # $1 = instance; stop only this instance's guest sshd
-    local _inst="${1:-}" _dir _pf _pid _i _done _p
+    local _inst="${1:-}" _dir _pf _pid _i _p
     local -a _tree=()
     lfa_slots_valid_name "$_inst" || return 0
     _dir="$(lfa_slots_ssh_dir "$_inst")"
     _pf="$_dir/wrapper.pid"
     if [ -r "$_pf" ]; then
-        _pid="$(cat "$_pf" 2>/dev/null || true)"
-        case "$_pid" in
-            ''|*[!0-9]*) ;;
-            *)
-                if kill -0 "$_pid" 2>/dev/null; then
-                    while IFS= read -r _p; do
-                        [ -n "$_p" ] && _tree+=("$_p")
-                    done < <(lfa_slots_ssh_descendants "$_pid")
-                    if [ "${#_tree[@]}" -gt 0 ]; then
-                        kill -TERM "${_tree[@]}" 2>/dev/null || true
-                    fi
-                    kill -TERM "$_pid" 2>/dev/null || true
-                    _i=0
-                    while [ "$_i" -lt 25 ] && kill -0 "$_pid" 2>/dev/null; do
-                        sleep 0.2 2>/dev/null || sleep 1
-                        _i=$((_i + 1))
-                    done
-                    for _p in "${_tree[@]}"; do
-                        if kill -0 "$_p" 2>/dev/null; then
-                            kill -KILL "$_p" 2>/dev/null || true
-                        fi
-                    done
-                    if kill -0 "$_pid" 2>/dev/null; then
-                        pkill -9 -P "$_pid" 2>/dev/null || true
-                        kill -KILL "$_pid" 2>/dev/null || true
-                    fi
-                fi ;;
-        esac
+        # Validate the recorded PID (alive, not a zombie, still this
+        # instance's proot/sshd wrapper) before signalling. A stale pidfile
+        # can point at a recycled PID belonging to an unrelated process.
+        _pid="$(lfa_slots_ssh_running_pid "$_inst" 2>/dev/null || true)"
+        if [ -n "$_pid" ]; then
+            while IFS= read -r _p; do
+                [ -n "$_p" ] && _tree+=("$_p")
+            done < <(lfa_slots_ssh_descendants "$_pid")
+            if [ "${#_tree[@]}" -gt 0 ]; then
+                kill -TERM "${_tree[@]}" 2>/dev/null || true
+            fi
+            kill -TERM "$_pid" 2>/dev/null || true
+            _i=0
+            while [ "$_i" -lt 25 ] && lfa_slots_pid_not_zombie "$_pid"; do
+                sleep 0.2 2>/dev/null || sleep 1
+                _i=$((_i + 1))
+            done
+            for _p in "${_tree[@]}"; do
+                if lfa_slots_pid_not_zombie "$_p"; then
+                    kill -KILL "$_p" 2>/dev/null || true
+                fi
+            done
+            if lfa_slots_pid_not_zombie "$_pid"; then
+                pkill -9 -P "$_pid" 2>/dev/null || true
+                kill -KILL "$_pid" 2>/dev/null || true
+            fi
+        fi
         rm -f "$_pf" 2>/dev/null || true
     fi
     _pf="$_dir/sshd.pid"
@@ -650,14 +675,16 @@ lfa_slots_ssh_stop() {  # $1 = instance; stop only this instance's guest sshd
         case "$_pid" in
             ''|*[!0-9]*) ;;
             *)
-                if kill -0 "$_pid" 2>/dev/null; then
-                    _done="$(tr '\0' ' ' < "/proc/$_pid/cmdline" 2>/dev/null || true)"
-                    case "$_done" in
-                        *sshd*)
-                            kill -TERM "$_pid" 2>/dev/null || true
-                            sleep 0.2 2>/dev/null || true
-                            kill -KILL "$_pid" 2>/dev/null || true ;;
-                    esac
+                if lfa_slots_ssh_is_guest_sshd "$_inst" "$_pid"; then
+                    kill -TERM "$_pid" 2>/dev/null || true
+                    _i=0
+                    while [ "$_i" -lt 5 ] && lfa_slots_pid_not_zombie "$_pid"; do
+                        sleep 0.2 2>/dev/null || sleep 1
+                        _i=$((_i + 1))
+                    done
+                    if lfa_slots_pid_not_zombie "$_pid"; then
+                        kill -KILL "$_pid" 2>/dev/null || true
+                    fi
                 fi ;;
         esac
         rm -f "$_pf" 2>/dev/null || true

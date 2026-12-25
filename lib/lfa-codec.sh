@@ -473,7 +473,9 @@ lfa_codec_status() {
     local -a _list=() _testargs=()
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                CLI_INSTANCE="$2"; shift 2 ;;
             --all) shift ;;
             --probe|--test) _probe=1; shift ;;
             -h|--help) lfa_codec_usage; return 0 ;;
@@ -569,7 +571,9 @@ lfa_codec_doctor() {
     local _rc=0 _driver _rootfs _sdk _soc _dec=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                CLI_INSTANCE="$2"; shift 2 ;;
             --all) shift ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
@@ -645,7 +649,9 @@ lfa_codec_test() {
     local _file="" _hw _sw _user _display
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                CLI_INSTANCE="$2"; shift 2 ;;
             -h|--help) lfa_codec_usage; return 0 ;;
             *) _file="$1"; shift ;;
         esac
@@ -676,15 +682,17 @@ lfa_codec_test() {
         _file="$(lfa_codec_guest_file "$_file")" || return 1
     fi
     echo "[*] Decoding with the MediaCodec bridge..."
+    # A failed hardware decode must fall through to the diagnostic below
+    # instead of aborting the assignment under set -e/pipefail.
     _hw="$(lfa_codec_guest_run "$_user" env DISPLAY="$_display" bash -lc '
         . /usr/local/lib/lfa-codec/env.sh
         ffmpeg -hide_banner -loglevel error -hwaccel vaapi -vaapi_device "$DISPLAY" \
             -hwaccel_output_format vaapi -i "$1" \
             -vf hwdownload,format=nv12 -f md5 - 2>/dev/null
-    ' _ "$_file" 2>/dev/null | sed -n 's/^MD5=//p' | tail -1)"
+    ' _ "$_file" 2>/dev/null | sed -n 's/^MD5=//p' | tail -1)" || true
     _sw="$(lfa_codec_guest_run "$_user" env DISPLAY="$_display" bash -lc '
         ffmpeg -hide_banner -loglevel error -i "$1" -pix_fmt nv12 -f md5 - 2>/dev/null
-    ' _ "$_file" 2>/dev/null | sed -n 's/^MD5=//p' | tail -1)"
+    ' _ "$_file" 2>/dev/null | sed -n 's/^MD5=//p' | tail -1)" || true
     if [ -z "$_hw" ] || [ -z "$_sw" ]; then
         echo "[!] Decode test failed. Check that the desktop is running and try:"
         echo "    lfa codec doctor"
@@ -704,7 +712,9 @@ lfa_codec_play() {
     local _file="" _user _display
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                CLI_INSTANCE="$2"; shift 2 ;;
             -h|--help) lfa_codec_usage; return 0 ;;
             *) break ;;
         esac
@@ -745,7 +755,9 @@ lfa_codec_env() {
     local _display
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                CLI_INSTANCE="$2"; shift 2 ;;
             -h|--help) lfa_codec_usage; return 0 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
@@ -802,7 +814,9 @@ lfa_codec_enable() {
     local _force=0 _no_start=0 _all=0
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                CLI_INSTANCE="$2"; shift 2 ;;
             --all) _all=1; shift ;;
             --force) _force=1; shift ;;
             --no-start) _no_start=1; shift ;;
@@ -886,7 +900,9 @@ lfa_codec_disable() {
     local _all=0
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                CLI_INSTANCE="$2"; shift 2 ;;
             --all) _all=1; shift ;;
             -h|--help) lfa_codec_usage; return 0 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
@@ -997,7 +1013,9 @@ lfa_cli_codec() {
         run)
             while [ $# -gt 0 ]; do
                 case "$1" in
-                    -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;;
+                    -i|--instance)
+                        [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                        CLI_INSTANCE="$2"; shift 2 ;;
                     --) shift; break ;;
                     *) break ;;
                 esac

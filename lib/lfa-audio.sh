@@ -487,14 +487,21 @@ lfa_audio_check_preference() { # instance; validate saved preference exists and 
 
 lfa_audio_enable() {
     local _target="" _backend="auto" _lat="20" _rate="48000" _pm="1" _save_only=0
-    local _server _label _log _cfg _aa _sles
+    local _server _label _log _cfg _aa _sles _old_backend="" _old_lat="" _old_rate="" _old_pm="" _oldcfg=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _target="${2:-}"; shift 2 ;;
-            --backend) _backend="${2:-}"; shift 2 ;;
-            --latency-ms|--latency) _lat="${2:-}"; shift 2 ;;
-            --rate) _rate="${2:-}"; shift 2 ;;
-            --pm) _pm="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { lfa_audio_error "Missing value for $1."; return 2; }
+                _target="$2"; shift 2 ;;
+            --backend|--latency-ms|--latency|--rate|--pm)
+                [ $# -ge 2 ] || { lfa_audio_error "Missing value for $1."; return 2; }
+                case "$1" in
+                    --backend) _backend="$2" ;;
+                    --latency-ms|--latency) _lat="$2" ;;
+                    --rate) _rate="$2" ;;
+                    --pm) _pm="$2" ;;
+                esac
+                shift 2 ;;
             --save-only|--no-apply) _save_only=1; shift ;;
             -h|--help) lfa_audio_usage; return 0 ;;
             *) lfa_audio_error "Unknown enable option: $1"; return 2 ;;
@@ -533,22 +540,50 @@ lfa_audio_enable() {
     esac
     _server="$(lfa_audio_target_server "$_target")"
     _label="$(lfa_audio_target_label "$_target")"
-    lfa_audio_conf_write "$_target" "$_backend" "$_lat" "$_rate" "$_pm" || return 1
     _cfg="$(lfa_audio_config_file "$_target")"
     _log="$(lfa_audio_log_file "$_target")"
+    # Keep the previous preference so a failed apply does not destroy a
+    # working setup or leave the user with no saved backend.
+    if [ -f "$_cfg" ]; then
+        _old_backend="$(lfa_audio_file_get "$_cfg" BACKEND)"
+        _old_lat="$(lfa_audio_file_get "$_cfg" LATENCY_MS)"
+        _old_rate="$(lfa_audio_file_get "$_cfg" RATE)"
+        _old_pm="$(lfa_audio_file_get "$_cfg" PM)"
+        _oldcfg="$_cfg.lfa-old.$$"
+        cp -p "$_cfg" "$_oldcfg" 2>/dev/null || _oldcfg=""
+    fi
+    if ! lfa_audio_conf_write "$_target" "$_backend" "$_lat" "$_rate" "$_pm"; then
+        [ -n "$_oldcfg" ] && rm -f "$_oldcfg" 2>/dev/null
+        return 1
+    fi
     if [ "$_save_only" = "1" ]; then
+        [ -n "$_oldcfg" ] && rm -f "$_oldcfg" 2>/dev/null
         echo "Low-latency audio preference saved for $_label (not applied: --save-only)."
         echo "Preference: $_cfg"
         return 0
     fi
     if ! lfa_audio_reachable "$_server"; then
+        [ -n "$_oldcfg" ] && rm -f "$_oldcfg" 2>/dev/null
         echo "[i] PulseAudio is not reachable on $_label${_server:+ (PULSE_SERVER=$_server)}; low-latency preference saved and will apply when the server starts."
         return 0
     fi
     if ! lfa_audio_apply_core "$_target" "$_backend" "$_lat" "$_rate" "$_pm" "$_server" "$_label" "$_log"; then
-        rm -f "$_cfg" 2>/dev/null || true
+        if [ -n "$_oldcfg" ] && [ -f "$_oldcfg" ]; then
+            mv -f "$_oldcfg" "$_cfg" 2>/dev/null || cp -p "$_oldcfg" "$_cfg" 2>/dev/null || true
+            rm -f "$_oldcfg" 2>/dev/null || true
+            # The failed apply may have already unloaded the old active
+            # sink; try to re-apply the previous working preference.
+            if [ -n "$_old_backend" ]; then
+                lfa_audio_apply_core "$_target" "$_old_backend" "${_old_lat:-20}" \
+                    "${_old_rate:-48000}" "${_old_pm:-1}" "$_server" "$_label" "$_log" \
+                    >/dev/null 2>&1 || true
+            fi
+        else
+            rm -f "$_cfg" 2>/dev/null || true
+        fi
         return 1
     fi
+    [ -n "$_oldcfg" ] && rm -f "$_oldcfg" 2>/dev/null
     return 0
 }
 
@@ -809,12 +844,20 @@ lfa_audio_benchmark() {
     local _t0 _t1 _wall_ms _rc=0 _conf_us="" _list _bytes
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _target="${2:-}"; shift 2 ;;
-            --backend) _backend="${2:-}"; shift 2 ;;
-            --latency-ms|--latency) _lat="${2:-}"; shift 2 ;;
-            --rate) _rate="${2:-}"; shift 2 ;;
-            --pm) _pm="${2:-}"; shift 2 ;;
-            --seconds) _seconds="${2:-}"; shift 2 ;;
+            -i|--instance|--backend|--latency-ms|--latency|--rate|--pm|--seconds)
+                if [ $# -lt 2 ]; then
+                    lfa_audio_error "Missing value for $1."
+                    return 2
+                fi
+                case "$1" in
+                    -i|--instance) _target="$2" ;;
+                    --backend) _backend="$2" ;;
+                    --latency-ms|--latency) _lat="$2" ;;
+                    --rate) _rate="$2" ;;
+                    --pm) _pm="$2" ;;
+                    --seconds) _seconds="$2" ;;
+                esac
+                shift 2 ;;
             --json) _json=1; shift ;;
             -h|--help) lfa_audio_usage; return 0 ;;
             *) lfa_audio_error "Unknown benchmark option: $1"; return 2 ;;

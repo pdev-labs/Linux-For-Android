@@ -737,6 +737,7 @@ verify_proot_distro_plugin() {
 # on one missing optional package (old behavior with 'set -e' did).
 ensure_dependencies() {
     NEED_X11="$1"  # "1" if user chose Termux:X11, else "0"
+    LFA_X11_INSTALL_FAILED=0
     set +e  # do NOT exit on single pkg failure here
     echo "[*] Updating Termux packages (best effort)..."
     pkg update -y 2>/dev/null || true
@@ -775,8 +776,12 @@ ensure_dependencies() {
     if [ "$IS_LEGACY" = "1" ]; then
         echo "[*] Skipping virglrenderer-android (not available on Android 5/6)."
     elif [ "${NEED_VIRGL:-1}" = "1" ]; then
-        echo "[*] Installing VirGL (optional, for GPU acceleration)..."
-        pkg install -y virglrenderer-android 2>/dev/null || echo "[!] virglrenderer-android unavailable, continuing without GPU acceleration."
+        if command -v virgl_test_server_android >/dev/null 2>&1; then
+            echo "[*] VirGL is already installed."
+        else
+            echo "[*] Installing VirGL (optional, for GPU acceleration)..."
+            pkg install -y virglrenderer-android 2>/dev/null || echo "[!] virglrenderer-android unavailable, continuing without GPU acceleration."
+        fi
     else
         echo "[*] VirGL disabled by setup choice."
     fi
@@ -784,10 +789,17 @@ ensure_dependencies() {
     if [ "$NEED_X11" = "1" ]; then
         if ! x11_supported; then
             echo "[!] Termux:X11 requires Android 8+ (SDK 26). Cannot install on this device."
+        elif command -v termux-x11 >/dev/null 2>&1; then
+            echo "[*] Termux:X11 is already installed."
         else
             echo "[*] Installing Termux:X11 backend..."
             pkg install -y x11-repo 2>/dev/null || true
-            pkg install -y termux-x11-nightly 2>/dev/null || echo "[!] termux-x11-nightly install failed. Use VNC instead."
+            if ! pkg install -y termux-x11-nightly 2>/dev/null; then
+                if ! command -v termux-x11 >/dev/null 2>&1; then
+                    echo "[!] termux-x11-nightly install failed."
+                    LFA_X11_INSTALL_FAILED=1
+                fi
+            fi
         fi
     fi
     set -e
@@ -2363,7 +2375,7 @@ lfa_wayland_cmd() {
 }
 
 # ---------------------------------------------------------------------------
-# lfa wd / lfa display: the dedicated Wayland display app
+# lfa wd: the dedicated Wayland display app
 #
 # The app runs a shm Wayland compositor and shows the guest desktop on an
 # Android Surface. The listening socket lives in Termux's tmp directory, which
@@ -2842,7 +2854,7 @@ Usage: lfa <command> [options]
   version (ver)            print the version
   check-update             ask GitHub for a newer release and notify Android
   wayland (wl)             Wayland session manager: Hyprland or Sway
-  wd (display)             dedicated Wayland display app
+  wd                       dedicated Wayland display app
   help (-h)                show this help
 
 Short commands exist only where they cannot be confused with another one:
@@ -9172,7 +9184,7 @@ lfa_cli() {
         gpu) lfa_cli_gpu "$@" ;;
         bridge) lfa_bridge_cmd "$@" ;;
         wayland|wl) lfa_wayland_cmd "$@" ;;
-        wd|display) lfa_wd_cmd "$@" ;;
+        wd) lfa_wd_cmd "$@" ;;
         run) lfa_appimage_run "$@" ;;
         update)
             while [ $# -gt 0 ]; do case "$1" in -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;; *) echo "Unknown option: $1" >&2; return 2 ;; esac; done
@@ -9354,7 +9366,31 @@ show_menu() {
     fi
     case "$UI_SELECTED" in
         0) repair_linux ;;
-        1) install_linux ;;
+        1)
+            # A guided/quick install leaves its answers in globals. Clear them
+            # so choosing "Install / Re-install" from the menu in the same
+            # process asks fresh questions instead of reusing the old
+            # INSTANCE_NAME and failing with "container already exists".
+            SETUP_ANSWERED=0
+            INSTANCE_NAME=""
+            DISTRO=""
+            DE=""
+            SERVER="none"
+            AUTOSTART_SERVER=""
+            LFA_CUSTOM=0
+            LFA_CUSTOM_UNKNOWN=0
+            LFA_CUSTOM_SOURCE=""
+            LFA_CUSTOM_STAGE=""
+            SETUP_USER=""
+            SETUP_USER_B64=""
+            SETUP_ROOT_B64=""
+            TIMEZONE=""
+            HOSTNAME=""
+            APP_CHOICES=""
+            DO_AUTOSTART=0
+            DO_SSH=0
+            DO_WIDGET=0
+            install_linux ;;
         2) update_linux ;;
         3) start_ssh ;;
         4) system_dashboard ;;
@@ -13179,6 +13215,17 @@ install_linux() {
     NEED_X11=0
     if server_has_x11; then NEED_X11=1; fi
     ensure_dependencies "$NEED_X11"
+    # If the Termux:X11 packages really could not be installed, fall back to
+    # VNC before guest packages/config are written so the install matches the
+    # advertised "Use VNC instead" behaviour and has a usable backend.
+    if server_has_x11 && [ "${LFA_X11_INSTALL_FAILED:-0}" = "1" ] && \
+       ! command -v termux-x11 >/dev/null 2>&1; then
+        echo "[!] Termux:X11 is unavailable; falling back to VNC for this install."
+        SERVER="vnc"
+        case "$AUTOSTART_SERVER" in
+            x11|both) AUTOSTART_SERVER="vnc" ;;
+        esac
+    fi
     deploy_legacy_plugins
     # Stale pre-v4 pkg builds lack --override-alias, so custom instance
     # names silently install under the wrong name. Upgrade those to v4.2.0.

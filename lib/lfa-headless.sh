@@ -382,13 +382,21 @@ lfa_headless_cmd() {
     local _restart=0 _no_start=0 _follow=0
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance|--user|--command|-c)
+                if [ $# -lt 2 ]; then
+                    echo "[!] Missing value for $1." >&2
+                    return 2
+                fi
+                case "$1" in
+                    -i|--instance) _inst="$2" ;;
+                    --user) _opt_user="$2" ;;
+                    --command|-c) _opt_command="$2"; _has_command=1 ;;
+                esac
+                shift 2 ;;
             --json|-j) _json=1; shift ;;
             --ssh) _opt_ssh=1; shift ;;
             --lan) _opt_lan=1; shift ;;
             --root) _opt_root=1; shift ;;
-            --user) _opt_user="${2:-}"; shift 2 ;;
-            --command|-c) _opt_command="${2:-}"; _has_command=1; shift 2 ;;
             --restart) _restart=1; shift ;;
             --no-start) _no_start=1; shift ;;
             --follow|-f) _follow=1; shift ;;
@@ -516,18 +524,9 @@ BOOT
 lfa_headless_remove() {  # $1 = instance
     local _inst="${1:-}"
     [ -n "$_inst" ] || return 0
-    local _pid=""
-    _pid="$(lfa_headless_pid_alive "$_inst" 2>/dev/null || true)"
-    if [ -n "$_pid" ]; then
-        kill "$_pid" 2>/dev/null || true
-        local _i=0
-        while [ "$_i" -lt 10 ]; do
-            kill -0 "$_pid" 2>/dev/null || break
-            sleep 0.1 2>/dev/null || sleep 1
-            _i=$((_i + 1))
-        done
-        if kill -0 "$_pid" 2>/dev/null; then kill -9 "$_pid" 2>/dev/null || true; fi
-    fi
+    # Stop the whole wrapper/proot/guest tree, not just the wrapper: killing
+    # only proot leaves the guest command alive holding the container lock.
+    lfa_headless_stop_instance "$_inst" >/dev/null 2>&1 || true
     if declare -F lfa_slots_ssh_stop >/dev/null 2>&1; then
         lfa_slots_ssh_stop "$_inst" >/dev/null 2>&1 || true
     fi

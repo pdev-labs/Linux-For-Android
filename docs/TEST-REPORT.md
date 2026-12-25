@@ -1,6 +1,27 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=4183 FAIL=0`.
+> Current development suite: `PASS=4220 FAIL=0`.
+
+## Audit and real-user hardening, 2026-12-25
+
+Follow-up guided-install walkthrough and code audit on the Debian/XFCE host
+environment. Each fix has regression coverage in `tests/test-all.sh` (Y46 and
+updated assertions); the suite has `4220` checks.
+
+| Area | Defect found | Fix |
+|---|---|---|
+| Guided install menu | Choosing Install / Re-install after a completed guided install reused leftover globals and failed with `container already exists` | Clear setup answers and instance globals before `install_linux` from the menu |
+| Termux:X11 dependency | A failed `termux-x11-nightly` package install printed "Use VNC instead" but continued with `SERVER="x11"` and no VNC guest packages; an already-present package was reinstalled | Skip installation when the binary already exists, flag a real failure, and fall back to VNC before guest configuration; adjust autostart server |
+| CLI display | `lfa display` was routed to the Wayland `lfa wd` command | Route `display` to the display-profile command and keep `wd` separate |
+| Feature center | Web enable blocked the TUI; failures in delegated commands aborted the TUI under `set -e` or consumed raw terminal input; long output lost URL/passcode lines | Run `web start %I --detach`, guard delegated commands with `LFA_NONINTERACTIVE=1` and `/dev/null` stdin, keep diagnostic summary lines |
+| Feature center | Legacy conf-only `installed-rootfs` stubs appeared as instances; Android showed disabled with only open/share enabled; custom web state dir ignored | Match `pd_instances` rootfs detection, include open/share in Android state, honor `LFA_WEB_STATE_DIR` |
+| Web desktop | `lfa web status` could discard state without stopping an orphaned `go2rtc` child | Kill the recorded orphan before removing stale state |
+| Guest SSH stop | Stale/recycled PIDs and unrelated `sshd` processes from pidfiles could be signalled | Validate live non-zombie wrapper identity and guest sshd cmdline/config path; clean stale pidfiles without killing |
+| Headless remove | Removing an instance killed only the wrapper, leaving proot/guest descendants | Stop the whole process tree through `lfa_headless_stop_instance` |
+| Audio preference | A failed `lfa audio enable` deleted the previous working preference | Back up and restore the old config, then re-apply the old working preference when possible |
+| Codec decode test | A failed hardware/software decode aborted the function under `set -e`/`pipefail` instead of reporting the diagnostic | Guard both decode pipeline assignments with `|| true` |
+| Option parsing | Missing option values in web/audio/headless/codec/features paths shifted silently or exited without a usage error | Return exit code 2 with a `Missing value` error |
+| Stale regression assertions | VNC stop escalation and distcc guest PATH-probe expectations did not match the current hardened code | Updated assertions to current tree-kill and guest-PATH command forms |
 
 ## Desktop environments on the Oppo A37fw, 2026-12-23
 
