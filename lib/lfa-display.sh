@@ -226,8 +226,8 @@ lfa_display_login() { # $1=instance, rest = guest command
     proot-distro login $_flags "$_inst" --user "$(lfa_display_user "$_inst")" --shared-tmp -- "$@"
 }
 
-lfa_display_call_guest() { # $1=instance, $2=action, $3=profile, $4=forced dpi; output on stdout
-    local _inst="$1" _action="$2" _profile="${3:-}" _forced="${4:-0}"
+lfa_display_call_guest() { # $1=instance, $2=action, $3=profile, $4=forced dpi, $5=json; output on stdout
+    local _inst="$1" _action="$2" _profile="${3:-}" _forced="${4:-0}" _json="${5:-0}"
     local _user _home _guest _root _screen _LFA_DISPLAY_GUEST_FILE
     _root="$(lfa_display_rootfs "$_inst")"
     if [ ! -d "$_root" ]; then
@@ -246,6 +246,7 @@ lfa_display_call_guest() { # $1=instance, $2=action, $3=profile, $4=forced dpi; 
     proot-distro login $_flags "$_inst" --user "$_user" --shared-tmp -- \
         env HOME="$_home" DISPLAY="$_screen" \
         LFA_DISPLAY_PROFILE="$_profile" LFA_DISPLAY_DPI="$_forced" \
+        LFA_DISPLAY_JSON="$_json" \
         sh "$_guest" "$_action" "$_profile" "$_forced"
 }
 
@@ -541,7 +542,7 @@ lfa_display_cmd() {
             lfa_display_status_out "$_inst" "$_json" ;;
         detect)
             lfa_display_prepare_guest || return 1
-            lfa_display_call_guest "$_inst" detect "" 0 ;;
+            lfa_display_call_guest "$_inst" detect "" 0 "$_json" ;;
         profile)
             if [ -z "$_profile" ]; then
                 lfa_display_error "Usage: lfa display profile phone|desktop|auto|toggle [-i NAME]"

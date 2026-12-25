@@ -283,15 +283,44 @@ lfa_headless_start_instance() {  # $1 = instance; uses saved config
     echo "     Log: $(lfa_headless_logfile "$_inst")"
 }
 
+lfa_headless_descendants() {  # $1 = pid; print descendant PIDs recursively
+    local _p="$1" _kid
+    while IFS= read -r _kid; do
+        [ -n "$_kid" ] || continue
+        printf '%s\n' "$_kid"
+        lfa_headless_descendants "$_kid"
+    done < <(pgrep -P "$_p" 2>/dev/null || true)
+}
+
 lfa_headless_stop_instance() {  # $1 = instance; stop server and its guest sshd
-    local _inst="$1" _pid="" _i=0
+    local _inst="$1" _pid="" _i=0 _p _alive
+    local -a _tree=()
     _pid="$(lfa_headless_pid_alive "$_inst" 2>/dev/null || true)"
     if [ -n "$_pid" ]; then
+        # The guest command is a child of the proot process. Signal the
+        # whole small tree: killing only proot leaves the guest process
+        # orphaned while it still holds the container lock and session
+        # file, which blocks later restores and backups.
+        while IFS= read -r _p; do
+            [ -n "$_p" ] && _tree+=("$_p")
+        done < <(lfa_headless_descendants "$_pid")
+        if [ "${#_tree[@]}" -gt 0 ]; then
+            kill "${_tree[@]}" 2>/dev/null || true
+        fi
         kill "$_pid" 2>/dev/null || true
         while [ "$_i" -lt 30 ]; do
-            kill -0 "$_pid" 2>/dev/null || break
+            _alive=0
+            for _p in "${_tree[@]}" "$_pid"; do
+                kill -0 "$_p" 2>/dev/null && _alive=1
+            done
+            [ "$_alive" = "0" ] && break
             sleep 0.1 2>/dev/null || sleep 1
             _i=$((_i + 1))
+        done
+        for _p in "${_tree[@]}"; do
+            if kill -0 "$_p" 2>/dev/null; then
+                kill -9 "$_p" 2>/dev/null || true
+            fi
         done
         if kill -0 "$_pid" 2>/dev/null; then
             kill -9 "$_pid" 2>/dev/null || true

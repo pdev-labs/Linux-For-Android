@@ -338,7 +338,7 @@ lfa_camera_guest_so() {  # $1 = instance, $2 = rootfs
         cp -f "$LFA_DIR/lib/lfa-camera-v4l2.c" "$_tmp" 2>/dev/null || true
         # shellcheck disable=SC2046  # pd_login_flags is a word list
         if ! proot-distro login $(pd_login_flags "$_id" 2>/dev/null || true) "$_id" --shared-tmp -- sh -c \
-            "command -v gcc >/dev/null 2>&1 && gcc -shared -fPIC -O2 -o /usr/local/lib/liblfa-camera-v4l2.so /tmp/lfa-camera/lfa-camera-v4l2.c" \
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH; command -v gcc >/dev/null 2>&1 && gcc -shared -fPIC -O2 -o /usr/local/lib/liblfa-camera-v4l2.so /tmp/lfa-camera/lfa-camera-v4l2.c" \
             >/dev/null 2>&1; then
             lfa_camera_error "No prebuilt camera shim for $_arch and gcc is missing in $_id."
             return 1

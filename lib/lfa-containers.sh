@@ -322,6 +322,7 @@ lfa_containers_run_install() {  # $1 = instance, $2 = engine, $3 = rootfs, $4 = 
         lfa_containers_error "No supported package manager found in $_inst for $_engine."
         return 1
     }
+    _cmd="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH; $_cmd"
     echo "[*] Installing $_engine in $_inst..."
     if [ "$_engine" = "podman" ]; then
         # Package installation needs the guest root account. The login flags

@@ -256,6 +256,8 @@ lfa_codec_guest_run() {  # $1 = user (empty = root), rest = command
 lfa_codec_guest_install_pkgs() {
     lfa_codec_guest_run "" bash -lc '
         set -e
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+        export PATH
         if command -v apt-get >/dev/null 2>&1; then
             export DEBIAN_FRONTEND=noninteractive
             # A desktop update or a previous install may still hold the apt
@@ -726,7 +728,7 @@ lfa_codec_play() {
     _user="${LFA_CODEC_USER:-}"
     [ -n "$_user" ] || _user="$(lfa_codec_guest_user)"
     [ -n "$_user" ] || _user="user"
-    if ! lfa_codec_guest_run "$_user" sh -c 'command -v mpv >/dev/null 2>&1'; then
+    if ! lfa_codec_guest_run "$_user" sh -c 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH; command -v mpv >/dev/null 2>&1'; then
         echo "[!] mpv is not installed in the container. Install it first:"
         echo "    lfa shell -i $LFA_CODEC_INSTANCE --user"
         echo "    sudo apt install mpv"

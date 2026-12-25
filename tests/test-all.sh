@@ -90,6 +90,9 @@ case "$1" in
         if [ "$2" = "--help" ]; then
             if [ "${PD_V5:-0}" = "1" ]; then echo "USAGE: proot-distro restore [OPTIONS] [BACKUP_FILE]";
             else echo "USAGE: proot-distro restore NAME --input FILE"; fi
+        elif [ "${PD_V5:-0}" = "1" ] && [ $# -eq 1 ]; then
+            cat > "$HOME/pd-restore-stdin.tar"
+            echo "STUB-PD-restore-OK: stdin"
         else echo "STUB-PD-restore-OK: $*"; fi ;;
     login|backup|remove) echo "STUB-PD-$1-OK" ;;
     run) echo "STUB-PD-run-OK: $*" ;;
@@ -1520,9 +1523,11 @@ check "Y8 shim refuses unmapped units" 'not provided by the LFA compatibility la
 check "Y8 compat now enabled" 'systemctl    enabled' "$T/y8-status1.log"
 "$LFA" compat disable systemctl -i debian > "$T/y8-disable.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y8 compat disable exit $rc"; }
 [ ! -e "$Y8ROOT/usr/local/bin/systemctl" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y8 shim survived disable"; }
-"$LFA" android status > "$T/y8-android.log" 2>&1
+"$LFA" android status > "$T/y8-android.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y8 android status exit $rc (missing outbox)"; }
 check "Y8 android status" 'termux-api package: installed' "$T/y8-android.log"
 check "Y8 android bridge dir" "$T/prefix/tmp" "$T/y8-android.log"
+check "Y8 android status queued" 'queued requests:    0' "$T/y8-android.log"
 "$LFA" android install > "$T/y8-android-install.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y8 android install exit $rc"; }
 check "Y8 android install uses pkg" 'STUB-PKG: install -y termux-api' "$T/y8-android-install.log"
 "$LFA" android test > "$T/y8-android-test.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y8 android test exit $rc"; }
@@ -4471,6 +4476,16 @@ C26 detect -i temp-disp > "$Y26/detect.log" 2>&1; rc=$?
 check "Y26 detect geometry" 'geometry=1920x1080' "$Y26/detect.log"
 check "Y26 detect suggestion" 'suggested=desktop' "$Y26/detect.log"
 check "Y26 detect current dpi" 'current_dpi=110' "$Y26/detect.log"
+C26 detect -i temp-disp --json > "$Y26/detect.json" 2>"$Y26/detect.json.err"; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 detect json exit $rc"; cat "$Y26/detect.json.err" >&2; }
+if python3 - "$Y26/detect.json" <<'PY26DET'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["geometry"] == "1920x1080", d
+assert d["suggested"] == "desktop", d
+assert d["current_dpi"] == 110, d
+PY26DET
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y26 detect json"; fi
 
 C26 profile phone --dpi 128 -i temp-disp > "$Y26/forced.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y26 forced dpi exit $rc"; }
@@ -5607,11 +5622,16 @@ while True:
         printf 'FAKE-PRIVATE\n' > "$hostdir/ssh_host_ed25519_key"
         printf 'ssh-ed25519 FAKE\n' > "$hostdir/ssh_host_ed25519_key.pub"
         exit 0 ;;
-    *"bash -lc"*) exec sleep 300 ;;
+    *"bash -lc"*)
+        sleep 300 &
+        [ -n "${LFA_TEST_HEADLESS_CHILD:-}" ] && echo "$!" > "$LFA_TEST_HEADLESS_CHILD"
+        wait
+        ;;
 esac
 exit 0
 FAKEPD30
 chmod +x "$T/fakebin/proot-distro"
+export LFA_TEST_HEADLESS_CHILD="$Y30/headless-child.pid"
 H30ROOT="$PREFIX/var/lib/proot-distro/containers/halpha/rootfs"
 mkdir -p "$H30ROOT/etc"
 printf 'DISTRO="ubuntu"\nUSER_NAME="dev"\nDE="none"\nSERVER="none"\n' > "$H30ROOT/etc/termux-linux-manager.conf"
@@ -5734,10 +5754,13 @@ PY30S2
 then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y30 ssh/cmd status JSON"; fi
 
 # Stop kills both the headless login and its guest sshd, keeps config.
+H30CHILD="$(cat "$LFA_TEST_HEADLESS_CHILD" 2>/dev/null || true)"
+[ -n "$H30CHILD" ] && kill -0 "$H30CHILD" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 fake guest child not started"; }
 H30 stop -i halpha > "$Y30/stop.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 stop exit $rc"; }
 check "Y30 stop output" 'Headless server stopped for halpha.' "$Y30/stop.log"
 ! kill -0 "$H30PID2" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 stop left headless pid"; }
+! kill -0 "$H30CHILD" 2>/dev/null && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 stop left guest child process"; }
 ! tcp30 2201 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 stop left guest sshd listener"; }
 [ -s "$PREFIX/var/lib/lfa/headless/halpha/config" ] && [ -s "$PREFIX/var/lib/lfa/instances/halpha.ssh/sshd_config" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 stop removed config"; }
 H30 stop -i halpha > "$Y30/stop2.log" 2>&1; rc=$?
@@ -5818,11 +5841,16 @@ while True:
         printf 'FAKE-PRIVATE\n' > "$hostdir/ssh_host_ed25519_key"
         printf 'ssh-ed25519 FAKE\n' > "$hostdir/ssh_host_ed25519_key.pub"
         exit 0 ;;
-    *"bash -lc"*) exec sleep 300 ;;
+    *"bash -lc"*)
+        sleep 300 &
+        [ -n "${LFA_TEST_HEADLESS_CHILD:-}" ] && echo "$!" > "$LFA_TEST_HEADLESS_CHILD"
+        wait
+        ;;
 esac
 exit 0
 FAKEPD30
 chmod +x "$T/fakebin/proot-distro"
+export LFA_TEST_HEADLESS_CHILD="$Y30/headless-child.pid"
 H30 enable -i halpha --ssh --user root --command 'exec sleep 900' > "$Y30/enable.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y30 enable exit $rc"; cat "$Y30/enable.log" >&2; }
 check "Y30 enable starts" 'Headless server started for halpha' "$Y30/enable.log"
@@ -11277,6 +11305,86 @@ check "Y44 bogus message" 'Unknown display command: bogus' "$T/y44-bogus.log"
 grep -qF 'wayland-display/README.md' "$REPO/README.md" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y44 README does not link the display docs"; }
 [ -s "$REPO/.github/workflows/wayland-display.yml" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y44 display workflow missing"; }
 [ -x "$REPO/wayland-display/scripts/build-native.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y44 native build script missing"; }
+
+echo "===== Y45: real-device regression fixes ====="
+fresh_env
+printf '%s\n' 1 '' 13 | bash "$REPO/install_linux.sh" > "$T/y45-base.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y45 base install exit $rc"; }
+LFA="$T/prefix/bin/lfa"
+# pd_is_v4 probes $PREFIX/bin/proot-distro; make the stub visible there so
+# the modern (v5) backup/restore CLI path is exercised.
+cp "$T/fakebin/proot-distro" "$T/prefix/bin/proot-distro"
+chmod +x "$T/prefix/bin/proot-distro"
+
+for _c in backup switch restore autostart audio bridge; do
+    "$LFA" "$_c" --help > "$T/y45-help-$_c.log" 2>&1; rc=$?
+    [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y45 $_c --help exit $rc"; }
+    check "Y45 $_c --help is specific" 'Usage:' "$T/y45-help-$_c.log"
+done
+"$LFA" backup help > "$T/y45-backup-help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y45 backup help exit $rc"; }
+check "Y45 backup help output" 'Usage: lfa backup' "$T/y45-backup-help.log"
+"$LFA" switch help > "$T/y45-switch-help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y45 switch help exit $rc"; }
+check "Y45 switch help output" 'Usage: lfa switch' "$T/y45-switch-help.log"
+
+check "Y45 start defers autostart past USB wrapper" '_LFA_START_READY=1' "$T/prefix/bin/start-linux"
+
+"$LFA" bridge status -i ghostinst > "$T/y45-bridge.log" 2>&1
+check "Y45 bridge accepts -i" 'Bridge: ghostinst' "$T/y45-bridge.log"
+check "Y45 bridge -i rootfs" "$T/prefix/var/lib/proot-distro/installed-rootfs/ghostinst" "$T/y45-bridge.log"
+
+check "Y45 slots guest PATH sanitized" 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' "$REPO/lib/lfa-slots.sh"
+check "Y45 distcc guest PATH sanitized" 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' "$REPO/lib/lfa-distcc.sh"
+
+# Modern proot-distro restores the archive's embedded name. -i must rename
+# the stream without touching an existing container of the old name.
+python3 - "$T/y45-old.tar.gz" <<'PY45MAKE'
+import io, sys, tarfile
+with tarfile.open(sys.argv[1], "w:gz") as tf:
+    def add(name, data):
+        ti = tarfile.TarInfo(name)
+        ti.size = len(data)
+        ti.mode = 0o644
+        tf.addfile(ti, io.BytesIO(data))
+    add("oldinst/manifest.json", b'{"image_ref":"alpine:latest"}\n')
+    add("oldinst/rootfs/etc/hostname", b"old-container\n")
+    ti = tarfile.TarInfo("oldinst/rootfs/bin/sh")
+    ti.type = tarfile.SYMTYPE
+    ti.linkname = "/bin/busybox"
+    tf.addfile(ti)
+    ti = tarfile.TarInfo("oldinst/rootfs/etc/hostname-hard")
+    ti.type = tarfile.LNKTYPE
+    ti.linkname = "oldinst/rootfs/etc/hostname"
+    tf.addfile(ti)
+PY45MAKE
+
+PD_V5=1 "$LFA" restore "$T/y45-old.tar.gz" -i newinst > "$T/y45-restore-rename.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y45 restore rename exit $rc"; cat "$T/y45-restore-rename.log" >&2; }
+if python3 - "$HOME/pd-restore-stdin.tar" <<'PY45CHK'
+import sys, tarfile
+with tarfile.open(sys.argv[1], "r:") as tf:
+    names = tf.getnames()
+    assert "newinst/manifest.json" in names, names
+    assert "newinst/rootfs/etc/hostname" in names, names
+    assert not any(n.startswith("oldinst/") for n in names), names
+    assert tf.extractfile("newinst/rootfs/etc/hostname").read() == b"old-container\n"
+    sh = tf.getmember("newinst/rootfs/bin/sh")
+    assert sh.issym() and sh.linkname == "/bin/busybox", (sh.type, sh.linkname)
+    hard = tf.getmember("newinst/rootfs/etc/hostname-hard")
+    assert hard.islnk() and hard.linkname == "newinst/rootfs/etc/hostname", (hard.type, hard.linkname)
+PY45CHK
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y45 restore rename stream"; fi
+
+rm -f "$HOME/pd-restore-stdin.tar"
+PD_V5=1 "$LFA" restore "$T/y45-old.tar.gz" -i oldinst > "$T/y45-restore-same.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y45 restore same-name exit $rc"; }
+[ ! -e "$HOME/pd-restore-stdin.tar" ] && grep -qF "restore $T/y45-old.tar.gz" "$HOME/pd-calls.log" \
+    && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y45 restore same-name calls plain restore"; }
+
+PD_V5=1 "$LFA" restore "$T/y45-old.tar.gz" > "$T/y45-restore-noargname.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y45 restore without -i exit $rc"; }
+check "Y45 restore without -i uses archive" "restore $T/y45-old.tar.gz" "$HOME/pd-calls.log"
 
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }

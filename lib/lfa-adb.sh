@@ -173,7 +173,11 @@ lfa_adb_run() {  # run the selected adb client against the configured port
     _bin="$(lfa_adb_engine_bin)"
     _port="${ADB_SERVER_PORT:-$LFA_ADB_DEFAULT_PORT}"
     command -v "$_bin" >/dev/null 2>&1 || return 127
-    lfa_adb_exec "$_bin" "$_port" "$@"
+    if [ -n "${LFA_ADB_RUN_TIMEOUT:-}" ] && command -v timeout >/dev/null 2>&1; then
+        timeout "$LFA_ADB_RUN_TIMEOUT" env -u ADB_SERVER_SOCKET ANDROID_ADB_SERVER_PORT="$_port" "$_bin" "$@"
+    else
+        lfa_adb_exec "$_bin" "$_port" "$@"
+    fi
 }
 
 # Speak the adb server handshake (host:version) without starting a server.
@@ -302,6 +306,9 @@ lfa_adb_state() {  # $1 = serial
 
 lfa_adb_connect() {  # $1 = host, $2 = port, [$3 = quiet]
     local _host="${1:-127.0.0.1}" _port="${2:-}" _quiet="${3:-0}" _i
+    local _tries="${LFA_ADB_CONNECT_TRIES:-10}"
+    local LFA_ADB_RUN_TIMEOUT="${LFA_ADB_RUN_TIMEOUT:-8}"
+    case "$_tries" in ''|*[!0-9]*|0) _tries=10 ;; esac
     lfa_adb_port_ok "$_port" || {
         echo "[!] Invalid port: ${_port:-empty}" >&2
         return 2
@@ -309,12 +316,12 @@ lfa_adb_connect() {  # $1 = host, $2 = port, [$3 = quiet]
     lfa_adb_require || return 1
     [ "$_quiet" = "1" ] || echo "[*] Connecting to $_host:$_port ..."
     lfa_adb_run connect "$_host:$_port" 2>&1 | sed 's/^/    /' || true
-    for _i in 1 2 3 4 5 6 7 8 9 10; do
+    for ((_i = 1; _i <= _tries; _i++)); do
         if [ "$(lfa_adb_state "$_host:$_port")" = "device" ]; then
             [ "$_quiet" = "1" ] || echo "[*] Connected: $_host:$_port"
             return 0
         fi
-        sleep 0.5
+        [ "$_i" -lt "$_tries" ] && sleep 0.5
     done
     if [ "$(lfa_adb_state "$_host:$_port")" = "offline" ]; then
         echo "[!] $_host:$_port is paired but still offline." >&2
@@ -925,7 +932,10 @@ lfa_adb_autostart() {
         lfa_adb_conf_save || true
     fi
     if [ -n "$ADB_PORT" ]; then
-        lfa_adb_connect "$ADB_HOST" "$ADB_PORT" 1 >/dev/null 2>&1 || true
+        # Best effort at session start: do not delay the desktop for a
+        # saved wireless port that is no longer reachable.
+        LFA_ADB_CONNECT_TRIES="${LFA_ADB_AUTOSTART_TRIES:-1}" \
+            lfa_adb_connect "$ADB_HOST" "$ADB_PORT" 1 >/dev/null 2>&1 || true
     fi
     return 0
 }

@@ -278,6 +278,16 @@ watch_loop() {
 
 detect_out() {
     _g="$(detect_geometry)"
+    if [ "${LFA_DISPLAY_JSON:-0}" = "1" ]; then
+        if [ -n "$_g" ]; then
+            printf '{"geometry":"%s","suggested":"%s","current_dpi":%s}\n' \
+                "$_g" "$(suggest_profile "$_g")" "$(current_dpi)"
+        else
+            printf '{"geometry":"none","suggested":"%s","current_dpi":0}\n' \
+                "$(cfg_get RESOLVED)"
+        fi
+        return 0
+    fi
     if [ -n "$_g" ]; then
         printf 'geometry=%s\n' "$_g"
         printf 'suggested=%s\n' "$(suggest_profile "$_g")"

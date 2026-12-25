@@ -400,6 +400,10 @@ lfa_slots_ssh_guest_run() {  # $1 = instance, $2 = ssh dir, rest = command
 lfa_slots_ssh_install_guest() {  # $1 = instance, $2 = ssh dir
     lfa_slots_ssh_guest_run "$1" "$2" sh -c '
         set -e
+        # proot-distro appends Termux bin to PATH; keep guest detection on
+        # guest tools only (otherwise Alpine/Fedora see Termux apt-get).
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+        export PATH
         if command -v apt-get >/dev/null 2>&1; then
             apt-get update -y >/dev/null 2>&1 || true
             DEBIAN_FRONTEND=noninteractive apt-get install -y openssh-server
@@ -594,8 +598,18 @@ lfa_slots_ssh_start() {  # $1 = instance, $2 = optional lan flag
     return 0
 }
 
+lfa_slots_ssh_descendants() {  # $1 = pid; print descendant PIDs recursively
+    local _p="$1" _kid
+    while IFS= read -r _kid; do
+        [ -n "$_kid" ] || continue
+        printf '%s\n' "$_kid"
+        lfa_slots_ssh_descendants "$_kid"
+    done < <(pgrep -P "$_p" 2>/dev/null || true)
+}
+
 lfa_slots_ssh_stop() {  # $1 = instance; stop only this instance's guest sshd
-    local _inst="${1:-}" _dir _pf _pid _i _done
+    local _inst="${1:-}" _dir _pf _pid _i _done _p
+    local -a _tree=()
     lfa_slots_valid_name "$_inst" || return 0
     _dir="$(lfa_slots_ssh_dir "$_inst")"
     _pf="$_dir/wrapper.pid"
@@ -605,11 +619,22 @@ lfa_slots_ssh_stop() {  # $1 = instance; stop only this instance's guest sshd
             ''|*[!0-9]*) ;;
             *)
                 if kill -0 "$_pid" 2>/dev/null; then
+                    while IFS= read -r _p; do
+                        [ -n "$_p" ] && _tree+=("$_p")
+                    done < <(lfa_slots_ssh_descendants "$_pid")
+                    if [ "${#_tree[@]}" -gt 0 ]; then
+                        kill -TERM "${_tree[@]}" 2>/dev/null || true
+                    fi
                     kill -TERM "$_pid" 2>/dev/null || true
                     _i=0
                     while [ "$_i" -lt 25 ] && kill -0 "$_pid" 2>/dev/null; do
                         sleep 0.2 2>/dev/null || sleep 1
                         _i=$((_i + 1))
+                    done
+                    for _p in "${_tree[@]}"; do
+                        if kill -0 "$_p" 2>/dev/null; then
+                            kill -KILL "$_p" 2>/dev/null || true
+                        fi
                     done
                     if kill -0 "$_pid" 2>/dev/null; then
                         pkill -9 -P "$_pid" 2>/dev/null || true

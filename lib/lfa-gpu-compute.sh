@@ -746,6 +746,8 @@ LFA_VKCOMPUTE_C
 
 _lfa_gpu_compute_guest_missing() {  # $1 = instance, $2 = user
     lfa_gpu_guest_run "$1" "$2" bash -lc '
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+        export PATH
         _m=""
         command -v cc >/dev/null 2>&1 || _m="$_m cc"
         command -v vulkaninfo >/dev/null 2>&1 || _m="$_m vulkaninfo"
@@ -758,6 +760,8 @@ _lfa_gpu_compute_guest_missing() {  # $1 = instance, $2 = user
 _lfa_gpu_compute_guest_install() {  # $1 = instance
     lfa_gpu_guest_run "$1" "" bash -lc '
         set -e
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+        export PATH
         if command -v apt-get >/dev/null 2>&1; then
             export DEBIAN_FRONTEND=noninteractive
             _i=0

@@ -443,14 +443,30 @@ lfa_bridge_ps() {  # [instance]; host-side filtered process list
 }
 
 lfa_bridge_cmd() {
-    local _sub="${1:-status}" _p _r
+    local _sub="${1:-status}" _p _r _inst="" _want_help=0
     [ $# -gt 0 ] && shift || true
+    # INSTANCE is positional per the usage text, but accept -i/--instance
+    # too so it matches the rest of the lfa commands.
+    case "${1:-}" in
+        -i|--instance)
+            _inst="${2:-}"
+            [ -n "$_inst" ] || { echo "Option $1 needs an instance name." >&2; return 2; }
+            shift 2 ;;
+        -h|--help)
+            _want_help=1
+            shift ;;
+        *) _inst="${1:-}"; [ $# -gt 0 ] && shift || true ;;
+    esac
+    if [ "$_want_help" = "1" ] || [ "$_sub" = "-h" ] || [ "$_sub" = "--help" ]; then
+        _sub=help
+        _inst=""
+    fi
     case "$_sub" in
-        st|status) lfa_bridge_status "${1:-}" ;;
-        check|doctor) lfa_bridge_doctor "${1:-}" ;;
+        st|status) lfa_bridge_status "$_inst" ;;
+        check|doctor) lfa_bridge_doctor "$_inst" ;;
         flags)
-            [ -n "${1:-}" ] || { echo "Usage: lfa bridge flags INSTANCE" >&2; return 2; }
-            lfa_bridge_flags "$1" "$(_lfa_bridge_rootfs "$1")" ;;
+            [ -n "$_inst" ] || { echo "Usage: lfa bridge flags INSTANCE" >&2; return 2; }
+            lfa_bridge_flags "$_inst" "$(_lfa_bridge_rootfs "$_inst")" ;;
         on)
             mkdir -p "$(_lfa_bridge_prefix)/var/lib/lfa-bridge" 2>/dev/null || return 1
             rm -f "$(_lfa_bridge_prefix)/var/lib/lfa-bridge/disabled" 2>/dev/null || true
@@ -468,9 +484,9 @@ lfa_bridge_cmd() {
             done
             echo "Bridge disabled." ;;
         clean|cleanup)
-            [ -n "${1:-}" ] || { echo "Usage: lfa bridge clean INSTANCE" >&2; return 2; }
-            lfa_bridge_cleanup "$1" && echo "Bridge session removed for $1." ;;
-        ps) lfa_bridge_ps "${1:-}" ;;
+            [ -n "$_inst" ] || { echo "Usage: lfa bridge clean INSTANCE" >&2; return 2; }
+            lfa_bridge_cleanup "$_inst" && echo "Bridge session removed for $_inst." ;;
+        ps) lfa_bridge_ps "$_inst" ;;
         help|-h|--help)
             cat <<'EOF'
 Usage: lfa bridge COMMAND [INSTANCE]

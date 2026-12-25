@@ -850,14 +850,92 @@ pd_login_flags() {  # [instance]; prints proot-distro login flags
 }
 
 # v4 shell builds (legacy fallback) vs v5 Python builds have different
-# backup/restore CLI: v4 'restore' takes a tarball PATH and restores the
-# embedded instance name; only v5 understands '--input <file>' + rename.
+# backup/restore CLI: old v4 uses 'restore NAME --input FILE'; modern v5
+# restores archive data under the name stored in the archive.
 pd_is_v4() {
     # v4.2 source builds keep the legacy plugin layout; v5+ installs OCI
     # images and restores from a single archive argument (`restore FILE`).
     [ -f "$PREFIX/bin/proot-distro" ] || return 1
     grep -q "DISTRO_PLUGINS_DIR" "$PREFIX/bin/proot-distro" 2>/dev/null && return 0
     lfa_match "$(proot-distro restore --help 2>&1)" 'BACKUP_FILE' 
+}
+
+# Modern proot-distro archives carry their container name in the top-level
+# directory (<name>/manifest.json, <name>/rootfs/...). Read it without
+# unpacking the whole archive so `lfa restore FILE -i NEW` can rename it.
+lfa_pd_archive_name() {  # $1 = archive path; prints embedded container name
+    python3 - "$1" <<'PY' 2>/dev/null
+import sys, tarfile
+with tarfile.open(sys.argv[1], "r|*") as tf:
+    for member in tf:
+        name = member.name.lstrip("/")
+        while name.startswith("./"):
+            name = name[2:]
+        parts = [p for p in name.split("/") if p and p != "."]
+        if not parts:
+            continue
+        if parts[0] == "installed-rootfs":
+            if len(parts) >= 2:
+                print(parts[1])
+                break
+        else:
+            print(parts[0])
+            break
+PY
+}
+
+# Re-root a modern proot-distro archive stream to a new container name.
+# proot-distro v5 has no --name/--input option: it derives the destination
+# from the archive, so rewriting member names on stdin is how -i works.
+# The archive passes through as an uncompressed tar stream; proot-distro
+# accepts that from stdin. Only the leading container name changes; other
+# top-level containers (if any) stay intact so proot-distro still rejects
+# an archive holding more than one container.
+lfa_pd_restore_renamed() {  # $1 = archive, $2 = old name, $3 = new name
+    python3 - "$1" "$2" "$3" <<'PY' | proot-distro restore
+import sys, tarfile
+path, old, new = sys.argv[1:4]
+def renamed(name):
+    leading = name.lstrip("/")
+    while leading.startswith("./"):
+        leading = leading[2:]
+    had_dot = leading != name.lstrip("/")
+    parts = leading.split("/")
+    if not parts or not parts[0] or parts[0] == ".":
+        return name
+    if parts[0] == "installed-rootfs" and len(parts) >= 2:
+        if parts[1] != old:
+            return name
+        rest = parts[2:]
+        out = new + "/rootfs" + ("/" + "/".join(rest) if rest else "")
+    elif parts[0] == old:
+        rest = parts[1:]
+        out = new + ("/" + "/".join(rest) if rest else "")
+    else:
+        return name
+    if name.startswith("/"):
+        return "/" + out
+    if had_dot:
+        return "./" + out
+    return out
+with tarfile.open(path, "r|*") as src:
+    with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as dst:
+        for member in src:
+            new_name = renamed(member.name)
+            if new_name != member.name:
+                member.name = new_name
+                member.pax_headers.pop("path", None)
+            if (member.islnk() or member.issym()) and member.linkname:
+                new_link = renamed(member.linkname)
+                if new_link != member.linkname:
+                    member.linkname = new_link
+                    member.pax_headers.pop("linkpath", None)
+            if member.isreg():
+                payload = src.extractfile(member)
+                dst.addfile(member, payload)
+            else:
+                dst.addfile(member)
+PY
 }
 
 # Legacy devices need the bullseye plug-in (shipped in ./plugins), which
@@ -2660,6 +2738,53 @@ lfa_wd_cmd() {
 }
 
 
+lfa_backup_usage() {
+    echo "Usage: lfa backup [-i NAME] [-o FILE]"
+    echo "  Write a compressed proot-distro backup archive (default: ~/NAME-backup.tar.gz)."
+}
+
+lfa_restore_usage() {
+    cat <<'HELP'
+Usage: lfa restore FILE [-i NAME]
+  Restore a proot-distro backup archive.
+
+  Without -i, modern proot-distro restores the container name stored in
+  the archive. With -i NAME, the restored container is named NAME (an
+  existing container with that name is replaced). On legacy v4
+  proot-distro, -i NAME is required.
+HELP
+}
+
+lfa_switch_usage() {
+    cat <<'HELP'
+Usage: lfa switch x11|vnc|both|none [-i NAME] [options]
+  Switch the desktop backend for an instance.
+    --remove-old, -r     remove the backend packages being left
+    --keep-packages, -k  keep them (default)
+    --force, -f          remove shared Termux:X11 despite another distro
+HELP
+}
+
+lfa_autostart_usage() {
+    echo "Usage: lfa autostart x11|vnc|none [-i NAME]"
+    echo "  Set (or disable) the desktop started at boot."
+}
+
+lfa_notice_usage() {
+    echo "Usage: lfa notice on|off|status"
+    echo "  Show, hide, or query the start-linux change notice."
+}
+
+lfa_diagnostics_usage() {
+    echo "Usage: lfa diagnostics   (aliases: diag, support-bundle)"
+    echo "  Write a redacted support tarball to Android Downloads or ~/storage."
+}
+
+lfa_update_usage() {
+    echo "Usage: lfa update [-i NAME]"
+    echo "  Run the guest package upgrade command recorded for the instance."
+}
+
 lfa_cli_usage() {
     cat <<'HELP'
 Linux for Android - command line
@@ -3122,6 +3247,10 @@ SHIM
 #!/bin/sh
 # LFA compatibility shim: map a few known snaps to distro packages.
 # This is not snapd and does not provide confinement.
+# Keep only guest system paths: proot-distro appends Termux's bin directory
+# to PATH, which would make every distro look like it has apt-get.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
 PKG=""
 case "$2" in
   firefox) PKG="firefox" ;;
@@ -3543,7 +3672,10 @@ HELP
                 [ "$_v" = "1" ] && _v="enabled" || _v="disabled"
                 printf '  %-16s %-8s %s\n' "$_cap" "$_v" "Termux:API"
             done
-            _v="$(find "$_bridge/lfa-android-outbox" -type f 2>/dev/null | wc -l)"
+            _v=0
+            if [ -d "$_bridge/lfa-android-outbox" ]; then
+                _v="$(find "$_bridge/lfa-android-outbox" -type f 2>/dev/null | wc -l || true)"
+            fi
             echo "  queued requests:    ${_v:-0}"
             echo ""
             echo "Kernel/device passthrough (Docker, TUN/TAP, CUDA, /dev nodes) is not"
@@ -8843,6 +8975,29 @@ lfa_cli() {
             shield) lfa_shield_usage ;;
             features) lfa_features_usage ;;
             tailscale) lfa_tailscale_usage ;;
+            mic|microphone) lfa_microphone_usage ;;
+            audio) lfa_audio_usage ;;
+            usb) lfa_usb_usage ;;
+            adb) lfa_adb_usage ;;
+            android) lfa_android_cmd help ;;
+            compat) lfa_cli_compat help ;;
+            storage) lfa_storage_usage ;;
+            display) lfa_display_usage ;;
+            distcc) lfa_distcc_usage ;;
+            scratch) lfa_scratch_usage ;;
+            containers) lfa_containers_usage ;;
+            bridge) lfa_bridge_cmd help ;;
+            share) lfa_share_usage ;;
+            wayland|wl) lfa_wayland_usage ;;
+            wd) lfa_wd_usage ;;
+            appimage|app|run) lfa_appimage_usage ;;
+            backup) lfa_backup_usage ;;
+            restore) lfa_restore_usage ;;
+            switch) lfa_switch_usage ;;
+            autostart) lfa_autostart_usage ;;
+            notice) lfa_notice_usage ;;
+            diagnostics|support-bundle|support_bundle) lfa_diagnostics_usage ;;
+            update) lfa_update_usage ;;
             *) lfa_cli_usage ;;
         esac
         return 0
@@ -8967,9 +9122,11 @@ lfa_cli() {
             exec "$PREFIX/bin/stop-linux" "${_a[@]}" ;;
         switch)
             local _target="${1:-}"; [ $# -gt 0 ] && shift || true
+            case "$_target" in help|-h|--help) lfa_switch_usage; return 0 ;; esac
             change_backend "$_target" "$@" ;;
         autostart)
             local _srv="${1:-}"; [ $# -gt 0 ] && shift || true
+            case "$_srv" in help|-h|--help) lfa_autostart_usage; return 0 ;; esac
             set_autostart "$_srv" "$@" ;;
         notice)
             case "${1:-status}" in
@@ -9028,7 +9185,12 @@ lfa_cli() {
         backup)
             local _out=""
             while [ $# -gt 0 ]; do
-                case "$1" in -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;; -o|--output) _out="${2:-}"; shift 2 ;; *) echo "Unknown option: $1" >&2; return 2 ;; esac
+                case "$1" in
+                    help|-h|--help) lfa_backup_usage; return 0 ;;
+                    -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;;
+                    -o|--output) _out="${2:-}"; shift 2 ;;
+                    *) echo "Unknown option: $1" >&2; return 2 ;;
+                esac
             done
             require_proot_distro || return 1
             select_installed_instance || return 1
@@ -9038,12 +9200,31 @@ lfa_cli() {
         restore)
             local _file="" _inst=""
             while [ $# -gt 0 ]; do
-                case "$1" in -i|--instance) _inst="${2:-}"; shift 2 ;; -*) echo "Unknown option: $1" >&2; return 2 ;; *) _file="$1"; shift ;; esac
+                case "$1" in
+                    help|-h|--help) lfa_restore_usage; return 0 ;;
+                    -i|--instance) _inst="${2:-}"; shift 2 ;;
+                    -*) echo "Unknown option: $1" >&2; return 2 ;;
+                    *) _file="$1"; shift ;;
+                esac
             done
             [ -n "$_file" ] || { echo "Usage: lfa restore FILE [-i NAME]" >&2; return 2; }
+            if [ -n "$_inst" ] && ! printf '%s' "$_inst" | grep -Eq '^[A-Za-z0-9_.-]+$'; then
+                echo "Invalid instance name '$_inst': use letters, digits, dot, underscore or dash." >&2
+                return 2
+            fi
             require_proot_distro || return 1
             if pd_is_v4; then
-                proot-distro restore "$_file"
+                if [ -z "$_inst" ]; then
+                    proot-distro restore "$_file"
+                    return $?
+                fi
+                local _old=""
+                _old="$(lfa_pd_archive_name "$_file" || true)"
+                if [ -z "$_old" ] || [ "$_old" = "$_inst" ]; then
+                    proot-distro restore "$_file"
+                else
+                    lfa_pd_restore_renamed "$_file" "$_old" "$_inst"
+                fi
             else
                 [ -n "$_inst" ] || { echo "[!] This proot-distro needs -i NAME to restore." >&2; return 1; }
                 proot-distro restore "$_inst" --input "$_file"
@@ -11499,15 +11680,22 @@ if [ -f "$PREFIX/bin/lfa-audio.sh" ]; then
     . "$PREFIX/bin/lfa-audio.sh"
 fi
 
+# The USB auto wrapper re-execs this launcher once; defer one-time helpers
+# until that second pass so the adb connect wait is not paid twice.
+_LFA_START_READY=1
+if [ "${LFA_USB_AUTO_DONE:-}" != "1" ] && [ -x "$PREFIX/bin/lfa-usb-auto" ]; then
+    _LFA_START_READY=0
+fi
+
 # Start the MediaCodec daemon before the desktop when the bridge is installed.
-if [ -f "$PREFIX/bin/lfa-codec.sh" ]; then
+if [ "$_LFA_START_READY" = "1" ] && [ -f "$PREFIX/bin/lfa-codec.sh" ]; then
     . "$PREFIX/bin/lfa-codec.sh"
     lfa_codec_autostart 2>/dev/null || true
 fi
 
 # Keep the adb server and wireless connection alive with the desktop when
 # the user enabled it. Silent: a missing adb must not block the desktop.
-if [ -f "$PREFIX/bin/lfa-adb.sh" ]; then
+if [ "$_LFA_START_READY" = "1" ] && [ -f "$PREFIX/bin/lfa-adb.sh" ]; then
     . "$PREFIX/bin/lfa-adb.sh"
     lfa_adb_autostart 2>/dev/null || true
 fi

@@ -372,6 +372,8 @@ lfa_distcc_guest_probe() { # instance compiler; print marker lines from inside g
     _user="$(lfa_distcc_instance_user "$_inst")"
     _pd+=("$_inst" --user "$_user" --shared-tmp --)
     _remote="$(cat <<EOF
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
 printf 'LFA_DISTCC_PROBE=1\n'
 _dc=\$(command -v distcc 2>/dev/null || true)
 _dd=\$(command -v distccd 2>/dev/null || true)
@@ -643,7 +645,7 @@ lfa_distcc_worker_start_target() { # instance empty/name
             _pd+=("${_fl[@]}")
         done < <(lfa_distcc_guest_pd_args "$_inst")
         _pd+=("$_inst" --user "$(lfa_distcc_instance_user "$_inst")" --shared-tmp --)
-        _probe_out="$(proot-distro "${_pd[@]}" sh -c 'command -v distccd' 2>/dev/null || true)"
+        _probe_out="$(proot-distro "${_pd[@]}" sh -c 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH; command -v distccd' 2>/dev/null || true)"
         case "$_probe_out" in
             *distccd*) ;;
             *)
@@ -654,9 +656,9 @@ lfa_distcc_worker_start_target() { # instance empty/name
         : > "$_log" 2>/dev/null || true
         chmod 600 "$_log" 2>/dev/null || true
         if [ "${#_launch[@]}" -gt 0 ]; then
-            nohup "${_launch[@]}" proot-distro "${_pd[@]}" sh -c 'exec distccd "$@"' sh "${_worker_args[@]}" > "$_log" 2>&1 </dev/null &
+            nohup "${_launch[@]}" proot-distro "${_pd[@]}" sh -c 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH; exec distccd "$@"' sh "${_worker_args[@]}" > "$_log" 2>&1 </dev/null &
         else
-            nohup proot-distro "${_pd[@]}" sh -c 'exec distccd "$@"' sh "${_worker_args[@]}" > "$_log" 2>&1 </dev/null &
+            nohup proot-distro "${_pd[@]}" sh -c 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH; exec distccd "$@"' sh "${_worker_args[@]}" > "$_log" 2>&1 </dev/null &
         fi
         _pid=$!
     fi
