@@ -486,9 +486,15 @@ lfa_camera_start() {
 
     while [ $# -gt 0 ]; do
         case "$1" in
-            -c|--camera) _camera="${2:-}"; shift 2 ;;
-            -s|--size) _size="${2:-}"; shift 2 ;;
-            --fps) _fps="${2:-}"; shift 2 ;;
+            -c|--camera)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _camera="$2"; shift 2 ;;
+            -s|--size)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _size="$2"; shift 2 ;;
+            --fps)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _fps="$2"; shift 2 ;;
             --torch) _torch=1; shift ;;
             -h|--help) lfa_camera_usage; return 0 ;;
             *) lfa_camera_error "Unknown start option: $1"; return 2 ;;
@@ -663,7 +669,9 @@ lfa_camera_status() {
     while [ $# -gt 0 ]; do
         case "$1" in
             --json) _json=1; shift ;;
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             *) lfa_camera_error "Unknown status option: $1"; return 2 ;;
         esac
     done
@@ -739,7 +747,9 @@ lfa_camera_doctor() {
     local _rc=0 _inst="" _root _pump
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             *) lfa_camera_error "Unknown doctor option: $1"; return 2 ;;
         esac
     done
@@ -797,9 +807,14 @@ lfa_camera_enable() {
     local _inst="" _start=1 _root _pass=()
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --no-start) _start=0; shift ;;
-            -c|--camera|--size|-s|--fps|--torch) _pass+=("$1"); [ "$1" = "--torch" ] || { _pass+=("${2:-}"); shift; }; shift ;;
+            -c|--camera|--size|-s|--fps)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _pass+=("$1" "$2"); shift 2 ;;
+            --torch) _pass+=("$1"); shift ;;
             -h|--help) lfa_camera_usage; return 0 ;;
             *) lfa_camera_error "Unknown enable option: $1"; return 2 ;;
         esac
@@ -836,7 +851,9 @@ lfa_camera_disable() {
     local _marker="$LFA_CAMERA_MARKER" _removed="no"
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --stop) _do_stop=1; shift ;;
             -h|--help) lfa_camera_usage; return 0 ;;
             *) lfa_camera_error "Unknown disable option: $1"; return 2 ;;
@@ -958,7 +975,9 @@ lfa_camera_info() {
     while [ $# -gt 0 ]; do
         case "$1" in
             --json) _json=1; shift ;;
-            -c|--camera) _cam="${2:-}"; shift 2 ;;
+            -c|--camera)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _cam="$2"; shift 2 ;;
             -h|--help) lfa_camera_usage; return 0 ;;
             *) lfa_camera_error "Unknown info option: $1"; return 2 ;;
         esac
@@ -1026,7 +1045,9 @@ lfa_camera_photo() {
     local _cam="0" _out="" _json=0 _open=0 _bytes _sha _guest
     while [ $# -gt 0 ]; do
         case "$1" in
-            -c|--camera) _cam="${2:-}"; shift 2 ;;
+            -c|--camera)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _cam="$2"; shift 2 ;;
             --json) _json=1; shift ;;
             --open) _open=1; shift ;;
             -h|--help) lfa_camera_usage; return 0 ;;

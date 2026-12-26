@@ -482,11 +482,17 @@ lfa_display_cmd() {
     local _sub="status" _inst="" _json=0 _profile="" _dpi="" _forced="" _action=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --json|-j) _json=1; shift ;;
             -h|--help) lfa_display_usage; return 0 ;;
-            --dpi) _dpi="${2:-}"; shift 2 ;;
-            --profile) _profile="${2:-}"; shift 2 ;;
+            --dpi)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _dpi="$2"; shift 2 ;;
+            --profile)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _profile="$2"; shift 2 ;;
             help)
                 if [ -z "$_action" ]; then _action="help"; shift; else
                     lfa_display_error "Unexpected argument: $1"; return 2

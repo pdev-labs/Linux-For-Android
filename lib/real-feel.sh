@@ -405,7 +405,9 @@ cat > "$R/usr/local/bin/lfa-run-file" <<'LFA_RUN_FILE'
 interp=""
 while [ $# -gt 0 ]; do
     case "$1" in
-        --interpreter) interp="${2:-}"; shift 2 ;;
+        --interpreter)
+            [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+            interp="$2"; shift 2 ;;
         --) shift; break ;;
         -*) echo "lfa-run-file: unknown option: $1" >&2; exit 2 ;;
         *) break ;;

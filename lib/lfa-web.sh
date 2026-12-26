@@ -155,6 +155,37 @@ lfa_web_slot_display() {
     printf '%s\n' "$_d"
 }
 
+# VNC starts Xtigervnc inside the guest with a guest-side Xauthority cookie
+# (/home/<user>/.Xauthority). The Termux-side web server and ffmpeg run
+# outside proot, so they need the rootfs path to that cookie to use the
+# shared X11 socket in $PREFIX/tmp/.X11-unix.
+lfa_web_instance_rootfs() {
+    local _inst="${1:-}" _base _d
+    [ -n "$_inst" ] || return 1
+    _base="$(lfa_web_prefix)/var/lib/proot-distro"
+    for _d in "$_base/containers/$_inst/rootfs" "$_base/installed-rootfs/$_inst"; do
+        [ -d "$_d" ] && { printf '%s\n' "$_d"; return 0; }
+    done
+    return 1
+}
+
+lfa_web_xauthority() {
+    local _inst="${1:-}" _rf _conf _user="" _f
+    _rf="$(lfa_web_instance_rootfs "$_inst")" || return 1
+    _conf="$_rf/etc/termux-linux-manager.conf"
+    if [ -r "$_conf" ]; then
+        _user="$(sed -n 's/^USER_NAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$_conf" 2>/dev/null | tail -n 1)"
+    fi
+    if [ -n "$_user" ]; then
+        _f="$_rf/home/$_user/.Xauthority"
+        if [ -r "$_f" ]; then printf '%s\n' "$_f"; return 0; fi
+    fi
+    for _f in "$_rf/root/.Xauthority" "$_rf"/home/*/.Xauthority; do
+        [ -r "$_f" ] && { printf '%s\n' "$_f"; return 0; }
+    done
+    return 1
+}
+
 # Wi-Fi IPv4 address. Cellular interfaces are skipped on purpose: sharing a
 # desktop over mobile data is not what this feature is for.
 lfa_web_lan_ip() {
@@ -368,22 +399,50 @@ streams:
 EOF
 }
 
-lfa_web_display_ok() {  # display, e.g. :1
-    local _disp="${1:-:1}"
-    local _d="${_disp#:}" _sock
+# Returns 0 when the display answers, 1 when a probe tool exists but cannot
+# connect, and 2 when no probe tool is available (caller falls back to sockets).
+lfa_web_probe_display() {  # display [xauthority]
+    local _disp="$1" _xauth="${2:-}"
+    (
+        [ -n "$_xauth" ] && export XAUTHORITY="$_xauth"
+        export DISPLAY="$_disp"
+        if command -v xdpyinfo >/dev/null 2>&1; then
+            xdpyinfo >/dev/null 2>&1
+            exit $?
+        fi
+        if command -v python3 >/dev/null 2>&1 && python3 -c 'import Xlib' >/dev/null 2>&1; then
+            python3 -c 'from Xlib import display; display.Display()' >/dev/null 2>&1
+            exit $?
+        fi
+        exit 2
+    )
+}
+
+lfa_web_display_ok() {  # display, e.g. :1 [instance]
+    local _disp="${1:-:1}" _inst="${2:-}"
+    local _d="${_disp#:}" _sock _xauth="" _rc
     if [ "${LFA_WEB_SKIP_DISPLAY:-0}" = "1" ]; then
         return 0
     fi
+    [ -n "$_inst" ] && _xauth="$(lfa_web_xauthority "$_inst" 2>/dev/null || true)"
     # A socket file can survive a killed server. Probe the display first so a
-    # stale socket does not send ffmpeg at a dead display.
-    if command -v xdpyinfo >/dev/null 2>&1; then
-        DISPLAY="$_disp" xdpyinfo >/dev/null 2>&1 && return 0
-        return 1
+    # stale socket does not send ffmpeg at a dead display. VNC opens its port
+    # slightly before the guest Xauthority cookie is ready, so retry briefly
+    # when an instance Xauthority is available.
+    lfa_web_probe_display "$_disp" "$_xauth"
+    _rc=$?
+    if [ "$_rc" != "0" ] && [ "$_rc" = "1" ] && [ -n "$_xauth" ]; then
+        local _try=0
+        while [ "$_try" -lt 10 ]; do
+            sleep 0.2 2>/dev/null || break
+            lfa_web_probe_display "$_disp" "$_xauth"
+            _rc=$?
+            [ "$_rc" = "0" ] && break
+            _try=$((_try + 1))
+        done
     fi
-    if command -v python3 >/dev/null 2>&1 && python3 -c 'import Xlib' >/dev/null 2>&1; then
-        DISPLAY="$_disp" python3 -c 'from Xlib import display; display.Display()' >/dev/null 2>&1 && return 0
-        return 1
-    fi
+    if [ "$_rc" = "0" ]; then return 0; fi
+    if [ "$_rc" = "1" ]; then return 1; fi
     for _sock in "$(lfa_web_prefix)/tmp/.X11-unix/X$_d" "/tmp/.X11-unix/X$_d"; do
         [ -S "$_sock" ] && return 0
     done
@@ -396,13 +455,16 @@ lfa_web_display_ok() {  # display, e.g. :1
     return 1
 }
 
-lfa_web_screen_size() {  # display -> WxH, empty when it cannot be read
-    local _disp="${1:-:1}" _out=""
-    if command -v xdpyinfo >/dev/null 2>&1; then
-        _out="$(DISPLAY="$_disp" xdpyinfo 2>/dev/null | awk '/dimensions:/ {print $2; exit}')"
-    fi
-    if [ -z "$_out" ] && command -v python3 >/dev/null 2>&1; then
-        _out="$(DISPLAY="$_disp" python3 - <<'PY' 2>/dev/null
+lfa_web_screen_size() {  # display [instance] -> WxH, empty when unreadable
+    local _disp="${1:-:1}" _inst="${2:-}" _out="" _xauth=""
+    [ -n "$_inst" ] && _xauth="$(lfa_web_xauthority "$_inst" 2>/dev/null || true)"
+    _out="$(
+        [ -n "$_xauth" ] && export XAUTHORITY="$_xauth"
+        export DISPLAY="$_disp"
+        if command -v xdpyinfo >/dev/null 2>&1; then
+            xdpyinfo 2>/dev/null | awk '/dimensions:/ {print $2; exit}'
+        elif command -v python3 >/dev/null 2>&1; then
+            python3 - <<'PY' 2>/dev/null
 try:
     from Xlib import display
 
@@ -411,8 +473,8 @@ try:
 except Exception:
     pass
 PY
-)"
-    fi
+        fi
+    )"
     case "$_out" in
         [0-9]*x[0-9]*) printf '%s\n' "$_out" ;;
     esac
@@ -620,7 +682,7 @@ lfa_web_doctor() {
     if [ -z "$_display" ]; then
         _display="$(lfa_web_slot_display "$_x")"
     fi
-    if lfa_web_display_ok "$_display"; then
+    if lfa_web_display_ok "$_display" "${_x:-}"; then
         echo "[ok] display $_display: running"
     else
         echo "[!] display $_display is not running. Start the desktop first."
@@ -653,7 +715,7 @@ lfa_web_start() {
     local _size="auto" _fps="30" _encoder="auto" _view_only=0 _http=0
     local _transport="auto"
     local _detach=0 _display="" _code _cert _key _scheme _pid _i _ready=0 _rc=0
-    local _statefile _pidfile _log _server _webroot _cfg _py _grab _ffmpeg _desc
+    local _statefile _pidfile _log _server _webroot _cfg _py _grab _ffmpeg _desc _xauth=""
     local -a _args=()
 
     while [ $# -gt 0 ]; do
@@ -725,7 +787,8 @@ lfa_web_start() {
         echo "[!] Python module websockets is missing. Run: pip install websockets" >&2
         return 1
     fi
-    if ! lfa_web_display_ok "$_display"; then
+    _xauth="$(lfa_web_xauthority "$_inst" 2>/dev/null || true)"
+    if ! lfa_web_display_ok "$_display" "$_inst"; then
         echo "[!] Display $_display is not running. Start the desktop first." >&2
         return 1
     fi
@@ -779,7 +842,7 @@ lfa_web_start() {
 
     if [ "$_transport" = "webrtc" ]; then
         if [ "$_size" = "auto" ]; then
-            _size="$(lfa_web_screen_size "$_display" || true)"
+            _size="$(lfa_web_screen_size "$_display" "$_inst" || true)"
             [ -n "$_size" ] || _size="1280x720"
         fi
         if ! lfa_web_go2rtc_ensure; then
@@ -826,8 +889,13 @@ lfa_web_start() {
     [ -n "$_cert" ] && _args+=(--cert "$_cert" --key "$_key")
 
     _py="${LFA_WEB_PYTHON:-python3}"
-    printf '%s\n' "$_code" | nohup "$_py" "$_server" "${_args[@]}" \
-        >"$_log" 2>&1 &
+    if [ -n "$_xauth" ]; then
+        printf '%s\n' "$_code" | XAUTHORITY="$_xauth" nohup "$_py" "$_server" "${_args[@]}" \
+            >"$_log" 2>&1 &
+    else
+        printf '%s\n' "$_code" | nohup "$_py" "$_server" "${_args[@]}" \
+            >"$_log" 2>&1 &
+    fi
     _pid=$!
 
     for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 \

@@ -771,8 +771,12 @@ lfa_snapshot_create_cmd() {
     local _inst="" _label="" _no_state=0 _force=0 _label_set=0
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            --label) _label="${2:-}"; _label_set=1; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            --label)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _label="$2"; _label_set=1; shift 2 ;;
             --no-state) _no_state=1; shift ;;
             --force|-f) _force=1; shift ;;
             -h|--help) lfa_snapshot_usage; return 0 ;;
@@ -819,7 +823,9 @@ lfa_snapshot_list_cmd() {
     local -a _files=()
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --json|-j) _json=1; shift ;;
             -h|--help) lfa_snapshot_usage; return 0 ;;
             *) echo "Unknown snapshot option: $1" >&2; return 2 ;;
@@ -919,7 +925,9 @@ lfa_snapshot_verify_cmd() {
     local _inst="" _label=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             -h|--help) lfa_snapshot_usage; return 0 ;;
             -*) echo "Unknown snapshot option: $1" >&2; return 2 ;;
             *) if [ -z "$_label" ]; then _label="$1"; shift; else echo "Unexpected snapshot argument: $1" >&2; return 2; fi ;;
@@ -940,7 +948,9 @@ lfa_snapshot_restore_cmd() {
     local _inst="" _label="" _no_state=0 _no_pre=0
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --no-state) _no_state=1; shift ;;
             --no-pre-restore) _no_pre=1; shift ;;
             -h|--help) lfa_snapshot_usage; return 0 ;;
@@ -1006,7 +1016,9 @@ lfa_snapshot_delete_cmd() {
     local _inst="" _label="" _file
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             -h|--help) lfa_snapshot_usage; return 0 ;;
             -*) echo "Unknown snapshot option: $1" >&2; return 2 ;;
             *) if [ -z "$_label" ]; then _label="$1"; shift; else echo "Unexpected snapshot argument: $1" >&2; return 2; fi ;;
@@ -1041,9 +1053,15 @@ lfa_migrate_export_cmd() {
     local _inst="" _out="" _label="" _label_set=0 _no_state=0 _force=0
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            -o|--out|--output) _out="${2:-}"; shift 2 ;;
-            --label) _label="${2:-}"; _label_set=1; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            -o|--out|--output)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _out="$2"; shift 2 ;;
+            --label)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _label="$2"; _label_set=1; shift 2 ;;
             --no-state) _no_state=1; shift ;;
             --force|-f) _force=1; shift ;;
             -h|--help) lfa_migrate_usage; return 0 ;;
@@ -1101,7 +1119,9 @@ lfa_migrate_import_cmd() {
     local _inst="" _file="" _force=0 _no_state=0 _no_pre=0
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --force|-f) _force=1; shift ;;
             --no-state) _no_state=1; shift ;;
             --no-pre-restore) _no_pre=1; shift ;;

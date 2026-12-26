@@ -208,13 +208,21 @@ lfa_codec_state_set() {  # $1 = key, $2 = value
 }
 
 lfa_codec_pid() {
+    local _saved_inst="${LFA_CODEC_INSTANCE:-}" _saved_user="${LFA_CODEC_USER:-}" _pid
     lfa_codec_state_load || return 0
-    [ -n "$LFA_CODEC_PID" ] || return 0
-    kill -0 "$LFA_CODEC_PID" 2>/dev/null || return 0
+    _pid="$LFA_CODEC_PID"
+    # state_load refreshes the legacy global state; keep an instance selected
+    # by pick_instance for the caller (status/doctor/test/play/run).
+    if [ -n "$_saved_inst" ]; then
+        LFA_CODEC_INSTANCE="$_saved_inst"
+        LFA_CODEC_USER="$_saved_user"
+    fi
+    [ -n "$_pid" ] || return 0
+    kill -0 "$_pid" 2>/dev/null || return 0
     local _cmd
-    _cmd="$(tr '\0' ' ' < "/proc/$LFA_CODEC_PID/cmdline" 2>/dev/null || true)"
+    _cmd="$(tr '\0' ' ' < "/proc/$_pid/cmdline" 2>/dev/null || true)"
     case "$_cmd" in
-        *"$LFA_CODEC_DAEMON"*) printf '%s' "$LFA_CODEC_PID" ;;
+        *"$LFA_CODEC_DAEMON"*) printf '%s' "$_pid" ;;
     esac
 }
 
@@ -366,10 +374,15 @@ lfa_codec_driver_path() {
 }
 
 lfa_codec_start() {
+    local _saved_inst="${LFA_CODEC_INSTANCE:-}" _saved_user="${LFA_CODEC_USER:-}"
     lfa_codec_state_load || {
         echo "[!] The codec bridge is not enabled. Run: lfa codec enable -i NAME" >&2
         return 1
     }
+    if [ -n "$_saved_inst" ]; then
+        LFA_CODEC_INSTANCE="$_saved_inst"
+        LFA_CODEC_USER="$_saved_user"
+    fi
     local _pid
     _pid="$(lfa_codec_pid)"
     if [ -n "$_pid" ]; then
@@ -670,7 +683,7 @@ lfa_codec_test() {
         _file="/tmp/lfa-codec-test.mp4"
         lfa_codec_guest_run "$_user" env DISPLAY="$_display" bash -lc '
             command -v ffmpeg >/dev/null 2>&1 || { echo "ffmpeg is missing" >&2; exit 1; }
-            ffmpeg -hide_banner -loglevel error -y -f lavfi \
+            ffmpeg -nostdin -hide_banner -loglevel error -y -f lavfi \
                 -i testsrc2=size=320x240:rate=30 -t 1 \
                 -c:v libx264 -preset ultrafast -pix_fmt yuv420p "$1"
         ' _ "$_file" || {
@@ -686,12 +699,12 @@ lfa_codec_test() {
     # instead of aborting the assignment under set -e/pipefail.
     _hw="$(lfa_codec_guest_run "$_user" env DISPLAY="$_display" bash -lc '
         . /usr/local/lib/lfa-codec/env.sh
-        ffmpeg -hide_banner -loglevel error -hwaccel vaapi -vaapi_device "$DISPLAY" \
+        ffmpeg -nostdin -hide_banner -loglevel error -hwaccel vaapi -vaapi_device "$DISPLAY" \
             -hwaccel_output_format vaapi -i "$1" \
             -vf hwdownload,format=nv12 -f md5 - 2>/dev/null
     ' _ "$_file" 2>/dev/null | sed -n 's/^MD5=//p' | tail -1)" || true
     _sw="$(lfa_codec_guest_run "$_user" env DISPLAY="$_display" bash -lc '
-        ffmpeg -hide_banner -loglevel error -i "$1" -pix_fmt nv12 -f md5 - 2>/dev/null
+        ffmpeg -nostdin -hide_banner -loglevel error -i "$1" -pix_fmt nv12 -f md5 - 2>/dev/null
     ' _ "$_file" 2>/dev/null | sed -n 's/^MD5=//p' | tail -1)" || true
     if [ -z "$_hw" ] || [ -z "$_sw" ]; then
         echo "[!] Decode test failed. Check that the desktop is running and try:"

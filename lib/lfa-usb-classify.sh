@@ -866,9 +866,15 @@ lfa_usb_detect() {
             --wait) _wait="${USB_DETECT_WAIT:-30}"; shift ;;
             --wait=*) _wait="${1#*=}"; shift ;;
             --watch|monitor) _watch=1; shift ;;
-            -n|--interval) _interval="${2:-3}"; shift 2 ;;
-            -c|--count) _count="${2:-0}"; shift 2 ;;
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -n|--interval)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _interval="$2"; shift 2 ;;
+            -c|--count)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _count="$2"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             -h|--help) lfa_usb_class_detect_usage; return 0 ;;
             --) shift; _one="${1:-}"; break ;;
             -*) echo "Unknown option: $1" >&2; lfa_usb_class_detect_usage >&2; return 3 ;;
@@ -1079,11 +1085,21 @@ lfa_usb_run() {
 
     while [ $# -gt 0 ]; do
         case "$1" in
-            -d|--device) _dev="${2:-}"; shift 2 ;;
-            --kind) _kind="${2:-}"; shift 2 ;;
-            -b|--baud) _baud="${2:-}"; shift 2 ;;
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            -u|--user) _user="${2:-}"; shift 2 ;;
+            -d|--device)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _dev="$2"; shift 2 ;;
+            --kind)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _kind="$2"; shift 2 ;;
+            -b|--baud)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _baud="$2"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            -u|--user)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _user="$2"; shift 2 ;;
             --root) _root=1; shift ;;
             --scan) _scan="always"; shift ;;
             --no-scan) _scan="never"; shift ;;
@@ -1244,8 +1260,12 @@ lfa_usb_auto_mode() {
     [ $# -gt 0 ] && shift || true
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            -b|--baud) _baud="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            -b|--baud)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _baud="$2"; shift 2 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
     done

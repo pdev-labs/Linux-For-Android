@@ -361,10 +361,18 @@ lfa_adb_pair() {  # [--host H] [--port P] [--code C] [--connect-port CP]
     local _host="" _port="" _code="" _cport="" _mdns
     while [ $# -gt 0 ]; do
         case "$1" in
-            --host) _host="${2:-}"; shift 2 ;;
-            --port) _port="${2:-}"; shift 2 ;;
-            --code) _code="${2:-}"; shift 2 ;;
-            --connect-port) _cport="${2:-}"; shift 2 ;;
+            --host)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _host="$2"; shift 2 ;;
+            --port)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _port="$2"; shift 2 ;;
+            --code)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _code="$2"; shift 2 ;;
+            --connect-port)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _cport="$2"; shift 2 ;;
             -h|--help)
                 cat <<'PAIRHELP'
 Usage: lfa adb pair [--host H] [--port P] [--code C] [--connect-port CP]
@@ -1403,7 +1411,9 @@ lfa_adb_cmd() {
             while [ $# -gt 0 ]; do
                 case "$1" in
                     --purge) _purge=1; shift ;;
-                    -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;;
+                    -i|--instance)
+                        [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                        CLI_INSTANCE="$2"; shift 2 ;;
                     *) echo "Unknown option: $1" >&2; return 2 ;;
                 esac
             done

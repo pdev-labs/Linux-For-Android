@@ -239,12 +239,24 @@ lfa_microphone_start() {
     local _scrcpy _serial _module _prev_default="" _pid _i _rc=0
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _target="${2:-}"; shift 2 ;;
-            --source|--audio-source) _src="${2:-}"; shift 2 ;;
-            --rate) _rate="${2:-}"; shift 2 ;;
-            --channels) _ch="${2:-}"; shift 2 ;;
-            --bit-rate|--bitrate) _bitrate="${2:-}"; shift 2 ;;
-            --buffer-ms) _buffer="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _target="$2"; shift 2 ;;
+            --source|--audio-source)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _src="$2"; shift 2 ;;
+            --rate)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _rate="$2"; shift 2 ;;
+            --channels)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _ch="$2"; shift 2 ;;
+            --bit-rate|--bitrate)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _bitrate="$2"; shift 2 ;;
+            --buffer-ms)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _buffer="$2"; shift 2 ;;
             -h|--help) lfa_microphone_usage; return 0 ;;
             *) lfa_microphone_error "Unknown start option: $1"; return 2 ;;
         esac
@@ -440,7 +452,9 @@ lfa_microphone_stop() {
     local _grouped=0 _i=0 _cur="" _removed=0
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _target="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _target="$2"; shift 2 ;;
             -h|--help) lfa_microphone_usage; return 0 ;;
             *) lfa_microphone_error "Unknown stop option: $1"; return 2 ;;
         esac
@@ -509,7 +523,9 @@ lfa_microphone_status() {
     while [ $# -gt 0 ]; do
         case "$1" in
             --json) _json=1; shift ;;
-            -i|--instance) _target="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _target="$2"; shift 2 ;;
             -h|--help) lfa_microphone_usage; return 0 ;;
             *) lfa_microphone_error "Unknown status option: $1"; return 2 ;;
         esac
@@ -592,7 +608,9 @@ lfa_microphone_doctor() {
     local _target="" _server _label _rc=0 _scrcpy _adb _serial
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _target="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _target="$2"; shift 2 ;;
             -h|--help) lfa_microphone_usage; return 0 ;;
             *) lfa_microphone_error "Unknown doctor option: $1"; return 2 ;;
         esac
@@ -759,10 +777,18 @@ lfa_microphone_record() {
     local _scrcpy _serial _bytes _sha _tmp_out
     while [ $# -gt 0 ]; do
         case "$1" in
-            --seconds|-l) _secs="${2:-}"; shift 2 ;;
-            --source|--audio-source) _src="${2:-}"; shift 2 ;;
-            --rate) _rate="${2:-}"; shift 2 ;;
-            --channels) _ch="${2:-}"; shift 2 ;;
+            --seconds|-l)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _secs="$2"; shift 2 ;;
+            --source|--audio-source)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _src="$2"; shift 2 ;;
+            --rate)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _rate="$2"; shift 2 ;;
+            --channels)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _ch="$2"; shift 2 ;;
             --termux-api) _force_fallback=1; shift ;;
             --scrcpy|--no-fallback) _no_fallback=1; shift ;;
             --json) _json=1; shift ;;

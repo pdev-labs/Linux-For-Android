@@ -849,7 +849,9 @@ lfa_distcc_doctor() {
     local _p _p_host _p_port _probe
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             -h|--help) lfa_distcc_usage; return 0 ;;
             *) lfa_distcc_error "Unknown doctor option: $1"; return 2 ;;
         esac
@@ -1000,14 +1002,28 @@ lfa_distcc_enable() {
     local -a _raw_peers=() _raw_allows=() _peers=() _allows=() _targets=()
     while [ $# -gt 0 ]; do
         case "$1" in
-            --port) _port="${2:-}"; shift 2 ;;
-            --jobs) _jobs="${2:-}"; shift 2 ;;
-            --compiler) _compiler="${2:-}"; shift 2 ;;
-            --peer) _raw_peers+=("${2:-}"); shift 2 ;;
-            --fallback-local) _fallback="${2:-}"; shift 2 ;;
+            --port)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _port="$2"; shift 2 ;;
+            --jobs)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _jobs="$2"; shift 2 ;;
+            --compiler)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _compiler="$2"; shift 2 ;;
+            --peer)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _raw_peers+=("$2"); shift 2 ;;
+            --fallback-local)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _fallback="$2"; shift 2 ;;
             --lan) _lan=1; shift ;;
-            --listen) _listen="${2:-}"; _listen_set=1; shift 2 ;;
-            --allow) _raw_allows+=("${2:-}"); shift 2 ;;
+            --listen)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _listen="$2"; _listen_set=1; shift 2 ;;
+            --allow)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _raw_allows+=("$2"); shift 2 ;;
             --fallback-local=*) _fallback="${1#*=}"; shift ;;
             --lan=*) case "${1#*=}" in 1|yes|on) _lan=1 ;; 0|no|off) _lan=0 ;; *) lfa_distcc_error "--lan takes no value or 0/1."; return 2 ;; esac; shift ;;
             -h|--help) lfa_distcc_usage; return 0 ;;
@@ -1227,7 +1243,9 @@ lfa_distcc_worker() {
     local _inst="" _action="status" _json=0 _t _tinst _pid _entry _out="" _key
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             start|stop|restart|status) _action="$1"; shift ;;
             --json|-j) _json=1; shift ;;
             -h|--help) lfa_distcc_usage; return 0 ;;
@@ -1436,8 +1454,12 @@ lfa_distcc_discover() {
     local -a _subnets=() _found=() _pids=()
     while [ $# -gt 0 ]; do
         case "$1" in
-            --subnet) _subnet="${2:-}"; shift 2 ;;
-            --port) _port="${2:-}"; shift 2 ;;
+            --subnet)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _subnet="$2"; shift 2 ;;
+            --port)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _port="$2"; shift 2 ;;
             --add) _add=1; shift ;;
             --json|-j) _json=1; shift ;;
             -h|--help) lfa_distcc_usage; return 0 ;;

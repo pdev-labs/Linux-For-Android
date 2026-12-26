@@ -658,11 +658,17 @@ lfa_scratch_cmd() {
             local _mode="home" _inst="" _keep=0 _rest=()
             while [ $# -gt 0 ]; do
                 case "$1" in
-                    --mode) _mode="${2:-}"; shift 2 ;;
+                    --mode)
+                        [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                        _mode="$2"; shift 2 ;;
                     --mode=*) _mode="${1#*=}"; shift ;;
-                    -i|--instance) _inst="${2:-}"; shift 2 ;;
+                    -i|--instance)
+                        [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                        _inst="$2"; shift 2 ;;
                     --keep) _keep=1; shift ;;
-                    -b|--backend|--server) _rest+=("$1" "${2:-}"); shift 2 ;;
+                    -b|--backend|--server)
+                        [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                        _rest+=("$1" "$2"); shift 2 ;;
                     --x11|--vnc|--restart|--no-notice) _rest+=("$1"); shift ;;
                     -h|--help) lfa_scratch_usage; return 0 ;;
                     *) lfa_scratch_error "Unknown scratch start option: $1"; return 2 ;;
@@ -695,7 +701,9 @@ lfa_scratch_cmd() {
             local _filter="" _json=0 _root _m _id _active _state _n=0 _first=1 _size
             while [ $# -gt 0 ]; do
                 case "$1" in
-                    -i|--instance) _filter="${2:-}"; shift 2 ;;
+                    -i|--instance)
+                        [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                        _filter="$2"; shift 2 ;;
                     --json|-j) _json=1; shift ;;
                     -h|--help) lfa_scratch_usage; return 0 ;;
                     *) lfa_scratch_error "Unknown scratch list option: $1"; return 2 ;;

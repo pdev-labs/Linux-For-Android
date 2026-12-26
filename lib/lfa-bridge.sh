@@ -369,8 +369,9 @@ EOF
 }
 
 lfa_bridge_status() {  # [instance]
-    local _inst="${1:-}" _s _rf _preload _shm_mode _shm_free _shm_dir _dri _d
+    local _inst="${1:-}" _s _rf _preload _shm_mode _shm_free _shm_dir _dri _d _state="enabled"
     _rf=""
+    _lfa_bridge_disabled && _state="disabled"
     if [ -n "$_inst" ]; then
         _rf="$(_lfa_bridge_rootfs "$_inst")"
         _s="$(_lfa_bridge_session "$_inst")"
@@ -378,6 +379,7 @@ lfa_bridge_status() {  # [instance]
             lfa_bridge_prepare "$_inst" "$_rf" >/dev/null 2>&1 || true
         fi
         echo "Bridge: $_inst"
+        echo "  state:    $_state"
         echo "  session:  $_s"
         echo "  rootfs:   $_rf"
         echo "  files:    $(ls -1 "$_s" 2>/dev/null | wc -l | tr -d ' ') session files"
@@ -392,6 +394,7 @@ lfa_bridge_status() {  # [instance]
         echo "  preload:  ${_preload:-not staged}"
     else
         echo "Bridge sessions:"
+        echo "  state:    $_state"
         if [ -d "$LFA_BRIDGE_SESSION_ROOT" ]; then
             for _d in "$LFA_BRIDGE_SESSION_ROOT"/*; do
                 [ -d "$_d" ] && echo "  ${_d##*/}"

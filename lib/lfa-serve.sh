@@ -705,7 +705,9 @@ lfa_serve_ssh_cmd() {
             on|enable|start|up) _action="on"; shift ;;
             off|disable|stop|down) _action="off"; shift ;;
             status|st) _action="status"; shift ;;
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --lan) _lan=1; shift ;;
             --json|-j) _json=1; shift ;;
             -h|--help) lfa_serve_usage; return 0 ;;
@@ -763,7 +765,9 @@ lfa_serve_web_cmd() {
             on|enable|start|up) _action="on"; shift ;;
             off|disable|stop|down) _action="off"; shift ;;
             status|st) _action="status"; shift ;;
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --json|-j) _json=1; shift ;;
             -h|--help) lfa_serve_usage; return 0 ;;
             *)
@@ -917,14 +921,20 @@ lfa_serve_start_cmd() {
     shift || true
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --json|-j) _json=1; shift ;;
             --lan) _lan=1; shift ;;
             --wake) _wake=1; shift ;;
             --no-ssh) _no_ssh=1; shift ;;
             --root) _root=1; shift ;;
-            --user) _user="${2:-}"; shift 2 ;;
-            --command|-c) _command="${2:-}"; _has_command=1; shift 2 ;;
+            --user)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _user="$2"; shift 2 ;;
+            --command|-c)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _command="$2"; _has_command=1; shift 2 ;;
             --restart) _restart=1; shift ;;
             --no-start) _no_start=1; shift ;;
             -h|--help) lfa_serve_usage; return 0 ;;
@@ -1031,7 +1041,9 @@ lfa_serve_stop_cmd() { # $1 disable 0/1, rest args
     shift || true
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --all) _all=1; shift ;;
             -h|--help) lfa_serve_usage; return 0 ;;
             *) lfa_serve_error "Unknown serve stop option: $1"; return 2 ;;
@@ -1065,7 +1077,9 @@ lfa_serve_pair_cmd() {
     local _inst="" _json=0 _qr=0
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --json|-j) _json=1; shift ;;
             --qr) _qr=1; shift ;;
             -h|--help) lfa_serve_usage; return 0 ;;
@@ -1150,7 +1164,9 @@ lfa_serve_logs_cmd() {
     local _inst="" _follow=0
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --follow|-f) _follow=1; shift ;;
             -h|--help) lfa_serve_usage; return 0 ;;
             *) lfa_serve_error "Unknown serve logs option: $1"; return 2 ;;
@@ -1189,7 +1205,9 @@ lfa_serve_status_cmd() {
     local _inst="" _json=0
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --json|-j) _json=1; shift ;;
             -h|--help) lfa_serve_usage; return 0 ;;
             *) lfa_serve_error "Unknown serve status option: $1"; return 2 ;;

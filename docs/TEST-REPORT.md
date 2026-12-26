@@ -1,12 +1,39 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=4220 FAIL=0`.
+> Current development suite: `PASS=4286 FAIL=0`.
+
+## Round-3 real-user hardening, 2026-12-26
+
+Second real-user walkthrough on the host Termux environment using a fresh
+Debian 12/XFCE/VNC instance (`r3x`, installed in 14m49s), exercising the CLI
+and every feature area, fixing the defects found, and re-verifying with new
+regressions (Y47, 66 checks). The full serial suite is `PASS=4286 FAIL=0`.
+
+| Area | Defect found | Fix |
+|---|---|---|
+| Option parsing across modules | Missing values for legacy options (for example `-i`, `-o`, `--port`, `--rate`, `--peer`, `--engine`, `--display`) shifted the next argument, looped, or failed without a usage error | Added missing-value exit-2 guards to 181 handlers across 17 modules; `version`, `check-update`, `list`, `notice`, and `diagnostics` now reject unexpected arguments/options |
+| Shield default state | A fresh instance with no policy file reported shield enabled while `lfa features` showed it disabled; `shield add` wrote the default state | Missing policy now loads as disabled; the first `shield add` auto-enables the policy, while an explicit `shield off` stays off after later adds; status shows the effective state and JSON matches |
+| Web desktop on VNC | Xtigervnc uses the guest `/home/<user>/.Xauthority`; Termux-side `lfa web` preflight/server/ffmpeg ran outside proot without `XAUTHORITY`, so display probes failed and captures could not authenticate | Resolve the guest Xauthority from the instance rootfs and pass it to display probes, screen-size lookup, and the detached server/ffmpeg environment; retry the display probe briefly because VNC opens its port before the cookie is ready |
+| Web start race | Running `lfa web doctor` immediately after `lfa start` reported display not running even though VNC was listening | The Xauthority-aware display probe retries briefly during startup before declaring the display dead |
+| Codec instance state | `lfa_codec_pid`/`lfa_codec_start` refreshed the legacy global state and cleared the instance selected by `-i`, so `codec test/status` lost the target instance | Preserve the selected instance/user across state refresh; added regression coverage |
+| Codec decode self-test | `ffmpeg` in `lfa codec test` read stdin, consuming scripts piped to bash or callers' input | All self-test ffmpeg invocations use `-nostdin`; verified live hardware decode matched software decode on `r3x` |
+| Bridge status | `lfa bridge status` did not show whether new sessions were disabled | Status now prints `state: enabled|disabled` in text/JSON paths |
+| CLI archive/feature options | Snapshot/bundle/migrate/scratch/serve/distcc/camera/audio/microphone/display/containers/adb/usb paths silently accepted incomplete options in some handlers | Covered by the module-wide missing-value guards and Y47 CLI validation cases |
+
+### Real-user checks and cleanup
+
+- **CLI and lifecycle**: `lfa list/status/slots/features/doctor`, `--json` forms, install, recipe apply/export/validate, `ssh enable/status/disable`, `headless start/status/logs/stop/enable/disable`, `diagnostics`, `snapshot create/list/verify/delete`, `display profile/status/detect`, `audio enable/disable` (live PulseAudio/AAudio), `containers setup/status/disable`, `camera enable/status/disable`, `share`, `storage`, `bridge on/off/status`, `gpu status/off`, `autostart none`, and `lfa start/stop` with live VNC.
+- **Codec**: built and enabled the guest driver, started the daemon, confirmed `lfa codec test` matched hardware/software MD5 output, ran `--probe`, then stopped and disabled cleanly.
+- **Web desktop**: logged in with the printed passcode over HTTP, received a valid JPEG over the MJPEG WebSocket and an Annex-B H.264 frame over the WebCodecs WebSocket; server log recorded viewers joining/leaving without X11 auth errors.
+- **Archive and backup paths**: created and verified a 730 MB bundle and 746 MB migration archive, created/verified snapshots; snapshot cleanup removed the test snapshot.
+- **Host restoration**: restored runtime `lib/linux-for-android` (including `install_linux.sh`), `$PREFIX/bin`, config/shortcuts, boot hooks, and `lfa`/`lfa-codec`/`lfa-bridge` state from the pre-round backup; removed `r3x` container, snapshots, web/codec/audio/bridge state, test logs and temp files; stopped the real host adb server that `start-linux`'s saved adb autostart launched during the live check; `lfa list` again shows only `temp-test-wireless` and `ubuntu`, the pre-existing active `ubuntu` proot session stayed alive, and a recursive scan found no `r3x` leftovers.
+- **Honest limits**: the Oppo A37fw was unreachable; the Vivo FTDI hardware recheck was blocked by an intermittently absent device; host Termux mirror metadata failures affected `pkg` but not the guest apt install. Browser UI rendering was validated through the real login and WebSocket frame paths rather than a graphical browser.
 
 ## Audit and real-user hardening, 2026-12-25
 
 Follow-up guided-install walkthrough and code audit on the Debian/XFCE host
 environment. Each fix has regression coverage in `tests/test-all.sh` (Y46 and
-updated assertions); the suite has `4220` checks.
+updated assertions); the suite had `4220` checks at that pass.
 
 | Area | Defect found | Fix |
 |---|---|---|

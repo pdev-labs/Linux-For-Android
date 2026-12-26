@@ -1964,7 +1964,9 @@ lfa_wayland_status() {
     local _inst=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
     done
@@ -2018,11 +2020,21 @@ lfa_wayland_install() {
     local _inst="" _config="" _comp="" _res="" _wall=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            --config) _config="${2:-}"; shift 2 ;;
-            --compositor) _comp="${2:-}"; shift 2 ;;
-            --resolution) _res="${2:-}"; shift 2 ;;
-            --wallpaper) _wall="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            --config)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _config="$2"; shift 2 ;;
+            --compositor)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _comp="$2"; shift 2 ;;
+            --resolution)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _res="$2"; shift 2 ;;
+            --wallpaper)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _wall="$2"; shift 2 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
     done
@@ -2190,8 +2202,12 @@ lfa_wayland_start() {
     local _inst="" _comp="" _restart=0
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            --compositor) _comp="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            --compositor)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _comp="$2"; shift 2 ;;
             --restart) _restart=1; shift ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
@@ -2280,7 +2296,9 @@ lfa_wayland_stop() {
     local _inst=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
     done
@@ -2318,7 +2336,9 @@ lfa_wayland_doctor() {
     local _inst=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
     done
@@ -2462,7 +2482,9 @@ lfa_wd_install() {
     local _apk="${LFA_WD_APK:-}"
     while [ $# -gt 0 ]; do
         case "$1" in
-            --apk) _apk="${2:-}"; shift 2 ;;
+            --apk)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _apk="$2"; shift 2 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
     done
@@ -2501,7 +2523,9 @@ lfa_wd_start() {
     local _inst=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
     done
@@ -2574,7 +2598,9 @@ lfa_wd_status() {
     local _inst=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
     done
@@ -2619,8 +2645,12 @@ lfa_wd_session() {
     local _inst="" _comp="sway" _restart=0
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            --compositor) _comp="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            --compositor)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _comp="$2"; shift 2 ;;
             --restart) _restart=1; shift ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
@@ -2698,7 +2728,9 @@ lfa_wd_hyprland() {
     local _inst=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
     done
@@ -3388,7 +3420,9 @@ lfa_cli_compat() {
     local _inst="" _id="" _v
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             -h|--help) _sub="help"; shift ;;
             *) _id="$1"; shift ;;
         esac
@@ -3617,7 +3651,9 @@ lfa_android_cmd() {
     [ $# -gt 0 ] && shift || true
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             -h|--help) _sub="help"; shift ;;
             *) _args+=("$1"); _what="${_args[0]}"; shift ;;
         esac
@@ -4893,7 +4929,9 @@ lfa_usb_info() {
             -j|--json) _json=1; shift ;;
             --scan) _scan="always"; shift ;;
             --no-scan) _scan="never"; shift ;;
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             -h|--help) lfa_usb_class_detect_usage; return 0 ;;
             --) shift; _one="${1:-}"; break ;;
             -*) echo "Unknown option: $1" >&2; lfa_usb_class_detect_usage >&2; return 3 ;;
@@ -5111,8 +5149,12 @@ lfa_usb_scan() {
     local -a _devs=()
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            -u|--user) _user="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            -u|--user)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _user="$2"; shift 2 ;;
             -j|--json) _json=1; shift ;;
             -h|--help) lfa_usb_usage; return 0 ;;
             --) shift; while [ $# -gt 0 ]; do _devs+=("$1"); shift; done ;;
@@ -5207,7 +5249,9 @@ lfa_usb_enable() {
     local _inst="" _root="" _id _shim
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             -h|--help) lfa_usb_usage; return 0 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
@@ -5273,8 +5317,12 @@ HELP
 vid=""; sel=""; tree=0; verbose=0
 while [ $# -gt 0 ]; do
     case "$1" in
-        -d) vid="${2:-}"; shift 2 ;;
-        -s) sel="${2:-}"; shift 2 ;;
+        -d)
+            [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+            vid="$2"; shift 2 ;;
+        -s)
+            [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+            sel="$2"; shift 2 ;;
         -t) tree=1; shift ;;
         -v) verbose=1; shift ;;
         -V|--version) echo "lsusb (LFA USB bridge) $VERSION"; exit 0 ;;
@@ -5589,7 +5637,9 @@ lfa_usb_disable() {
     local _inst="" _root _id _f _manifest
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             -h|--help) lfa_usb_usage; return 0 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
@@ -5632,10 +5682,16 @@ lfa_usb_exec() {
     local -a _cmd=()
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            -u|--user) _user="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            -u|--user)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _user="$2"; shift 2 ;;
             --root) _user="root"; shift ;;
-            -C|--cwd) _cwd="${2:-}"; shift 2 ;;
+            -C|--cwd)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _cwd="$2"; shift 2 ;;
             --no-permission) _perm=0; shift ;;
             -h|--help) lfa_usb_usage; return 0 ;;
             --) shift; break ;;
@@ -5649,10 +5705,16 @@ lfa_usb_exec() {
     # Options may follow DEV, as long as they come before `--` or the command.
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            -u|--user) _user="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            -u|--user)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _user="$2"; shift 2 ;;
             --root) _user="root"; shift ;;
-            -C|--cwd) _cwd="${2:-}"; shift 2 ;;
+            -C|--cwd)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _cwd="$2"; shift 2 ;;
             --no-permission) _perm=0; shift ;;
             --) shift; break ;;
             *) break ;;
@@ -5756,8 +5818,12 @@ lfa_usb_watch() {
     local _interval=3 _count=0 _i=0 _prev _cur
     while [ $# -gt 0 ]; do
         case "$1" in
-            --interval|-n) _interval="${2:-3}"; shift 2 ;;
-            -c|--count) _count="${2:-0}"; shift 2 ;;
+            --interval|-n)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _interval="$2"; shift 2 ;;
+            -c|--count)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _count="$2"; shift 2 ;;
             -h|--help) lfa_usb_usage; return 0 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
@@ -6280,7 +6346,9 @@ lfa_usb_block_write() {  # IMAGE [-v VOLUME] [--yes]
     local _img="" _vol="" _yes=0 _rows _id _node _fs _state _line _size _sha _blocks
     while [ $# -gt 0 ]; do
         case "$1" in
-            -v|--volume) _vol="${2:-}"; shift 2 ;;
+            -v|--volume)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _vol="$2"; shift 2 ;;
             --yes|-y) _yes=1; shift ;;
             -h|--help)
                 echo "Usage: lfa usb block write IMAGE [-v VOLUME] [--yes]" >&2
@@ -6381,7 +6449,9 @@ lfa_usb_bot() {  # [DEV] [--probe|--write IMAGE|--export FILE|--import FILE]
     local -a _args=()
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --probe) _mode="--probe"; shift ;;
             --write)
                 _mode="--write"; _img="${2:-}"
@@ -6400,8 +6470,8 @@ lfa_usb_bot() {  # [DEV] [--probe|--write IMAGE|--export FILE|--import FILE]
             -j|--json) _json="--json"; shift ;;
             --yes|-y) _yes="--yes"; shift ;;
             -d|--device)
-                _dev="${2:-}"
-                if [ $# -ge 2 ]; then shift 2; else shift; fi ;;
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _dev="$2"; shift 2 ;;
             -h|--help) lfa_usb_usage; return 0 ;;
             --) shift; break ;;
             -*) echo "Unknown option: $1" >&2; return 2 ;;
@@ -6765,11 +6835,19 @@ lfa_usb_attach() {
     local -a _cmd=()
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            -u|--user) _user="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            -u|--user)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _user="$2"; shift 2 ;;
             --root) _user="root"; shift ;;
-            -C|--cwd) _cwd="${2:-}"; shift 2 ;;
-            -d|--device) _dev="${2:-}"; shift 2 ;;
+            -C|--cwd)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _cwd="$2"; shift 2 ;;
+            -d|--device)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _dev="$2"; shift 2 ;;
             --no-permission) _perm=0; shift ;;
             --no-sysfs) _sysfs=0; shift ;;
             -h|--help) lfa_usb_usage; return 0 ;;
@@ -6785,11 +6863,19 @@ lfa_usb_attach() {
     fi
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            -u|--user) _user="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            -u|--user)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _user="$2"; shift 2 ;;
             --root) _user="root"; shift ;;
-            -C|--cwd) _cwd="${2:-}"; shift 2 ;;
-            -d|--device) _dev="${2:-}"; shift 2 ;;
+            -C|--cwd)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _cwd="$2"; shift 2 ;;
+            -d|--device)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _dev="$2"; shift 2 ;;
             --no-permission) _perm=0; shift ;;
             --no-sysfs) _sysfs=0; shift ;;
             -h|--help) lfa_usb_usage; return 0 ;;
@@ -6933,13 +7019,25 @@ lfa_usb_tty() {
     local -a _cmd=()
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            -u|--user) _user="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            -u|--user)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _user="$2"; shift 2 ;;
             --root) _user="root"; shift ;;
-            -C|--cwd) _cwd="${2:-}"; shift 2 ;;
-            -d|--device) _dev="${2:-}"; shift 2 ;;
-            -b|--baud) _baud="${2:-}"; shift 2 ;;
-            --action) _action="${2:-}"; shift 2 ;;
+            -C|--cwd)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _cwd="$2"; shift 2 ;;
+            -d|--device)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _dev="$2"; shift 2 ;;
+            -b|--baud)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _baud="$2"; shift 2 ;;
+            --action)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _action="$2"; shift 2 ;;
             --no-permission) _perm=0; shift ;;
             -h|--help) lfa_usb_usage; return 0 ;;
             --) shift; break ;;
@@ -6954,13 +7052,25 @@ lfa_usb_tty() {
     fi
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            -u|--user) _user="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            -u|--user)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _user="$2"; shift 2 ;;
             --root) _user="root"; shift ;;
-            -C|--cwd) _cwd="${2:-}"; shift 2 ;;
-            -d|--device) _dev="${2:-}"; shift 2 ;;
-            -b|--baud) _baud="${2:-}"; shift 2 ;;
-            --action) _action="${2:-}"; shift 2 ;;
+            -C|--cwd)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _cwd="$2"; shift 2 ;;
+            -d|--device)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _dev="$2"; shift 2 ;;
+            -b|--baud)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _baud="$2"; shift 2 ;;
+            --action)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _action="$2"; shift 2 ;;
             --no-permission) _perm=0; shift ;;
             -h|--help) lfa_usb_usage; return 0 ;;
             --) shift; break ;;
@@ -7117,9 +7227,15 @@ lfa_usb_flash() {
             --install) _install=1; shift ;;
             --no-boot) _boot=0; shift ;;
             --no-reset) _reset=0; shift ;;
-            -b|--baud) _baud="${2:-}"; shift 2 ;;
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            -d|--device) _dev="${2:-}"; shift 2 ;;
+            -b|--baud)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _baud="$2"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            -d|--device)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _dev="$2"; shift 2 ;;
             -h|--help) lfa_usb_flash_usage; return 0 ;;
             --) shift; break ;;
             *) break ;;
@@ -7317,13 +7433,27 @@ lfa_usb_backup() {
     while [ $# -gt 0 ]; do
         case "$1" in
             --install) _install=1; shift ;;
-            -b|--baud) _baud="${2:-}"; shift 2 ;;
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            -d|--device) _dev="${2:-}"; shift 2 ;;
-            -o|--out) _out="${2:-}"; shift 2 ;;
-            --offset) _offset="${2:-}"; shift 2 ;;
-            --size) _size="${2:-}"; shift 2 ;;
-            --board) _board="${2:-}"; shift 2 ;;
+            -b|--baud)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _baud="$2"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            -d|--device)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _dev="$2"; shift 2 ;;
+            -o|--out)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _out="$2"; shift 2 ;;
+            --offset)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _offset="$2"; shift 2 ;;
+            --size)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _size="$2"; shift 2 ;;
+            --board)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _board="$2"; shift 2 ;;
             -h|--help) lfa_usb_backup_usage; return 0 ;;
             *) echo "[!] Unknown backup option: $1" >&2; lfa_usb_backup_usage >&2; return 2 ;;
         esac
@@ -7766,7 +7896,9 @@ lfa_cli_ssh() {
     local _port _user _enabled _bind _pid _dir _was_running _lanflag
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --lan) _lan=1; shift ;;
             --json|-j) _json=1; shift ;;
             -h|--help) lfa_ssh_usage; return 0 ;;
@@ -8084,8 +8216,12 @@ lfa_appimage_add() {
     local _file="" _name=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;;
-            -n|--name) _name="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                CLI_INSTANCE="$2"; shift 2 ;;
+            -n|--name)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _name="$2"; shift 2 ;;
             -*) echo "Unknown option: $1" >&2; return 2 ;;
             *) _file="$1"; shift ;;
         esac
@@ -8148,7 +8284,9 @@ lfa_appimage_list() {
     local _inst=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
     done
@@ -8198,7 +8336,9 @@ lfa_appimage_remove() {
     [ $# -gt 0 ] && shift || true
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             -y|--yes) _yes=1; shift ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
@@ -8241,7 +8381,9 @@ lfa_appimage_run() {
     [ $# -gt 0 ] && shift || true
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --no-display-check) _nocheck=1; shift ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
@@ -8340,7 +8482,9 @@ lfa_storage_fix() {
     local _inst=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
     done
@@ -8381,7 +8525,9 @@ lfa_storage_status() {
     local _inst=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
     done
@@ -8433,8 +8579,12 @@ lfa_storage_exec() {
     local _inst="" _interp="" _file=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            --interpreter) _interp="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            --interpreter)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _interp="$2"; shift 2 ;;
             --) shift; _file="${1:-}"; [ $# -gt 0 ] && shift || true; break ;;
             -*) echo "Unknown option: $1" >&2; return 2 ;;
             *) _file="$1"; shift; break ;;
@@ -8479,7 +8629,9 @@ lfa_storage_open() {
     local _inst=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
     done
@@ -8628,7 +8780,9 @@ lfa_storage_data_pull() {
     local _pkg="" _what="both" _dest=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            --dest) _dest="${2:-}"; shift 2 ;;
+            --dest)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _dest="$2"; shift 2 ;;
             data|obb|both) _what="$1"; shift ;;
             -*) echo "Unknown option: $1" >&2; return 2 ;;
             *) _pkg="$1"; shift ;;
@@ -8692,7 +8846,9 @@ lfa_storage_policy() {  # $1 = android|external, $2 = enable|disable|status, the
     [ $# -gt 0 ] && shift || true
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --all|-a) _all=1; shift ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
@@ -8833,22 +8989,44 @@ lfa_cli_install() {
     local _source="" _storage_android="1" _storage_external="1"
     while [ $# -gt 0 ]; do
         case "$1" in
-            --distro|-d) _distro="${2:-}"; shift 2 ;;
-            --android-storage) _storage_android="${2:-}"; shift 2 ;;
-            --external-storage) _storage_external="${2:-}"; shift 2 ;;
+            --distro|-d)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _distro="$2"; shift 2 ;;
+            --android-storage)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _storage_android="$2"; shift 2 ;;
+            --external-storage)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _storage_external="$2"; shift 2 ;;
             --no-android-storage) _storage_android="off"; shift ;;
             --no-external-storage) _storage_external="off"; shift ;;
             --iso|--rootfs|--rootfs-tar)
                 [ $# -ge 2 ] || { echo "[!] $1 needs a path." >&2; return 2; }
                 _source="$2"; shift 2 ;;
-            --desktop|-D) _de="${2:-}"; shift 2 ;;
-            --backend|-b) _backend="${2:-}"; shift 2 ;;
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            --autostart|-a) _auto="${2:-}"; shift 2 ;;
-            --user|-u) _user="${2:-}"; shift 2 ;;
-            --timezone|-t) _tz="${2:-}"; shift 2 ;;
-            --hostname|-H) _host="${2:-}"; shift 2 ;;
-            --software|-s) _software="${2:-}"; shift 2 ;;
+            --desktop|-D)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _de="$2"; shift 2 ;;
+            --backend|-b)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _backend="$2"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            --autostart|-a)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _auto="$2"; shift 2 ;;
+            --user|-u)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _user="$2"; shift 2 ;;
+            --timezone|-t)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _tz="$2"; shift 2 ;;
+            --hostname|-H)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _host="$2"; shift 2 ;;
+            --software|-s)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _software="$2"; shift 2 ;;
             -h|--help) lfa_cli_usage; return 0 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
@@ -9035,11 +9213,27 @@ lfa_cli() {
     esac
     case "$_cmd" in
         help|-h|--help) lfa_cli_usage ;;
-        version|-V|--version) echo "Linux for Android Manager $LFA_VERSION" ;;
-        check-update) lfa_check_update --force --always --report ;;
+        version|-V|--version)
+            if [ $# -gt 0 ]; then
+                echo "Unknown option: $1" >&2
+                return 2
+            fi
+            echo "Linux for Android Manager $LFA_VERSION" ;;
+        check-update)
+            if [ $# -gt 0 ]; then
+                echo "Unknown option: $1" >&2
+                return 2
+            fi
+            lfa_check_update --force --always --report ;;
         list)
             local _json=0 _n _first _i
-            case "${1:-}" in -j|--json) _json=1 ;; esac
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    -j|--json) _json=1; shift ;;
+                    -h|--help) lfa_cli_usage; return 0 ;;
+                    *) echo "Unknown option: $1" >&2; return 2 ;;
+                esac
+            done
             _n="$(pd_instances)"
             if [ "$_json" = "1" ]; then
                 printf '['
@@ -9058,7 +9252,9 @@ lfa_cli() {
             while [ $# -gt 0 ]; do
                 case "$1" in
                     -j|--json) _json=1; shift ;;
-                    -i|--instance) _inst="${2:-}"; shift 2 ;;
+                    -i|--instance)
+                        [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                        _inst="$2"; shift 2 ;;
                     *) echo "Unknown option: $1" >&2; return 2 ;;
                 esac
             done
@@ -9086,8 +9282,12 @@ lfa_cli() {
             local -a _a=(--desktop)
             while [ $# -gt 0 ]; do
                 case "$1" in
-                    -i|--instance) _a+=(--instance "${2:-}"); shift 2 ;;
-                    -b|--backend|--server) _a+=(--server "${2:-}"); shift 2 ;;
+                    -i|--instance)
+                        [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                        _a+=(--instance "$2"); shift 2 ;;
+                    -b|--backend|--server)
+                        [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                        _a+=(--server "$2"); shift 2 ;;
                     -x|--x11) _a+=(--server x11); shift ;;
                     -v|--vnc) _a+=(--server vnc); shift ;;
                     -r|--restart) _a+=(--restart); shift ;;
@@ -9113,7 +9313,9 @@ lfa_cli() {
             local _mode="user" _inst=""
             while [ $# -gt 0 ]; do
                 case "$1" in
-                    -i|--instance) _inst="${2:-}"; shift 2 ;;
+                    -i|--instance)
+                        [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                        _inst="$2"; shift 2 ;;
                     --root) _mode="root"; shift ;;
                     --user) _mode="user"; shift ;;
                     *) echo "Unknown option: $1" >&2; return 2 ;;
@@ -9126,7 +9328,9 @@ lfa_cli() {
             local -a _a=()
             while [ $# -gt 0 ]; do
                 case "$1" in
-                    -i|--instance) _a+=(--instance "${2:-}"); shift 2 ;;
+                    -i|--instance)
+                        [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                        _a+=(--instance "$2"); shift 2 ;;
                     --all) _a+=(--all); shift ;;
                     *) echo "Unknown option: $1" >&2; return 2 ;;
                 esac
@@ -9141,7 +9345,14 @@ lfa_cli() {
             case "$_srv" in help|-h|--help) lfa_autostart_usage; return 0 ;; esac
             set_autostart "$_srv" "$@" ;;
         notice)
-            case "${1:-status}" in
+            local _sub="${1:-status}"
+            [ $# -gt 0 ] && shift || true
+            if [ $# -gt 0 ]; then
+                echo "Unexpected argument: $1" >&2
+                return 2
+            fi
+            case "$_sub" in
+                help|-h|--help) lfa_notice_usage ;;
                 off) lfa_cli_notice_write off; echo "start-linux notice disabled. Re-enable with: lfa notice on" ;;
                 on) lfa_cli_notice_write on; echo "start-linux notice enabled." ;;
                 st|status)
@@ -9187,10 +9398,10 @@ lfa_cli() {
         wd) lfa_wd_cmd "$@" ;;
         run) lfa_appimage_run "$@" ;;
         update)
-            while [ $# -gt 0 ]; do case "$1" in -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;; *) echo "Unknown option: $1" >&2; return 2 ;; esac; done
+            while [ $# -gt 0 ]; do case "$1" in -i|--instance) [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }; CLI_INSTANCE="$2"; shift 2 ;; *) echo "Unknown option: $1" >&2; return 2 ;; esac; done
             LFA_NONINTERACTIVE=1 LFA_CLI_MODE=1 update_linux ;;
         fix)
-            while [ $# -gt 0 ]; do case "$1" in -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;; *) echo "Unknown option: $1" >&2; return 2 ;; esac; done
+            while [ $# -gt 0 ]; do case "$1" in -i|--instance) [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }; CLI_INSTANCE="$2"; shift 2 ;; *) echo "Unknown option: $1" >&2; return 2 ;; esac; done
             require_proot_distro || return 1
             LFA_NONINTERACTIVE=1 LFA_CLI_MODE=1 upgrade_existing ;;
         doctor) lfa_doctor_cmd "$@" ;;
@@ -9199,8 +9410,12 @@ lfa_cli() {
             while [ $# -gt 0 ]; do
                 case "$1" in
                     help|-h|--help) lfa_backup_usage; return 0 ;;
-                    -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;;
-                    -o|--output) _out="${2:-}"; shift 2 ;;
+                    -i|--instance)
+                        [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                        CLI_INSTANCE="$2"; shift 2 ;;
+                    -o|--output)
+                        [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                        _out="$2"; shift 2 ;;
                     *) echo "Unknown option: $1" >&2; return 2 ;;
                 esac
             done
@@ -9214,7 +9429,9 @@ lfa_cli() {
             while [ $# -gt 0 ]; do
                 case "$1" in
                     help|-h|--help) lfa_restore_usage; return 0 ;;
-                    -i|--instance) _inst="${2:-}"; shift 2 ;;
+                    -i|--instance)
+                        [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                        _inst="$2"; shift 2 ;;
                     -*) echo "Unknown option: $1" >&2; return 2 ;;
                     *) _file="$1"; shift ;;
                 esac
@@ -9244,11 +9461,18 @@ lfa_cli() {
         remove)
             local _yes=0
             while [ $# -gt 0 ]; do
-                case "$1" in -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;; -y|--yes) _yes=1; shift ;; *) echo "Unknown option: $1" >&2; return 2 ;; esac
+                case "$1" in -i|--instance) [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }; CLI_INSTANCE="$2"; shift 2 ;; -y|--yes) _yes=1; shift ;; *) echo "Unknown option: $1" >&2; return 2 ;; esac
             done
             [ "$_yes" = "1" ] && LFA_ASSUME_YES=1
             LFA_NONINTERACTIVE=1 LFA_CLI_MODE=1 uninstall_linux ;;
-        diagnostics|support-bundle|support_bundle) lfa_diagnostics ;;
+        diagnostics|support-bundle|support_bundle)
+            if [ $# -gt 0 ]; then
+                case "$1" in
+                    -h|--help) lfa_diagnostics_usage; return 0 ;;
+                    *) echo "Unknown option: $1" >&2; lfa_diagnostics_usage >&2; return 2 ;;
+                esac
+            fi
+            lfa_diagnostics ;;
         *) echo "Unknown command: $_cmd" >&2; lfa_cli_usage >&2; return 2 ;;
     esac
 }
@@ -9280,6 +9504,11 @@ lfa_run_cli() {
                 repair_linux
                 exit $? ;;
             --diagnostics)
+                shift
+                if [ $# -gt 0 ]; then
+                    echo "Unknown option: $1" >&2
+                    exit 2
+                fi
                 detect_environment
                 lfa_diagnostics
                 exit $? ;;
@@ -10475,7 +10704,9 @@ change_backend() {  # change_backend TARGET [flags]
     case "$_target" in x11|vnc|both) ;; *) echo "Unknown backend: $_target" >&2; return 2 ;; esac
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                CLI_INSTANCE="$2"; shift 2 ;;
             --remove-old|--remove-packages|-r) _remove_old=1; shift ;;
             --keep-packages|-k) _remove_old=0; shift ;;
             --force|-f) _force=1; shift ;;
@@ -10675,7 +10906,9 @@ set_autostart() {  # set_autostart x11|vnc|none [flags]
     case "$_srv" in x11|vnc|none) ;; *) echo "Usage: autostart x11|vnc|none" >&2; return 2 ;; esac
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) CLI_INSTANCE="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                CLI_INSTANCE="$2"; shift 2 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
     done
@@ -11768,8 +12001,12 @@ PRESELECT_SERVER=""
 LFA_ORIG_ARGS=("$@")
 while [ $# -gt 0 ]; do
     case "$1" in
-        -i|--instance) PRESELECT_INSTANCE="${2:-}"; EXPLICIT_INSTANCE=1; shift 2 ;;
-        -b|--backend|--server) PRESELECT_SERVER="${2:-}"; shift 2 ;;
+        -i|--instance)
+            [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; exit 2; }
+            PRESELECT_INSTANCE="$2"; EXPLICIT_INSTANCE=1; shift 2 ;;
+        -b|--backend|--server)
+            [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; exit 2; }
+            PRESELECT_SERVER="$2"; shift 2 ;;
         --x11) PRESELECT_SERVER="x11"; shift ;;
         --vnc) PRESELECT_SERVER="vnc"; shift ;;
         --desktop) DESKTOP_ONLY=1; shift ;;
@@ -12398,7 +12635,9 @@ PRESELECT_INSTANCE=""
 STOP_ALL=0
 while [ $# -gt 0 ]; do
     case "$1" in
-        -i|--instance) PRESELECT_INSTANCE="${2:-}"; EXPLICIT_INSTANCE=1; shift 2 ;;
+        -i|--instance)
+            [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; exit 2; }
+            PRESELECT_INSTANCE="$2"; EXPLICIT_INSTANCE=1; shift 2 ;;
         --all) STOP_ALL=1; shift ;;
         -h|--help) echo "Usage: stop-linux [-i NAME|--all]"; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -12656,7 +12895,9 @@ EXPLICIT_INSTANCE=0
 PRESELECT_INSTANCE=""
 while [ $# -gt 0 ]; do
     case "$1" in
-        -i|--instance) PRESELECT_INSTANCE="${2:-}"; EXPLICIT_INSTANCE=1; shift 2 ;;
+        -i|--instance)
+            [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; exit 2; }
+            PRESELECT_INSTANCE="$2"; EXPLICIT_INSTANCE=1; shift 2 ;;
         --root) TERM_MODE="root"; shift ;;
         --user) TERM_MODE="user"; shift ;;
         -h|--help)

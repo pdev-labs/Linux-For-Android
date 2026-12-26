@@ -670,7 +670,9 @@ lfa_recipe_cmd_apply() {
     local _arg="" _inst="" _dry=0 _json=0 _allow_hooks=0
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --dry-run) _dry=1; shift ;;
             --json|-j) _json=1; shift ;;
             --allow-hooks) _allow_hooks=1; shift ;;
@@ -795,8 +797,12 @@ lfa_recipe_cmd_export() {
     local _inst="" _out="" _force=0
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            -o|--output) _out="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            -o|--output)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _out="$2"; shift 2 ;;
             -f|--force) _force=1; shift ;;
             -h|--help) lfa_recipe_usage; return 0 ;;
             *) echo "Unknown recipe export option: $1" >&2; return 2 ;;

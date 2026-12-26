@@ -357,7 +357,7 @@ lfa_shield_mask_strong() {  # $1 = mask source
 
 lfa_shield_load() {  # $1 = instance
     local _inst="$1" _file _line _key _val _lineno=0 _seen_fmt=0 _norm
-    LS_ENABLED=1
+    LS_ENABLED=0
     LS_PATHS=()
     lfa_shield_valid_instance "$_inst" || return 1
     _file="$(lfa_shield_conf "$_inst")"
@@ -586,11 +586,15 @@ lfa_shield_parse_common() {  # sets LSI_INST LSI_JSON LSI_DRY LSI_FORCE LSI_PATH
     LSI_INST=""; LSI_JSON=0; LSI_DRY=0; LSI_FORCE=0; LSI_PATH=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) [ $# -ge 2 ] || return 2; LSI_INST="$2"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                LSI_INST="$2"; shift 2 ;;
             --json|-j) LSI_JSON=1; shift ;;
             --dry-run) LSI_DRY=1; shift ;;
             --force) LSI_FORCE=1; shift ;;
-            --type|--kind) [ $# -ge 2 ] || return 2; shift 2 ;;
+            --type|--kind)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                shift 2 ;;
             -h|--help) return 3 ;;
             -*) echo "Unknown shield option: $1" >&2; return 2 ;;
             *)
@@ -652,7 +656,11 @@ lfa_shield_cmd_add() {
     local _inst _root _norm _canon _host _kind _p _nlink _covered=0 _changed=0 _type _a_canon _a_host _a_kind
     local -a _paths=()
     _inst="$(lfa_shield_pick_instance "$LSI_INST")" || return 1
+    local _policy_existed=0 _write_enabled
+    [ -e "$(lfa_shield_conf "$_inst")" ] && _policy_existed=1
     lfa_shield_load "$_inst" || return 1
+    _write_enabled="$LS_ENABLED"
+    [ "$_policy_existed" = "0" ] && _write_enabled=1
     _root="$(lfa_shield_rootfs "$_inst")" || { lfa_shield_error "No rootfs found for $_inst."; return 1; }
     _norm="$(lfa_shield_normalize_path "$LSI_PATH")" || { lfa_shield_error "Path must be an absolute guest path without '..' or control characters."; return 1; }
     lfa_shield_reserved_path "$_norm" && { lfa_shield_error "Refusing to lock reserved system path: $_norm"; return 1; }
@@ -712,7 +720,7 @@ lfa_shield_cmd_add() {
         fi
         return 0
     fi
-    lfa_shield_write "$_inst" "$LS_ENABLED" "${_paths[@]}" || return 1
+    lfa_shield_write "$_inst" "$_write_enabled" "${_paths[@]}" || return 1
     lfa_shield_prepare "$_inst" "$_root" >/dev/null 2>&1 || true
     if [ "$LSI_JSON" = "1" ]; then
         printf '{"format":"%s","ok":true,"action":"add","instance":"%s","path":"%s","type":"%s"}\n' \
@@ -786,7 +794,9 @@ lfa_shield_cmd_toggle() {  # $1 = on|off, rest args
     local _json=0 _dry=0 _inst_arg=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) [ $# -ge 2 ] || return 2; _inst_arg="$2"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst_arg="$2"; shift 2 ;;
             --json|-j) _json=1; shift ;;
             --dry-run) _dry=1; shift ;;
             -h|--help) lfa_shield_usage; return 0 ;;
@@ -901,7 +911,9 @@ lfa_shield_cmd() {
             local _json=0 _inst_arg=""
             while [ $# -gt 0 ]; do
                 case "$1" in
-                    -i|--instance) [ $# -ge 2 ] || return 2; _inst_arg="$2"; shift 2 ;;
+                    -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst_arg="$2"; shift 2 ;;
                     --json|-j) _json=1; shift ;;
                     -h|--help) lfa_shield_usage; return 0 ;;
                     *) echo "Unknown shield option: $1" >&2; return 2 ;;
@@ -912,7 +924,9 @@ lfa_shield_cmd() {
             local _json=0 _inst_arg=""
             while [ $# -gt 0 ]; do
                 case "$1" in
-                    -i|--instance) [ $# -ge 2 ] || return 2; _inst_arg="$2"; shift 2 ;;
+                    -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst_arg="$2"; shift 2 ;;
                     --json|-j) _json=1; shift ;;
                     -h|--help) lfa_shield_usage; return 0 ;;
                     *) echo "Unknown shield option: $1" >&2; return 2 ;;

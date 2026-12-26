@@ -457,7 +457,9 @@ lfa_containers_status() {
     local _podman _crun _udocker _state _pconfig _uconfig _profile _wrapper
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             -h|--help) lfa_containers_usage; return 0 ;;
             *) lfa_containers_error "Unknown option: $1"; return 2 ;;
         esac
@@ -532,8 +534,12 @@ lfa_containers_setup() {
     local _home_rel _home_guest _install_cmd
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            --engine) _engine="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            --engine)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _engine="$2"; shift 2 ;;
             --engine=*) _engine="${1#*=}"; shift ;;
             --install) _install=1; shift ;;
             --dry-run|--dry) _dry=1; shift ;;
@@ -617,7 +623,9 @@ lfa_containers_disable() {
     local _inst="" _rf _rel _f _removed=0 _mf _all
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             -h|--help) lfa_containers_usage; return 0 ;;
             *) lfa_containers_error "Unknown option: $1"; return 2 ;;
         esac
@@ -654,9 +662,13 @@ lfa_containers_doctor() {
     local _fix=0 _inst="" _engine="auto"
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --fix) _fix=1; shift ;;
-            --engine) _engine="${2:-}"; shift 2 ;;
+            --engine)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _engine="$2"; shift 2 ;;
             -h|--help) lfa_containers_usage; return 0 ;;
             *) lfa_containers_error "Unknown option: $1"; return 2 ;;
         esac

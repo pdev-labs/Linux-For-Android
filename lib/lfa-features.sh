@@ -1056,7 +1056,7 @@ lfa_features_cmd() {
                 _tui=1; _fmt=tui; shift ;;
             -i|--instance)
                 [ $# -ge 2 ] || { lfa_features_error "Option $1 needs an instance name."; return 2; }
-                _want_inst="${2:-}"; shift 2 ;;
+                _want_inst="$2"; shift 2 ;;
             --instance=*)
                 _want_inst="${1#*=}"; shift ;;
             -i*)

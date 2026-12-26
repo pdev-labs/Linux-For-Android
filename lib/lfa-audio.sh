@@ -591,7 +591,9 @@ lfa_audio_apply() {
     local _target="" _server _label _log _cfg _backend _lat _rate _pm
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _target="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _target="$2"; shift 2 ;;
             -h|--help) lfa_audio_usage; return 0 ;;
             *) lfa_audio_error "Unknown apply option: $1"; return 2 ;;
         esac
@@ -628,7 +630,9 @@ lfa_audio_disable() {
     local _target="" _label _cfg _had_cfg=0 _had_state=0 _state
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _target="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _target="$2"; shift 2 ;;
             -h|--help) lfa_audio_usage; return 0 ;;
             *) lfa_audio_error "Unknown disable option: $1"; return 2 ;;
         esac
@@ -668,7 +672,9 @@ lfa_audio_status() {
     while [ $# -gt 0 ]; do
         case "$1" in
             --json) _json=1; shift ;;
-            -i|--instance) _target="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _target="$2"; shift 2 ;;
             -h|--help) lfa_audio_usage; return 0 ;;
             *) lfa_audio_error "Unknown status option: $1"; return 2 ;;
         esac
@@ -766,7 +772,9 @@ lfa_audio_doctor() {
     local _pref_backend="auto" _configured=0 _cfg _state _module=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _target="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _target="$2"; shift 2 ;;
             -h|--help) lfa_audio_usage; return 0 ;;
             *) lfa_audio_error "Unknown doctor option: $1"; return 2 ;;
         esac

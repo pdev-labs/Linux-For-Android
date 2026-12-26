@@ -208,8 +208,12 @@ lfa_bundle_cmd() {
     local _sub="" _inst="" _out="" _no_state=0 _force=0 _json=0 _file=""
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
-            -o|--output) _out="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
+            -o|--output)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _out="$2"; shift 2 ;;
             --no-state) _no_state=1; shift ;;
             --force|-f) _force=1; shift ;;
             --json|-j) _json=1; shift ;;

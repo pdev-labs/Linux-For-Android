@@ -766,7 +766,9 @@ lfa_doctor_cmd() {
     while [ $# -gt 0 ]; do
         _arg="$1"
         case "$_arg" in
-            -i|--instance) _inst="${2:-}"; shift 2 ;;
+            -i|--instance)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _inst="$2"; shift 2 ;;
             --fix) _fix=1; shift ;;
             --dry-run) _dry=1; shift ;;
             --json|-j) _json=1; shift ;;

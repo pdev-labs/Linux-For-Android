@@ -10076,7 +10076,7 @@ S40 status -i tinst --json > "$Y40/status-t.json" 2>"$Y40/status-t.err"; rc=$?
 if [ "$rc" = "0" ] && python3 - "$Y40/status-t.json" <<'PY40T'
 import json, sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
-assert d["instance"] == "tinst" and d["enabled"] is True and d["paths"] == [], d
+assert d["instance"] == "tinst" and d["enabled"] is False and d["paths"] == [], d
 PY40T
 then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y40 instance isolation/empty JSON"; fi
 
@@ -11586,6 +11586,158 @@ else
     fail=$((fail+1)); echo "FAIL: Y46 menu reinstall new instance missing"
 fi
 if grep -qF 'already exists' "$Y46/menu-reinstall.log"; then fail=$((fail+1)); echo "FAIL: Y46 menu reinstall reused stale instance"; else pass=$((pass+1)); fi
+
+echo "===== Y47: round-3 real-user regressions ====="
+fresh_env
+Y47="$T/y47"
+mkdir -p "$Y47"
+AR47="$PREFIX/var/lib/proot-distro"
+R47="$AR47/containers/sinst/rootfs"
+mkdir -p "$R47/etc" "$R47/var/lib/lfa" "$R47/usr" "$R47/bin" \
+    "$R47/home/user" "$PREFIX/var/lib/lfa/shield" "$HOME/.config/linux-for-android"
+printf 'DISTRO="debian"\nDE="xfce4"\nSERVER="vnc"\nUSER_NAME="user"\n' \
+    > "$R47/etc/termux-linux-manager.conf"
+printf 'secret\n' > "$R47/home/user/secret.txt"
+printf 'secret2\n' > "$R47/home/user/secret2.txt"
+: > "$R47/home/user/.Xauthority"
+printf 'sinst\n' > "$HOME/.config/linux-for-android/last-instance"
+
+# Shield: a missing policy means disabled (matching lfa features), while the
+# first add creates an enabled policy so the new lock actually applies.
+bash "$REPO/install_linux.sh" --cli shield status -i sinst > "$Y47/shield0.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && check "Y47 fresh shield status disabled" 'enabled: no' "$Y47/shield0.log" || { fail=$((fail+1)); echo "FAIL: Y47 fresh shield status exit $rc"; }
+bash "$REPO/install_linux.sh" --cli shield add /home/user/secret.txt -i sinst > "$Y47/shieldadd.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y47 shield add exit $rc"; }
+check "Y47 shield add enables policy" 'ENABLED=1' "$PREFIX/var/lib/lfa/shield/sinst.conf"
+bash "$REPO/install_linux.sh" --cli shield status -i sinst --json > "$Y47/shield1.json" 2> "$Y47/shield1.err"; rc=$?
+if [ "$rc" = "0" ] && python3 - "$Y47/shield1.json" <<'PY47S'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["enabled"] is True and d["paths"], d
+PY47S
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y47 shield add status JSON"; fi
+bash "$REPO/install_linux.sh" --cli shield off -i sinst >/dev/null 2>&1
+bash "$REPO/install_linux.sh" --cli shield add /home/user/secret2.txt -i sinst >/dev/null 2>&1
+check "Y47 shield add keeps explicit disable" 'ENABLED=0' "$PREFIX/var/lib/lfa/shield/sinst.conf"
+
+# Web: find the guest-side Xauthority so a VNC display (Xtigervnc -auth in
+# the guest) can be probed and captured by the Termux-side server/ffmpeg.
+WEB47="$REPO/lib/lfa-web.sh"
+_xa47="$(PREFIX="$PREFIX" HOME="$HOME" bash -c '. "$1"; lfa_web_xauthority sinst' _ "$WEB47" 2>/dev/null)"
+[ "$_xa47" = "$R47/home/user/.Xauthority" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y47 web xauthority lookup [$_xa47]"; }
+mkdir -p "$Y47/bin"
+cat > "$Y47/bin/xdpyinfo" <<'EOF'
+#!/bin/bash
+[ "$DISPLAY" = ":3" ] && [ -n "${XAUTHORITY:-}" ] && [ -r "$XAUTHORITY" ] && exit 0
+exit 1
+EOF
+chmod +x "$Y47/bin/xdpyinfo"
+PATH="$Y47/bin:$PATH" PREFIX="$PREFIX" HOME="$HOME" bash -c '. "$1"; lfa_web_display_ok :3 sinst' _ "$WEB47" >/dev/null 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y47 web display probe uses guest Xauthority ($rc)"; }
+PATH="$Y47/bin:$PATH" PREFIX="$PREFIX" HOME="$HOME" bash -c '. "$1"; lfa_web_display_ok :3' _ "$WEB47" >/dev/null 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y47 web display probe rejects dead display ($rc)"; }
+# A freshly started VNC session can expose its socket a moment before the
+# Xauthority cookie is valid; the probe retries briefly instead of failing.
+cat > "$Y47/bin/xdpyinfo" <<'EOF'
+#!/bin/bash
+[ -r "$Y47" ] || true
+_n="$(cat "$Y47/xdpy-attempts" 2>/dev/null || echo 0)"
+_n=$((_n + 1))
+printf '%s\n' "$_n" > "$Y47/xdpy-attempts"
+[ "$_n" -ge 3 ] && [ "$DISPLAY" = ":3" ] && [ -n "${XAUTHORITY:-}" ] && [ -r "$XAUTHORITY" ] && exit 0
+exit 1
+EOF
+chmod +x "$Y47/bin/xdpyinfo"
+rm -f "$Y47/xdpy-attempts"
+PATH="$Y47/bin:$PATH" Y47="$Y47" PREFIX="$PREFIX" HOME="$HOME" bash -c '. "$1"; lfa_web_display_ok :3 sinst' _ "$WEB47" >/dev/null 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y47 web display probe does not retry startup race ($rc)"; }
+
+# Bridge: status must show whether the bridge is disabled for new sessions.
+bash "$REPO/install_linux.sh" --cli bridge off > "$Y47/bridgeoff.log" 2>&1
+bash "$REPO/install_linux.sh" --cli bridge status -i sinst > "$Y47/bridgeoff-status.log" 2>&1
+check "Y47 bridge status disabled" 'state:    disabled' "$Y47/bridgeoff-status.log"
+bash "$REPO/install_linux.sh" --cli bridge on > "$Y47/bridgeon.log" 2>&1
+bash "$REPO/install_linux.sh" --cli bridge status -i sinst > "$Y47/bridgeon-status.log" 2>&1
+check "Y47 bridge status enabled" 'state:    enabled' "$Y47/bridgeon-status.log"
+
+# Codec: refreshing the daemon state must not clear the selected instance.
+mkdir -p "$Y47/codec/instances"
+: > "$Y47/codec/instances/sinst"
+printf 'pid=\n' > "$Y47/codec/state"
+cat > "$Y47/fake-codec-daemon" <<'EOF'
+#!/bin/bash
+python3 - "$FAKE_CODEC_SOCK" <<'PY'
+import os, socket, sys, time
+p = sys.argv[1]
+try:
+    os.unlink(p)
+except OSError:
+    pass
+s = socket.socket(socket.AF_UNIX)
+s.bind(p)
+s.listen(1)
+time.sleep(30)
+PY
+EOF
+chmod +x "$Y47/fake-codec-daemon"
+_c47="$(PREFIX="$PREFIX" HOME="$HOME" LFA_CODEC_STATE_DIR="$Y47/codec" \
+    LFA_CODEC_STATE="$Y47/codec/state" LFA_CODEC_INSTANCES_DIR="$Y47/codec/instances" \
+    LFA_CODEC_DAEMON="$Y47/fake-codec-daemon" LFA_CODEC_SOCKET="$Y47/codec/sock" \
+    LFA_CODEC_LOG="$Y47/codec/daemon.log" FAKE_CODEC_SOCK="$Y47/codec/sock" \
+    bash -c '. "$1"; lfa_codec_instance_load sinst; lfa_codec_start >/dev/null 2>&1; printf "%s/%s" "$LFA_CODEC_INSTANCE" "$LFA_CODEC_USER"' \
+    _ "$REPO/lib/lfa-codec.sh" 2>/dev/null)"
+case "$_c47" in sinst/*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: Y47 codec start cleared selected instance [$_c47]";; esac
+_cpid47="$(cat "$Y47/codec/state" 2>/dev/null | sed -n 's/^pid=//p')"
+if [ -n "$_cpid47" ]; then kill "$_cpid47" 2>/dev/null || true; wait "$_cpid47" 2>/dev/null || true; fi
+_p47="$(PREFIX="$PREFIX" HOME="$HOME" LFA_CODEC_STATE_DIR="$Y47/codec" \
+    LFA_CODEC_STATE="$Y47/codec/state" LFA_CODEC_INSTANCES_DIR="$Y47/codec/instances" \
+    LFA_CODEC_DAEMON="$Y47/fake-codec-daemon" LFA_CODEC_SOCKET="$Y47/codec/sock" \
+    bash -c '. "$1"; LFA_CODEC_INSTANCE=keepme; LFA_CODEC_USER=tester; lfa_codec_pid >/dev/null 2>&1; printf "%s/%s" "$LFA_CODEC_INSTANCE" "$LFA_CODEC_USER"' \
+    _ "$REPO/lib/lfa-codec.sh" 2>/dev/null)"
+printf '%s\n' "$_p47" > "$Y47/codec-pid-keep.log"
+if [ "$_p47" = "keepme/tester" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y47 codec pid kept [$_p47]"; fi
+# ffmpeg in the decode self-test must not consume the caller's stdin (for
+# example a script piped to bash that runs `lfa codec test`).
+_cff47="$(grep -c 'ffmpeg -nostdin' "$REPO/lib/lfa-codec.sh" || true)"
+[ "$_cff47" -ge 3 ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y47 codec test ffmpeg can read stdin [$_cff47]"; }
+
+# CLI argument validation and missing option values across feature modules.
+run47_bad() {  # label expected-message cli args...
+    local _n="$1" _want="$2"; shift 2
+    timeout 30 bash "$REPO/install_linux.sh" --cli "$@" > "$Y47/$_n.log" 2>&1
+    _rc=$?
+    [ "$_rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y47 $_n rc=$_rc"; }
+    grep -qF -- "$_want" "$Y47/$_n.log" && pass=$((pass+1)) \
+        || { fail=$((fail+1)); echo "FAIL: Y47 $_n missing message [$_want]"; }
+}
+run47_bad diag-arg 'Unknown option: --output' diagnostics --output out.tar.gz
+run47_bad list-arg 'Unknown option: --bogus' list --bogus
+run47_bad version-arg 'Unknown option: extra' version extra
+run47_bad notice-arg 'Unexpected argument: extra' notice on extra
+run47_bad shield-missing 'Missing value for -i' shield status -i
+run47_bad usb-detect-missing 'Missing value for -n' usb detect -n
+run47_bad usb-watch-missing 'Missing value for --interval' usb watch --interval
+run47_bad usb-bot-missing 'Missing value for -d' usb bot -d
+run47_bad status-missing 'Missing value for -i' status -i
+run47_bad gpu-missing 'Missing value for -i' gpu on -i
+run47_bad snap-missing 'Missing value for -i' snapshot list -i
+run47_bad bundle-missing 'Missing value for --output' bundle create --output
+run47_bad install-missing 'Missing value for --distro' install --distro
+run47_bad recipe-missing 'Missing value for -o' recipe export -o
+run47_bad serve-missing 'Missing value for -i' serve status -i
+run47_bad doctor-missing 'Missing value for -i' doctor -i
+run47_bad containers-missing 'Missing value for --engine' containers setup --engine
+run47_bad camera-missing 'Missing value for --size' camera enable --size
+run47_bad distcc-missing 'Missing value for --peer' distcc enable --peer
+run47_bad adb-missing 'Missing value for --port' adb pair --port
+run47_bad display-missing 'Missing value for --dpi' display profile desktop --dpi
+run47_bad mic-missing 'Missing value for --rate' microphone start --rate
+run47_bad audio-missing 'Missing value for --rate' audio enable --rate
+run47_bad headless-missing 'Missing value for --user' headless start --user
+run47_bad web-missing 'Missing value for --display' web start --display
+run47_bad scratch-missing 'Missing value for -i' scratch start -i
 
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }

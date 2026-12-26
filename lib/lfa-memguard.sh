@@ -305,10 +305,18 @@ lfa_memguard_cmd() {
             --json|-j) _json=1; shift ;;
             --follow|-f) _follow=1; shift ;;
             --restart) _restart=1; shift ;;
-            --low-mb) _low="${2:-}"; shift 2 ;;
-            --critical-mb|--crit-mb) _crit="${2:-}"; shift 2 ;;
-            --interval) _interval="${2:-}"; shift 2 ;;
-            --action) _action="${2:-}"; shift 2 ;;
+            --low-mb)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _low="$2"; shift 2 ;;
+            --critical-mb|--crit-mb)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _crit="$2"; shift 2 ;;
+            --interval)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _interval="$2"; shift 2 ;;
+            --action)
+                [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
+                _action="$2"; shift 2 ;;
             -h|--help) lfa_memguard_usage; return 0 ;;
             --) shift; break ;;
             -*) echo "Unknown memguard option: $1" >&2; return 2 ;;
