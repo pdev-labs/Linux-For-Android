@@ -84,8 +84,29 @@ case "$1" in
             fi
             if [ "${PD_V5:-0}" = "1" ]; then echo "USAGE: proot-distro install [OPTIONS] (IMAGE:TAG or URL or FILE)";
             elif [ "${PD_V4:-0}" = "1" ]; then echo "Usage: install [--override-alias ALIAS] DISTRO";
-            else echo "Usage: install ALIAS"; fi
-        else echo "STUB-PD-INSTALL-OK: $*"; fi ;;
+            else echo "Usage: install [--override-alias ALIAS] DISTRO"; fi
+        else
+            echo "STUB-PD-INSTALL-OK: $*"
+            _inst=""
+            case "$2" in
+                --override-alias|--name) _inst="$3" ;;
+            esac
+            if [ "$2" = "--override-alias" ] && [ "${PD_FAIL_OVERRIDE:-0}" = "1" ]; then
+                exit 1
+            fi
+            if [ "$2" = "--override-alias" ] && [ "${PD_FAIL_OVERRIDE_ONCE:-0}" = "1" ] && [ ! -e "$HOME/pd-override-failed-once" ]; then
+                : > "$HOME/pd-override-failed-once"
+                exit 1
+            fi
+            if [ -n "$_inst" ] && [ -n "${PREFIX:-}" ]; then
+                # Both legacy --override-alias and image-mode --name land in
+                # installed-rootfs in the test fixture, matching the paths
+                # the install assertions read.
+                mkdir -p "$PREFIX/var/lib/proot-distro/installed-rootfs/$_inst/etc" \
+                    "$PREFIX/var/lib/proot-distro/installed-rootfs/$_inst/var" \
+                    "$PREFIX/var/lib/proot-distro/installed-rootfs/$_inst/usr"
+            fi
+        fi ;;
     restore)
         if [ "$2" = "--help" ]; then
             if [ "${PD_V5:-0}" = "1" ]; then echo "USAGE: proot-distro restore [OPTIONS] [BACKUP_FILE]";
@@ -1506,6 +1527,7 @@ check "Y8 compat lists docker" 'docker' "$T/y8-list.log"
 check "Y8 compat lists cuda" 'cuda' "$T/y8-list.log"
 "$LFA" compat status > "$T/y8-status0.log" 2>&1
 check "Y8 compat default disabled" 'systemctl    disabled' "$T/y8-status0.log"
+check "Y8 compat legacy target name" '(target: debian)' "$T/y8-status0.log"
 "$LFA" compat explain systemctl > "$T/y8-explain.log" 2>&1
 check "Y8 compat explains systemctl" 'tiny LFA supervisor' "$T/y8-explain.log"
 check "Y8 compat explains the limit" 'no PID 1' "$T/y8-explain.log"
@@ -1514,6 +1536,7 @@ check "Y8 docker is not shimmable" 'not shimmable' "$T/y8-docker.log"
 "$LFA" compat enable docker > "$T/y8-docker-enable.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y8 docker enable exit $rc"; }
 check "Y8 docker refusal" 'cannot be shimmed safely' "$T/y8-docker-enable.log"
 "$LFA" compat enable systemctl -i debian > "$T/y8-enable.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y8 compat enable exit $rc"; }
+check "Y8 compat enable legacy name" "for debian." "$T/y8-enable.log"
 Y8ROOT="$T/prefix/var/lib/proot-distro/installed-rootfs/debian"
 [ -x "$Y8ROOT/usr/local/bin/systemctl" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y8 systemctl shim missing"; }
 check "Y8 shim has a marker" 'LFA compatibility shim' "$Y8ROOT/usr/local/bin/systemctl"
@@ -2741,6 +2764,16 @@ LFA_WEB_SKIP_DISPLAY=1 bash "$REPO/install_linux.sh" --cli web doctor > "$T/y14d
 check "Y14 doctor header" 'web desktop preflight' "$T/y14doc.log"
 check "Y14 doctor ffmpeg" 'ffmpeg' "$T/y14doc.log"
 check "Y14 doctor display" 'display' "$T/y14doc.log"
+LFA_WEB_SKIP_DISPLAY=1 bash "$REPO/install_linux.sh" --cli web doctor -i web1 --bind 127.0.0.1 > "$T/y14bind.log" 2>&1 || true
+check "Y14 doctor accepts --bind" 'bind address: 127.0.0.1' "$T/y14bind.log"
+if grep -q 'Use --bind ADDR' "$T/y14bind.log"; then
+    fail=$((fail+1)); echo "FAIL: Y14 doctor asked for --bind after accepting it"
+else
+    pass=$((pass+1))
+fi
+bash "$REPO/install_linux.sh" --cli web doctor --bind nope > "$T/y14badbind.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y14 doctor bad --bind exit $rc"; }
+check "Y14 doctor rejects bad --bind" '--bind must be an IPv4 address.' "$T/y14badbind.log"
 
 # A live process whose cmdline is not server.py must never be signalled.
 mkdir -p "$T/prefix/var/lib/lfa-web"
@@ -4893,6 +4926,28 @@ check "Y27 list none" '(none)' "$Y27/list-empty.log"
 C27 clean > "$Y27/clean-empty.log" 2>&1
 check "Y27 clean none" 'No stale scratch sessions to clean.' "$Y27/clean-empty.log"
 
+# Force-clean kills processes tied to the tree (not just the dead/launcher
+# PID), including descendants, and stops the session's VNC display.
+mkdir -p "$Y27/killtree"
+bash -c 'sleep 60 & wait' _ "$Y27/killtree/marker" >/dev/null 2>&1 &
+K27PID=$!
+sleep 0.3
+K27CHILD="$(pgrep -P "$K27PID" 2>/dev/null | head -n 1 || true)"
+bash -c '
+. "$1/lib/lfa-scratch.sh"
+Y27DIR="$2"
+mkdir -p "$PREFIX/tmp"
+lfa_slots_load() { LFA_SLOT_DISPLAY=":7"; }
+lfa_stop_vnc_display() { printf "vnc-stop:%s\n" "$1" > "$Y27DIR/vnc-call"; }
+lfa_clear_stale_display() { :; }
+printf "%s\n" "$3" > "$PREFIX/tmp/lfa-vnc-temp-scratch.pid"
+lfa_scratch_kill_pid "$3" "$4" temp-scratch
+' _ "$REPO" "$Y27" "$K27PID" "$Y27/killtree"
+if ! kill -0 "$K27PID" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y27 kill did not stop tree process"; kill -KILL "$K27PID" 2>/dev/null || true; fi
+if [ -z "$K27CHILD" ] || ! kill -0 "$K27CHILD" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: Y27 kill left tree child"; kill -KILL "$K27CHILD" 2>/dev/null || true; fi
+[ ! -e "$PREFIX/tmp/lfa-vnc-temp-scratch.pid" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 kill left VNC pidfile"; }
+check "Y27 kill stops VNC display" 'vnc-stop:7' "$Y27/vnc-call"
+
 # Module wiring and documentation.
 [ "$(grep -c 'lfa-scratch.sh' "$REPO/install_linux.sh")" -ge 2 ] && pass=$((pass+1)) \
     || { fail=$((fail+1)); echo "FAIL: Y27 scratch module is not sourced and copied"; }
@@ -6163,7 +6218,9 @@ Y32="$T/y32"
 mkdir -p "$Y32"
 B32() { timeout 90 bash "$REPO/install_linux.sh" --cli bundle "$@"; }
 B32ROOT="$PREFIX/var/lib/proot-distro/containers/bsrc/rootfs"
-mkdir -p "$B32ROOT/etc" "$B32ROOT/home/dev" "$B32ROOT/bin"
+mkdir -p "$B32ROOT/etc" "$B32ROOT/home/dev" "$B32ROOT/bin" "$B32ROOT/dev" "$B32ROOT/tmp"
+chmod 000 "$B32ROOT/dev"
+chmod 1777 "$B32ROOT/tmp"
 cat > "$B32ROOT/etc/termux-linux-manager.conf" <<'CONF32'
 DISTRO="debian"
 DE="xfce4"
@@ -6171,6 +6228,7 @@ SERVER="vnc"
 USER_NAME="dev"
 CONF32
 printf 'bundle-host\n' > "$B32ROOT/etc/hostname"
+chmod 644 "$B32ROOT/etc/hostname"
 printf 'bundle-original\n' > "$B32ROOT/home/dev/hello.txt"
 ln -s hello.txt "$B32ROOT/home/dev/link.txt"
 printf '#!/bin/sh\necho bundle-tool\n' > "$B32ROOT/bin/bundle-tool"
@@ -6200,6 +6258,7 @@ check "Y32 CLI help bundle" 'bundle                   portable instance bundles:
 # Create default bundle path.
 B32 create -i bsrc > "$Y32/create.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 create exit $rc"; cat "$Y32/create.log" >&2; }
+chmod 755 "$B32ROOT/dev"
 BUNDLE32="$HOME/bsrc.lfa-bundle.tar.gz"
 check "Y32 create output" "[ok] Bundle created: $BUNDLE32" "$Y32/create.log"
 check "Y32 create distro output" 'Instance: bsrc (debian, desktop xfce4, backend vnc)' "$Y32/create.log"
@@ -6304,13 +6363,16 @@ check "Y32 unsafe inner msg" 'unsafe paths' "$Y32/unsafe.log"
 
 # Restore into a new instance: rootfs, symlink, executable, display and
 # headless preferences, but no autostart hook/PID/log.
-B32 restore "$BUNDLE32" -i brestored > "$Y32/restore.log" 2>&1; rc=$?
+( umask 077; B32 restore "$BUNDLE32" -i brestored ) > "$Y32/restore.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 restore exit $rc"; cat "$Y32/restore.log" >&2; }
 check "Y32 restore output" '[ok] Bundle restored as brestored.' "$Y32/restore.log"
 R32="$PREFIX/var/lib/proot-distro/containers/brestored/rootfs"
 [ -f "$R32/home/dev/hello.txt" ] && check "Y32 restore file" 'bundle-original' "$R32/home/dev/hello.txt" || { fail=$((fail+1)); echo "FAIL: Y32 restored hello missing"; }
 [ -L "$R32/home/dev/link.txt" ] && [ "$(readlink "$R32/home/dev/link.txt")" = "hello.txt" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 restored symlink"; }
 [ -x "$R32/bin/bundle-tool" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 restored executable mode"; }
+[ -d "$R32/dev" ] && [ -d "$R32/proc" ] && [ -d "$R32/tmp" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 restore missing volatile dirs"; }
+[ "$(stat -c %a "$R32/tmp")" = "1777" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 restore masked tmp mode under umask"; }
+[ "$(stat -c %a "$R32/etc/hostname")" = "644" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 restore masked file mode under umask"; }
 check "Y32 restore guest conf" 'DISTRO="debian"' "$R32/etc/termux-linux-manager.conf"
 [ -f "$HOME/.config/linux-for-android/display/brestored.conf" ] && [ "$(stat -c %a "$HOME/.config/linux-for-android/display/brestored.conf")" = "600" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y32 restored display conf/mode"; }
 check "Y32 restore display DPI" 'DPI=128' "$HOME/.config/linux-for-android/display/brestored.conf"
@@ -8459,14 +8521,19 @@ rm -f "$AR37/sinst/badmanifest.lfa-snapshot.tar.gz"
 
 # Legacy installed-rootfs layout.
 L37="$PREFIX/var/lib/proot-distro/installed-rootfs/legacyinst"
-mkdir -p "$L37/etc" "$L37/bin" "$L37/home/dev"
+mkdir -p "$L37/etc" "$L37/bin" "$L37/home/dev" "$L37/dev" "$L37/tmp"
+chmod 000 "$L37/dev"
+chmod 1777 "$L37/tmp"
 printf 'DISTRO="alpine"\nDE="none"\nSERVER="none"\n' > "$L37/etc/termux-linux-manager.conf"
 printf 'legacy-original\n' > "$L37/home/dev/hello.txt"
 B37 create -i legacyinst --label legacy --no-state > "$Y37/legacy-create.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 legacy create exit $rc"; cat "$Y37/legacy-create.log" >&2; }
+chmod 755 "$L37/dev"
 printf 'legacy-changed\n' > "$L37/home/dev/hello.txt"
-B37 restore -i legacyinst legacy --no-state --no-pre-restore > "$Y37/legacy-restore.log" 2>&1; rc=$?
+( umask 077; B37 restore -i legacyinst legacy --no-state --no-pre-restore ) > "$Y37/legacy-restore.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && check "Y37 legacy restore" 'legacy-original' "$L37/home/dev/hello.txt" && [ ! -e "$PREFIX/var/lib/proot-distro/containers/legacyinst" ] || { fail=$((fail+1)); echo "FAIL: Y37 legacy restore exit $rc"; }
+[ -d "$L37/dev" ] && [ -d "$L37/proc" ] && [ -d "$L37/tmp" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 legacy restore missing volatile dirs"; }
+[ "$(stat -c %a "$L37/tmp")" = "1777" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y37 restore masked tmp mode under umask"; }
 
 # Migration export, verify, import and pre-restore safety.
 M37 export -i sinst -o "$Y37/src.lfa-migrate.tar.gz" > "$Y37/mexport.log" 2>&1; rc=$?
@@ -10103,7 +10170,7 @@ mask = sys.argv[2]
 assert len(lines) % 2 == 0 and lines, lines
 pairs = list(zip(lines[0::2], lines[1::2]))
 for flag, spec in pairs:
-    assert flag == "-b", (flag, spec)
+    assert flag == "--bind", (flag, spec)
     assert spec.startswith(mask + ":"), spec
     dest = spec[len(mask) + 1:]
     assert dest and " " not in dest and ":" not in dest, dest
@@ -11738,6 +11805,67 @@ run47_bad audio-missing 'Missing value for --rate' audio enable --rate
 run47_bad headless-missing 'Missing value for --user' headless start --user
 run47_bad web-missing 'Missing value for --display' web start --display
 run47_bad scratch-missing 'Missing value for -i' scratch start -i
+
+echo "===== Y48: legacy install never falls back to the wrong alias ====="
+# A failed --override-alias install used to fall back to the default alias
+# (e.g. bullseye), then run setup against the requested instance name which
+# did not exist. Retry under the requested name instead.
+fresh_env
+export GETPROP_SDK=22 PD_V4=1 FREE_MB=1024
+LFA48="$T/y48-lfa"
+cat > "$T/fakebin/proot-distro" <<'EOF'
+#!/bin/bash
+echo "STUB-PD: $*" >&2
+echo "$*" >> "$HOME/pd-calls.log" 2>/dev/null || true
+case "$1" in
+    list)
+        printf '  * Debian (bullseye)\n    Alias: bullseye\n  * Alpine Linux\n    Alias: alpine\n' ;;
+    install)
+        if [ "$2" = "--help" ]; then
+            echo "Usage: install [--override-alias ALIAS] DISTRO"
+        else
+            echo "STUB-PD-INSTALL-OK: $*"
+            if [ "$2" = "--override-alias" ]; then
+                if [ "${PD_FAIL_OVERRIDE:-0}" = "1" ]; then exit 1; fi
+                if [ "${PD_FAIL_OVERRIDE_ONCE:-0}" = "1" ] && [ ! -e "$HOME/pd-override-failed-once" ]; then
+                    : > "$HOME/pd-override-failed-once"
+                    exit 1
+                fi
+                mkdir -p "$PREFIX/var/lib/proot-distro/installed-rootfs/$3/etc" \
+                    "$PREFIX/var/lib/proot-distro/installed-rootfs/$3/var" \
+                    "$PREFIX/var/lib/proot-distro/installed-rootfs/$3/usr"
+            fi
+        fi ;;
+    login|run) echo "STUB-PD-$1-OK" ;;
+    *) echo "STUB-PD-OK" ;;
+esac
+exit 0
+EOF
+chmod +x "$T/fakebin/proot-distro"
+PD_FAIL_OVERRIDE_ONCE=1 timeout 90 bash "$REPO/install_linux.sh" --cli install \
+    --distro debian --desktop none -i r48ok --user user > "$T/y48-retry.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y48 retry exit $rc"; }
+[ -d "$T/prefix/var/lib/proot-distro/installed-rootfs/r48ok/etc" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y48 retry did not create r48ok"; }
+[ ! -e "$T/prefix/var/lib/proot-distro/installed-rootfs/bullseye" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y48 retry created default bullseye alias"; }
+_n_over48="$(grep -c '^install --override-alias r48ok bullseye' "$T/home/pd-calls.log" || true)"
+[ "$_n_over48" = "2" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y48 expected two override attempts [$_n_over48]"; }
+grep -q '^install bullseye' "$T/home/pd-calls.log" && { fail=$((fail+1)); echo "FAIL: Y48 used wrong-alias fallback"; } || pass=$((pass+1))
+
+fresh_env
+export GETPROP_SDK=22 PD_V4=1 FREE_MB=1024
+PD_FAIL_OVERRIDE=1 timeout 90 bash "$REPO/install_linux.sh" --cli install \
+    --distro debian --desktop none -i r48bad --user user > "$T/y48-fail.log" 2>&1; rc=$?
+[ "$rc" != "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y48 always-fail install exit $rc"; }
+check "Y48 clear rootfs failure" "Could not install 'r48bad'" "$T/y48-fail.log"
+[ ! -e "$T/prefix/var/lib/proot-distro/installed-rootfs/r48bad" ] && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: Y48 failed install created rootfs"; }
+grep -q '^install bullseye' "$T/home/pd-calls.log" && { fail=$((fail+1)); echo "FAIL: Y48 failed call used wrong-alias fallback"; } || pass=$((pass+1))
+cp "$T/fakebin/proot-distro.base" "$T/fakebin/proot-distro"
+chmod +x "$T/fakebin/proot-distro"
+unset GETPROP_SDK PD_V4 FREE_MB
 
 echo "===== Z: documentation links ====="
 [ -s "$REPO/docs/TROUBLESHOOTING.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Z troubleshooting guide missing"; }

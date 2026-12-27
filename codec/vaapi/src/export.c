@@ -22,7 +22,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 
-#include <drm/drm.h>
+#include <drm.h>
 #include <drm_fourcc.h>
 
 #include "driver.h"

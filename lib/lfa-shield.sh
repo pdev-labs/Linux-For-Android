@@ -437,7 +437,7 @@ lfa_shield_cleanup_guest() {  # $1 = rootfs, $2 = instance
 
 # Create safe bind-destination symlinks and print proot bind flags for an
 # instance.  Called at launch time; read-only when the policy is off/empty.
-lfa_shield_prepare() {  # $1 = instance, $2 = rootfs; prints -b / source:dest lines
+lfa_shield_prepare() {  # $1 = instance, $2 = rootfs; prints --bind / source:dest lines
     local _inst="$1" _root="$2" _mask _helper_guest _helper_host _tmp _path _alias _link
     local _e=0 _a=0 _i
     local -a _flags=()
@@ -471,10 +471,12 @@ lfa_shield_prepare() {  # $1 = instance, $2 = rootfs; prints -b / source:dest li
                         lfa_shield_error "Could not create shield bind alias for $_path."
                         return 1
                     fi
-                    _flags+=("-b" "$_mask:$_helper_guest/e${_e}_a${_a}")
+                    # Use the long form: legacy proot-distro 4.2 only
+                    # accepts --bind, while modern builds accept both.
+                    _flags+=("--bind" "$_mask:$_helper_guest/e${_e}_a${_a}")
                     ;;
                 *)
-                    _flags+=("-b" "$_mask:$_alias")
+                    _flags+=("--bind" "$_mask:$_alias")
                     ;;
             esac
         done < <(lfa_shield_aliases "$_root" "$_path" 2>/dev/null || true)

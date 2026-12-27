@@ -182,7 +182,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `4286` checks with 0 failures. The same suite runs on the
+> The test suite runs `4310` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -2902,7 +2902,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=4286 FAIL=0
+./tests/test-all.sh   # expect: PASS=4310 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.
@@ -9423,7 +9423,35 @@ support it; the compatibility page documents GPU compute as unavailable.
 
 # Test report for v1.7.1
 
-> Current development suite: `PASS=4286 FAIL=0`.
+> Current development suite: `PASS=4310 FAIL=0`.
+
+## Round-4 Android 5.1.1 legacy simulation, 2026-12-26
+
+Third real-user walkthrough on the host Termux environment, forcing the
+Android 5.1.1 (SDK 22) legacy path with a PATH `getprop` shim and a fresh
+legacy Debian bullseye/XFCE/VNC instance (`r4x`, installed in 17m25s through
+proot-distro v4.2.0). Every CLI and feature area was exercised, defects were
+fixed, and each fix has regression coverage (Y8, Y14, Y27, Y32, Y37, Y40,
+Y48; 24 new checks). The full suite is `PASS=4310 FAIL=0`.
+
+| Area | Defect found | Fix |
+|---|---|---|
+| Legacy install | A failed `proot-distro install --override-alias INSTANCE IMAGE` fell back to the default alias (for example `bullseye`), then setup ran against the missing requested instance | Retry the requested alias once, never install under the wrong name, and fail clearly when the rootfs was not created; legacy proot-distro source builds also remove their temporary tree and archive |
+| Fresh Debian bullseye locales | `locales` was left half-configured because its postinst ran `update-locale` against the caller's environment before the locale existed | Preseed `locales` debconf values, run its install with a neutral `LC_ALL=C LANG=C` environment, and finish with `dpkg --configure -a`; live `lfa doctor --fix` then reported 10 ok/0 error |
+| VA-API driver on legacy FFmpeg | The guest driver did not build on Debian bullseye: `<drm/drm.h>` include path, a label declaration, and FFmpeg 4.3 surface attributes (`VAGenericValue.type == 0`); `export.c` had the same include issue | Use `<drm.h>`, fix the declaration/include, and accept the legacy surface-attribute type; live `lfa codec test` matched hardware and software MD5 output |
+| Scratch cleanup | `lfa scratch clean --all --force` and stale cleanup removed the tree but left daemonised VNC/proot processes and guests alive | Kill processes tied to the session tree, their descendants, the session's VNC display from its pidfile, and Termux:X11; pass the instance through monitor, stale, stop, and force-clean paths; live start plus force-clean removed the tree, proot, and VNC/XFCE |
+| Web doctor | `lfa web doctor --bind ADDR` rejected the option while its own output told users to use it | Accept and validate `--bind`, report `[ok] bind address: ADDR`, and suggest `--bind` only when no address was supplied |
+| Legacy snapshot/bundle archives | Archiving a rootfs whose `/dev` placeholder is mode 000 failed; restoring could also skip volatile directories or mask permissions under umask 0077 | Pass `--ignore-failed-read` to snapshot/bundle tar creation, recreate missing `proc`/`sys`/`dev`/`run`/`tmp` on restore, and extract with `--preserve-permissions`; live snapshot, bundle, and migrate create/verify/restore/delete passed |
+| Compat target naming | `lfa compat status/enable/disable` reported or used `installed-rootfs` as the instance name on legacy layouts | Resolve the legacy instance name from the rootfs path; live `-i r4x` status and messages now name `r4x` |
+| Shield enforcement | `lfa_shield_flags` emitted `-b`, which proot-distro 4.2.0 does not accept (it requires `--bind`) | Emit `--bind`; live flags denied guest reads of a masked file and `.bashrc`, direct login without flags still read it, and `shield off`/`remove` cleared the flags |
+
+### Real-user checks and cleanup
+
+- **Legacy platform**: host SDK was faked to 22; SDK-22 refusals for `x11`, `both`, `gpu` behaved as documented; the Debian bullseye XFCE VNC instance installed under the custom name and ran with VNC.
+- **Feature pass**: CLI status/list/features/slots/doctor/compat/storage/display/audio/camera/usb/bridge/shield/gpu/codec/web/headless/ssh/serve/mic/memguard/adb/android/notice/tailscale/distcc/appimage/update/diagnostics, scratch sessions, snapshots, bundles, migration, recipes, and compat shims (`loginctl`, `upower`, `snap`, `bwrap`, Vulkan, OpenCL) were exercised live; Web desktop start/login/MJPEG/WebCodecs/stop, VNC/XFCE start/stop, codec decode/play, battery bridge, and serve SSH pairing/stop worked after the fixes above.
+- **Archives**: snapshot and bundle create/info/verify/restore/delete on the ~1.2 GB legacy rootfs succeeded, as did migrate export/verify/import and cleanup of the smoke targets.
+- **Host restoration**: stopped the codec daemon, VNC/scratch leftovers and adb server; removed `r4x`, legacy proot-distro artifacts, round-4 temp/state files and backups from the host; restored pre-round runtime, launcher, config, boot and LFA state. `lfa list` again shows only `temp-test-wireless` and `ubuntu`; the pre-existing active `ubuntu` proot PID 31521 stayed alive.
+- **Honest limits**: the Oppo A37fw was still unreachable, so SDK 22 was simulated on the host Termux rather than on that phone; the Vivo FTDI hardware recheck remained blocked; host Termux mirror metadata errors still affect `pkg`, not guest apt.
 
 ## Round-3 real-user hardening, 2026-12-26
 

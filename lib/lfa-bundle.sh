@@ -253,7 +253,7 @@ lfa_bundle_cmd() {
             mkdir -p "$_tmp/cfg/display" 2>/dev/null || { lfa_bundle_error "Could not create bundle staging directory."; return 1; }
             chmod 700 "$_tmp" "$_tmp/cfg" "$_tmp/cfg/display" 2>/dev/null || true
             echo "[*] Packing rootfs for $_inst..."
-            if ! tar -czf "$_tmp/rootfs.tar.gz" -C "$_rootfs" . 2>/dev/null; then
+            if ! tar -czf "$_tmp/rootfs.tar.gz" --ignore-failed-read -C "$_rootfs" . 2>/dev/null; then
                 lfa_bundle_error "Could not archive the rootfs for $_inst."
                 rm -rf "$_tmp" 2>/dev/null || true
                 return 1
@@ -433,6 +433,7 @@ MANIFEST
                 rm -rf "$_tmpres" 2>/dev/null || true
                 return 1
             }
+            chmod 755 "$_newdir" "$_newdir/rootfs" 2>/dev/null || true
             # Validate inner rootfs paths before extracting into the real tree.
             if ! tar -tzf "$_tmpres/rootfs.tar.gz" 2>/dev/null | awk '
                 BEGIN { bad=0; n=0 }
@@ -448,7 +449,7 @@ MANIFEST
                 rm -rf "$_tmpres" 2>/dev/null || true
                 return 1
             fi
-            if ! tar -xzf "$_tmpres/rootfs.tar.gz" -C "$_newdir/rootfs" --no-same-owner 2>/dev/null; then
+            if ! tar -xzf "$_tmpres/rootfs.tar.gz" -C "$_newdir/rootfs" --no-same-owner --preserve-permissions 2>/dev/null; then
                 lfa_bundle_error "Could not extract rootfs for $_target."
                 rm -rf "$_newdir" 2>/dev/null || true
                 local _pair2
@@ -457,6 +458,19 @@ MANIFEST
                 done
                 rm -rf "$_tmpres" 2>/dev/null || true
                 return 1
+            fi
+            # Recreate volatile directories skipped because a legacy image
+            # made mount-point placeholders (notably /dev) unreadable.
+            local _vd
+            for _vd in proc sys dev run; do
+                if [ ! -e "$_newdir/rootfs/$_vd" ]; then
+                    mkdir -p "$_newdir/rootfs/$_vd" 2>/dev/null || true
+                    chmod 755 "$_newdir/rootfs/$_vd" 2>/dev/null || true
+                fi
+            done
+            if [ ! -e "$_newdir/rootfs/tmp" ]; then
+                mkdir -p "$_newdir/rootfs/tmp" 2>/dev/null || true
+                chmod 1777 "$_newdir/rootfs/tmp" 2>/dev/null || true
             fi
             # Inner LFA preferences are optional and never include boot hooks.
             local _cfgstage="$_tmpres/cfg"

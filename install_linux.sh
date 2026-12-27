@@ -670,10 +670,15 @@ install_proot_distro_from_source() {
         hash -r 2>/dev/null || true
         if command -v proot-distro >/dev/null 2>&1; then
             echo "[*] proot-distro $PD_LEGACY_TAG installed to $PREFIX/bin/proot-distro"
+            # Leave no build tree or archive behind in shared /tmp.
+            rm -rf "$SRC_DIR" "$PREFIX/tmp/proot-distro-4.2.0" \
+                "$PREFIX/tmp/pd-4.2.0.tar.gz" 2>/dev/null || true
             set -e
             return 0
         fi
     fi
+    rm -rf "$SRC_DIR" "$PREFIX/tmp/proot-distro-4.2.0" \
+        "$PREFIX/tmp/pd-4.2.0.tar.gz" 2>/dev/null || true
     echo "ERROR: Could not fetch proot-distro $PD_LEGACY_TAG sources (no network?)."
     set -e
     return 1
@@ -3143,6 +3148,15 @@ lfa_shim_rootfs() {
     fi
 }
 
+lfa_shim_instance_name() { # $1 = rootfs path; print the instance name
+    local _root="$1" _parent
+    _parent="$(basename "$(dirname "$_root")")"
+    if [ "$_parent" = "installed-rootfs" ]; then
+        _parent="$(basename "$_root")"
+    fi
+    printf '%s\n' "$_parent"
+}
+
 lfa_shim_write() {  # $1 = rootfs, $2 = relative path, rest via stdin
     local _root="$1" _rel="$2" _dest
     _dest="$_root/$_rel"
@@ -3347,7 +3361,7 @@ SHIM
             lfa_compat_install_pkgs "$_id" || true
             ;;
     esac
-    echo "[*] Enabled LFA compatibility shim '$_id' for $(basename "$(dirname "$_root")")."
+    echo "[*] Enabled LFA compatibility shim '$_id' for $(lfa_shim_instance_name "$_root")."
 }
 
 lfa_compat_install_pkgs() {  # $1 = vulkan|opencl
@@ -3411,7 +3425,7 @@ lfa_compat_remove_shims() {  # $1 = id
     _f="$_root/$_rel"
     if [ -f "$_f" ] && grep -q 'LFA compatibility shim' "$_f" 2>/dev/null; then
         rm -f "$_f"
-        echo "[*] Removed $_rel from $(basename "$(dirname "$_root")")."
+        echo "[*] Removed $_rel from $(lfa_shim_instance_name "$_root")."
     fi
 }
 
@@ -3450,7 +3464,7 @@ lfa_cli_compat() {
         status)
             local _root
             _root="$(lfa_shim_rootfs 2>/dev/null || true)"
-            echo "Compatibility state${_root:+ (target: $(basename "$(dirname "$_root")"))}"
+            echo "Compatibility state${_root:+ (target: $(lfa_shim_instance_name "$_root"))}"
             printf '  %-12s %-8s %s\n' "ID" "STATE" "QUALITY"
             lfa_list_manifest | while IFS='|' read -r _i _n _s _q _r _d; do
                 [ "$_i" = "systemctl" ] || [ "$_i" = "logind" ] || [ "$_i" = "upower" ] || \
@@ -13521,10 +13535,33 @@ install_linux() {
         esac
         proot-distro install --name "$INSTANCE_NAME" "$IMAGE"
     else
-        proot-distro install --override-alias "$INSTANCE_NAME" "$PD_ALIAS" 2>/dev/null || proot-distro install "$PD_ALIAS"
+        # Never fall back to the default alias on failure: that would install
+        # under a different name (e.g. 'bullseye'), leaving INSTANCE_NAME
+        # missing and the subsequent setup/login dead. Retry once under the
+        # requested name so a transient download error can recover.
+        local _pd_override_ok=0
+        if lfa_match "$(proot-distro install --help 2>&1)" 'override-alias'; then
+            _pd_override_ok=1
+        fi
+        if [ "$_pd_override_ok" = "1" ]; then
+            proot-distro install --override-alias "$INSTANCE_NAME" "$PD_ALIAS" || \
+                proot-distro install --override-alias "$INSTANCE_NAME" "$PD_ALIAS" || true
+        elif [ "$INSTANCE_NAME" = "$PD_ALIAS" ]; then
+            proot-distro install "$PD_ALIAS" || proot-distro install "$PD_ALIAS" || true
+        else
+            echo "[!] This proot-distro cannot install '$PD_ALIAS' under the custom name '$INSTANCE_NAME'."
+            echo "    Refusing to install under the wrong name. Re-run the installer or upgrade proot-distro."
+        fi
     fi
     fi
-    
+
+    if ! pd_instance_exists "$INSTANCE_NAME"; then
+        echo "[!] Could not install '$INSTANCE_NAME' (rootfs was not created)."
+        echo "    Check your network connection and try again."
+        ui_pause
+        return 1
+    fi
+
     ROOTFS="$(pd_rootfs "$INSTANCE_NAME")"
     mkdir -p "$PREFIX/tmp"
     SETUP_SCRIPT="$PREFIX/tmp/gui_setup_$$.sh"
@@ -13955,9 +13992,16 @@ echo 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/99-proot-no-sandbox
 echo " -> Silencing installer noise (debconf frontend, service autostart, locales)..."
 echo 'debconf debconf/frontend select Noninteractive' | debconf-set-selections || true
 printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod +x /usr/sbin/policy-rc.d
-apt-get install -y apt-utils locales || true
+# Preseed the locale before installing locales: otherwise its postinst runs
+# update-locale with the caller's LANG while no locale has been generated,
+# fails, and leaves locales half-configured (doctor flags it right after a
+# fresh install). Also force a neutral env so update-locale validates.
+echo 'locales locales/locales_to_be_generated multiselect en_US.UTF-8 UTF-8' | debconf-set-selections || true
+echo 'locales locales/default_environment_locale select en_US.UTF-8' | debconf-set-selections || true
+LC_ALL=C LANG=C apt-get install -y apt-utils locales || true
 sed -i -E 's/# (en_US.UTF-8)/\1/' /etc/locale.gen 2>/dev/null || true
 locale-gen en_US.UTF-8 2>/dev/null || true
+dpkg --configure -a || true
 EOF
         else
             echo "[!] Warning: lib/uid0.c not found next to the script; sudo stays ritual-only."

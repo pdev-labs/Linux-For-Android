@@ -574,13 +574,13 @@ lfa_snapshot_archive_create() { # kind instance outfile label no_state
             rm -rf "$_tmp" 2>/dev/null || true
             return 1
         fi
-        if ! ( set -o pipefail; tar -cf - -C "$_rootfs" "${_ex[@]}" . 2>/dev/null | zstd -1 -T1 -q > "$_tmp/$_rootfile" ); then
+        if ! ( set -o pipefail; tar -cf - --ignore-failed-read -C "$_rootfs" "${_ex[@]}" . 2>/dev/null | zstd -1 -T1 -q > "$_tmp/$_rootfile" ); then
             lfa_snapshot_error "Could not archive the rootfs for $_inst."
             rm -rf "$_tmp" 2>/dev/null || true
             return 1
         fi
     else
-        if ! tar -czf "$_tmp/$_rootfile" -C "$_rootfs" "${_ex[@]}" . 2>/dev/null; then
+        if ! tar -czf "$_tmp/$_rootfile" --ignore-failed-read -C "$_rootfs" "${_ex[@]}" . 2>/dev/null; then
             lfa_snapshot_error "Could not archive the rootfs for $_inst."
             rm -rf "$_tmp" 2>/dev/null || true
             return 1
@@ -713,11 +713,11 @@ lfa_snapshot_replace_rootfs() { # archive compression rootfs_member target_rootf
     }
     chmod 755 "$_target" 2>/dev/null || true
     if [ "$_comp" = "zstd" ]; then
-        if ( set -o pipefail; tar -xOzf "$_arc" "$_rootfile" 2>/dev/null | zstd -d -q 2>/dev/null | tar -xf - -C "$_target" --no-same-owner 2>/dev/null ); then
+        if ( set -o pipefail; tar -xOzf "$_arc" "$_rootfile" 2>/dev/null | zstd -d -q 2>/dev/null | tar -xf - -C "$_target" --no-same-owner --preserve-permissions 2>/dev/null ); then
             _ok=1
         fi
     else
-        if ( set -o pipefail; tar -xOzf "$_arc" "$_rootfile" 2>/dev/null | tar -xzf - -C "$_target" --no-same-owner 2>/dev/null ); then
+        if ( set -o pipefail; tar -xOzf "$_arc" "$_rootfile" 2>/dev/null | tar -xzf - -C "$_target" --no-same-owner --preserve-permissions 2>/dev/null ); then
             _ok=1
         fi
     fi
@@ -728,6 +728,20 @@ lfa_snapshot_replace_rootfs() { # archive compression rootfs_member target_rootf
             mv "$_backup" "$_target" 2>/dev/null || true
         fi
         return 1
+    fi
+    # Unreadable mount-point placeholders (some legacy Debian rootfs images
+    # ship /dev as mode 000) are skipped by tar; recreate the standard
+    # volatile directories so the restored guest can boot.
+    local _d
+    for _d in proc sys dev run; do
+        if [ ! -e "$_target/$_d" ]; then
+            mkdir -p "$_target/$_d" 2>/dev/null || true
+            chmod 755 "$_target/$_d" 2>/dev/null || true
+        fi
+    done
+    if [ ! -e "$_target/tmp" ]; then
+        mkdir -p "$_target/tmp" 2>/dev/null || true
+        chmod 1777 "$_target/tmp" 2>/dev/null || true
     fi
     if [ "$_had" = "1" ]; then
         rm -rf "$_backup" 2>/dev/null || true

@@ -597,16 +597,28 @@ lfa_web_make_cert() {  # ip -> prints the certificate path
 }
 
 lfa_web_doctor() {
-    local _rc=0 _bind _py _ff _go _arch _x _inst="" _grab _display
+    local _rc=0 _bind="" _py _ff _go _arch _x _inst="" _grab _display
     while [ $# -gt 0 ]; do
         case "$1" in
-            -i|--instance)
+            -i|--instance|--bind)
                 [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
-                _inst="$2"; shift 2 ;;
+                if [ "$1" = "--bind" ]; then
+                    _bind="$2"
+                else
+                    _inst="$2"
+                fi
+                shift 2 ;;
             -h|--help) lfa_web_usage; return 0 ;;
             *) echo "Unknown option: $1" >&2; return 2 ;;
         esac
     done
+    case "$_bind" in
+        ''|*[!0-9.]*)
+            if [ -n "$_bind" ]; then
+                echo "[!] --bind must be an IPv4 address." >&2
+                return 2
+            fi ;;
+    esac
     echo "Linux for Android - web desktop preflight"
     echo "-----------------------------------------"
 
@@ -689,12 +701,16 @@ lfa_web_doctor() {
         _rc=1
     fi
 
-    _bind="$(lfa_web_lan_ip 2>/dev/null || true)"
     if [ -n "$_bind" ]; then
-        echo "[ok] LAN address: $_bind"
+        echo "[ok] bind address: $_bind"
     else
-        echo "[!] No Wi-Fi IPv4 address found. Use --bind ADDR."
-        _rc=1
+        _bind="$(lfa_web_lan_ip 2>/dev/null || true)"
+        if [ -n "$_bind" ]; then
+            echo "[ok] LAN address: $_bind"
+        else
+            echo "[!] No Wi-Fi IPv4 address found. Use --bind ADDR."
+            _rc=1
+        fi
     fi
 
     if command -v openssl >/dev/null 2>&1; then

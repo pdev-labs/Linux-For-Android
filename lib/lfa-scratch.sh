@@ -341,6 +341,9 @@ lfa_scratch_clean_stale() {
             lfa_scratch_load "$_id" || continue
             # A kept tree survives automatic cleanup until `lfa scratch clean`.
             [ "${LS_KEEP:-0}" = "1" ] && continue
+            # The recorded launcher PID may be gone while its proot/vnc child
+            # still holds the tree. Sweep anything tied to the tree first.
+            lfa_scratch_kill_pid "${LS_PID:-}" "${LS_TREE:-}" "${LS_INSTANCE:-}" || true
             lfa_scratch_destroy "$_id" 1 >/dev/null 2>&1 || true
         done
     fi
@@ -525,10 +528,15 @@ lfa_scratch_shell_exit() {
 }
 
 lfa_scratch_monitor() { # $1=id, $2=session pid
-    local _id="$1" _pid="$2"
+    local _id="$1" _pid="$2" _tree="" _inst=""
     while lfa_scratch_pid_alive "$_pid"; do
         sleep 1
     done
+    if lfa_scratch_load "$_id"; then
+        _tree="${LS_TREE:-}"
+        _inst="${LS_INSTANCE:-}"
+    fi
+    lfa_scratch_kill_pid "$_pid" "$_tree" "$_inst" || true
     lfa_scratch_destroy "$_id" 0 >/dev/null 2>&1 || true
 }
 
@@ -546,44 +554,129 @@ lfa_scratch_detach_monitor() { # $1=session pid; called by start-linux after lau
     LFA_SCRATCH_ID=""
 }
 
-lfa_scratch_kill_pid() { # $1=pid, $2=optional tree; graceful then force
-    local _pid="${1:-}" _tree="${2:-}" _i _cmd _p _cwd
-    lfa_scratch_pid_alive "$_pid" || return 0
-    _cmd="$(tr '\0' ' ' < "/proc/$_pid/cmdline" 2>/dev/null || true)"
-    case "$_cmd" in
-        *start-linux*|*terminal-linux*|*lfa-scratch*|*proot*|*"lfa scratch"*) ;;
-        *) return 0 ;;
-    esac
-    kill -TERM "$_pid" 2>/dev/null || true
-    _i=0
-    while lfa_scratch_pid_alive "$_pid" && [ "$_i" -lt 20 ]; do
-        sleep 0.1
-        _i=$((_i + 1))
-    done
+lfa_scratch_kill_pid() { # $1=pid, $2=optional tree, $3=optional instance; graceful then force
+    local _pid="${1:-}" _tree="${2:-}" _inst="${3:-}" _i _cmd _p _cwd
+    local _disp="" _dnum="" _vpidfile _vpid=""
+    local -a _targets=()
+    _sk_add_target() {
+        local _n="$1" _t
+        case "$_n" in ''|*[!0-9]*) return 0 ;; esac
+        [ "$_n" = "$$" ] && return 0
+        for _t in "${_targets[@]}"; do
+            [ "$_t" = "$_n" ] && return 0
+        done
+        _targets+=("$_n")
+    }
+
+    # The recorded PID is the launcher/shell for the session. Include it only
+    # when its command line is something we launched (the tests use a fake
+    # sleep process carrying a matching argv marker).
     if lfa_scratch_pid_alive "$_pid"; then
-        kill -KILL "$_pid" 2>/dev/null || true
+        _cmd="$(tr '\0' ' ' < "/proc/$_pid/cmdline" 2>/dev/null || true)"
+        case "$_cmd" in
+            *start-linux*|*terminal-linux*|*lfa-scratch*|*proot*|*"lfa scratch"*)
+                _sk_add_target "$_pid" ;;
+        esac
     fi
-    # Processes whose cwd lives inside the scratch tree (guest desktop/shell).
-    if [ -n "$_tree" ] && [ -d "$_tree" ]; then
+
+    # Also find proot/guest processes still tied to this session's tree path.
+    # The proot bind/rootfs arguments contain the tree even after the launcher
+    # exited (e.g. after a desktop session daemonised).
+    if [ -n "$_tree" ]; then
         for _p in /proc/[0-9]*; do
-            _pid="${_p#/proc/}"
-            [ "$_pid" = "$$" ] && continue
-            _cwd="$(readlink "$_p/cwd" 2>/dev/null || true)"
+            _p="${_p#/proc/}"
+            [ "$_p" = "$$" ] && continue
+            if [ -r "/proc/$_p/cmdline" ]; then
+                _cmd="$(tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null || true)"
+                case " $_cmd " in
+                    *" $_tree/"*|*" $_tree "*)
+                        _sk_add_target "$_p"; continue ;;
+                esac
+            fi
+            _cwd="$(readlink "/proc/$_p/cwd" 2>/dev/null || true)"
             case "$_cwd" in
-                "$_tree"|"$_tree"/*)
-                    kill -TERM "$_pid" 2>/dev/null || true ;;
+                "$_tree"|"$_tree"/*) _sk_add_target "$_p" ;;
             esac
         done
-        sleep 0.2
-        for _p in /proc/[0-9]*; do
-            _pid="${_p#/proc/}"
-            [ "$_pid" = "$$" ] && continue
-            _cwd="$(readlink "$_p/cwd" 2>/dev/null || true)"
-            case "$_cwd" in
-                "$_tree"|"$_tree"/*)
-                    kill -KILL "$_pid" 2>/dev/null || true ;;
-            esac
+    fi
+
+    # Include descendants (proot's sleep child, launcher subshells).
+    local _q _cur _k
+    _q="${_targets[*]:-}"
+    while [ -n "$_q" ]; do
+        set -- $_q
+        _cur="$1"; shift
+        _q="$*"
+        for _k in $(pgrep -P "$_cur" 2>/dev/null || true); do
+            _sk_add_target "$_k"
+            _q="$_q $_k"
         done
+    done
+
+    local _had_targets=0
+    [ "${#_targets[@]}" -gt 0 ] && _had_targets=1
+    if [ "${#_targets[@]}" -gt 0 ]; then
+        kill -TERM "${_targets[@]}" 2>/dev/null || true
+        _i=0
+        while [ "$_i" -lt 20 ]; do
+            local _alive=0
+            for _p in "${_targets[@]}"; do
+                kill -0 "$_p" 2>/dev/null && _alive=1
+            done
+            [ "$_alive" = "0" ] && break
+            sleep 0.1
+            _i=$((_i + 1))
+        done
+        for _p in "${_targets[@]}"; do
+            kill -KILL "$_p" 2>/dev/null || true
+        done
+        sleep 0.1
+    fi
+
+    # A VNC session daemonises Xtigervnc/vncserver out of the proot wrapper,
+    # so killing the wrapper/PID tree alone leaves them serving the display.
+    if [ -n "$_inst" ]; then
+        _vpidfile="$PREFIX/tmp/lfa-vnc-$_inst.pid"
+        if [ -r "$_vpidfile" ]; then
+            _vpid="$(cat "$_vpidfile" 2>/dev/null || true)"
+        fi
+        if [ -n "$_vpid" ] && [ "$_vpid" = "$_pid" ]; then
+            rm -f "$_vpidfile" 2>/dev/null || true
+            if declare -F lfa_slots_load >/dev/null 2>&1; then
+                _disp="$( ( lfa_slots_load "$_inst" >/dev/null 2>&1 && printf '%s\n' "${LFA_SLOT_DISPLAY:-:1}" ) || printf ':1\n' )"
+            else
+                _disp=":1"
+            fi
+            _dnum="${_disp#:}"
+            if declare -F lfa_stop_vnc_display >/dev/null 2>&1; then
+                lfa_stop_vnc_display "$_dnum" >/dev/null 2>&1 || true
+            else
+                pkill -f "^/usr/bin/Xvnc ${_disp}( |\$)" 2>/dev/null || true
+                pkill -f "^/usr/bin/Xtigervnc ${_disp}( |\$)" 2>/dev/null || true
+                pkill -f "^/usr/bin/vncserver ${_disp}( |\$)" 2>/dev/null || true
+                pkill -f "^/usr/bin/perl /usr/bin/vncserver ${_disp}( |\$)" 2>/dev/null || true
+            fi
+            if declare -F lfa_clear_stale_display >/dev/null 2>&1; then
+                lfa_clear_stale_display "$_dnum" 2>/dev/null || true
+            fi
+        fi
+        # Termux:X11 (x11 scratch): stop the instance's display server if it
+        # still runs; the guest desktop exits when its X connection closes.
+        if [ "$_had_targets" = "1" ] && [ -z "$_vpid" ] && declare -F lfa_slots_load >/dev/null 2>&1; then
+            _disp="$( ( lfa_slots_load "$_inst" >/dev/null 2>&1 && printf '%s\n' "${LFA_SLOT_DISPLAY:-:1}" ) || true )"
+            if [ -n "$_disp" ]; then
+                for _p in $(pgrep -f "^termux-x11 .* ${_disp}( |\$)" 2>/dev/null || true); do
+                    kill -TERM "$_p" 2>/dev/null || true
+                done
+                sleep 0.2
+                for _p in $(pgrep -f "^termux-x11 .* ${_disp}( |\$)" 2>/dev/null || true); do
+                    kill -KILL "$_p" 2>/dev/null || true
+                done
+                if declare -F lfa_clear_stale_display >/dev/null 2>&1; then
+                    lfa_clear_stale_display "${_disp#:}" 2>/dev/null || true
+                fi
+            fi
+        fi
     fi
 }
 
@@ -597,7 +690,7 @@ lfa_scratch_stop_instance() { # $1=instance; stop active scratch sessions for a 
         [ "${LS_INSTANCE:-}" = "$_inst" ] || continue
         _pid="${LS_PID:-}"
         _tree="${LS_TREE:-}"
-        lfa_scratch_kill_pid "$_pid" "$_tree" || true
+        lfa_scratch_kill_pid "$_pid" "$_tree" "$_inst" || true
         lfa_scratch_destroy "$_id" 0 || true
     done
 }
@@ -781,8 +874,8 @@ lfa_scratch_cmd() {
                     [ "$_json" = "0" ] && echo "Skipping active scratch session $_id (use --force to stop and remove)."
                     continue
                 fi
-                if [ "$_active" = "1" ]; then
-                    lfa_scratch_kill_pid "${LS_PID:-}" "${LS_TREE:-}"
+                if [ "$_force" = "1" ]; then
+                    lfa_scratch_kill_pid "${LS_PID:-}" "${LS_TREE:-}" "${LS_INSTANCE:-}"
                 fi
                 _out="$(lfa_scratch_destroy "$_id" 1 2>&1)" || {
                     lfa_scratch_error "$_out"

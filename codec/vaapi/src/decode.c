@@ -28,7 +28,7 @@
 
 /* surface 分配在 msm_drm 的 dumb buffer 里，为的是能导出 dmabuf
  * （Firefox 取帧的唯一途径，见 export.c）。 */
-#include <drm/drm.h>
+#include <drm.h>
 
 #include "driver.h"
 #include "av1_bitstream.h"
@@ -241,16 +241,26 @@ static VAStatus create_surfaces_common(VADriverContextP ctx,
 {
     struct dmd_driver *drv = dmd_get_driver(ctx);
 
-    if (!drv || !surfaces)
+    if (!drv || !surfaces) {
+        dmd_log("CreateSurfaces: invalid args drv=%p surfaces=%p\n",
+                (void *)drv, (void *)surfaces);
         return VA_STATUS_ERROR_INVALID_PARAMETER;
-    if (num_surfaces == 0)
+    }
+    if (num_surfaces == 0) {
+        dmd_log("CreateSurfaces: num_surfaces=0\n");
         return VA_STATUS_ERROR_INVALID_PARAMETER;
+    }
     if (width < DMD_MIN_WIDTH || height < DMD_MIN_HEIGHT ||
-        width > DMD_MAX_WIDTH || height > DMD_MAX_HEIGHT)
+        width > DMD_MAX_WIDTH || height > DMD_MAX_HEIGHT) {
+        dmd_log("CreateSurfaces: resolution %ux%u out of range\n", width, height);
         return VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED;
+    }
     /* 只支持 8-bit 4:2:0。谎报会让消费者选中我们然后拿到花屏。 */
-    if (format != VA_RT_FORMAT_YUV420)
+    if (format != VA_RT_FORMAT_YUV420) {
+        dmd_log("CreateSurfaces: unsupported format 0x%x (want 0x%x)\n",
+                format, (unsigned)VA_RT_FORMAT_YUV420);
         return VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT;
+    }
 
     VAStatus status = VA_STATUS_SUCCESS;
     unsigned int created = 0;
@@ -320,24 +330,48 @@ VAStatus dmd_CreateSurfaces2(VADriverContextP ctx, unsigned int format,
     /* attrib_list 里 ffmpeg 只可能传 PixelFormat（要 NV12）与
      * MemoryType（要 VA 内部，我们不支持外部内存导入）。
      * 我们唯一支持的组合就是默认组合，因此校验后忽略。 */
-    if (num_attribs > 0 && !attrib_list)
+    if (num_attribs > 0 && !attrib_list) {
+        dmd_log("CreateSurfaces2: num_attribs=%u with NULL list\n", num_attribs);
         return VA_STATUS_ERROR_INVALID_PARAMETER;
+    }
+    dmd_log("CreateSurfaces2: fmt=0x%x %ux%u n=%u attrs=%u\n",
+            format, width, height, num_surfaces, num_attribs);
 
     for (unsigned int i = 0; i < num_attribs; i++) {
+        dmd_log("  attr[%u]: type=%d flags=0x%x vtype=%d value=0x%llx\n",
+                i, (int)attrib_list[i].type, attrib_list[i].flags,
+                (int)attrib_list[i].value.type,
+                (unsigned long long)attrib_list[i].value.value.i);
         if (attrib_list[i].type == VASurfaceAttribPixelFormat) {
-            if (attrib_list[i].value.type != VAGenericValueTypeInteger)
+            /* Debian 11 / FFmpeg 4.3 leaves VAGenericValue.type zeroed
+             * (0 = unset) on its surface attributes. Accept both the
+             * documented Integer type and that legacy unset value. */
+            if (attrib_list[i].value.type != VAGenericValueTypeInteger &&
+                attrib_list[i].value.type != (VAGenericValueType)0) {
+                dmd_log("CreateSurfaces2: PixelFormat value is not integer\n");
                 return VA_STATUS_ERROR_INVALID_PARAMETER;
-            if ((unsigned int)attrib_list[i].value.value.i != VA_FOURCC_NV12)
+            }
+            if ((unsigned int)attrib_list[i].value.value.i != VA_FOURCC_NV12) {
+                dmd_log("CreateSurfaces2: PixelFormat 0x%x is not NV12\n",
+                        (unsigned)attrib_list[i].value.value.i);
                 return VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT;
+            }
         } else if (attrib_list[i].type == VASurfaceAttribMemoryType) {
             /* 只支持驱动自己分配的内存。dmabuf/用户指针导入这条路
              * 在容器里走不通（ION 不可用、无 /dev/dma_heap）。 */
-            if (attrib_list[i].value.type != VAGenericValueTypeInteger)
+            if (attrib_list[i].value.type != VAGenericValueTypeInteger &&
+                attrib_list[i].value.type != (VAGenericValueType)0) {
+                dmd_log("CreateSurfaces2: MemoryType value is not integer\n");
                 return VA_STATUS_ERROR_INVALID_PARAMETER;
+            }
             if (!(attrib_list[i].value.value.i &
-                  VA_SURFACE_ATTRIB_MEM_TYPE_VA))
+                  VA_SURFACE_ATTRIB_MEM_TYPE_VA)) {
+                dmd_log("CreateSurfaces2: MemoryType 0x%llx unsupported\n",
+                        (unsigned long long)attrib_list[i].value.value.i);
                 return VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
+            }
         } else if (attrib_list[i].type == VASurfaceAttribExternalBufferDescriptor) {
+            dmd_log("CreateSurfaces2: external buffer descriptor unsupported\n");
             return VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
         }
         /* 其余属性（Usage hint 等）无害，忽略。 */
@@ -2148,7 +2182,7 @@ static VASurfaceID dmd_pending_take_locked(struct dmd_context *c,
         }
     }
 
-found:
+found:;
     VASurfaceID head = c->pending[pick];
     dmd_log("配对: 帧 -> surface %u (unit %llu seq %u POC %d, 队列剩 %d)\n",
             (unsigned)head, (unsigned long long)c->pending_unit[pick],
