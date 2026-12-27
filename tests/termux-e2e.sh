@@ -207,15 +207,22 @@ test_cli_surface() {
     check_contains "android status" "termux-api package:" $WORK/lfa-e2e-android.log
 }
 
-test_legacy_refusal() {
-    say "Unsupported-X11 refusal (SDK $SDK)"
-    "${LFA[@]}" switch x11 -i "$INSTANCE" --remove-old >$WORK/lfa-e2e-refusal.log 2>&1
+test_legacy_optin() {
+    say "Older Android warning and X11 opt-in (SDK $SDK)"
+    "${LFA[@]}" switch x11 -i "$INSTANCE" --remove-old >$WORK/lfa-e2e-optin.log 2>&1
     local _rc=$?
-    if [ "$_rc" = "1" ]; then ok "switch x11 refused"; else bad "switch x11 exit $_rc (expected 1)"; fi
-    check_contains "refusal explains the requirement" "Termux:X11 requires Android 8" $WORK/lfa-e2e-refusal.log
-    check_contains "refusal keeps the current backend" "Nothing was changed" $WORK/lfa-e2e-refusal.log
-    check_contains "refusal warns about --remove-old" "--remove-old was ignored on purpose" $WORK/lfa-e2e-refusal.log
-    check_contains "VNC is still configured" 'SERVER="vnc"' "$(conf_for "$INSTANCE")"
+    check_contains "warning recommends VNC" "Recommended here:" $WORK/lfa-e2e-optin.log
+    check_contains "VNC is kept as a fallback" "Keeping VNC installed as a fallback" $WORK/lfa-e2e-optin.log
+    check_not_contains "no old hard refusal" "Termux:X11 requires Android 8 (SDK 26) or newer." $WORK/lfa-e2e-optin.log
+    if [ "$_rc" = "0" ]; then
+        ok "explicit X11 opt-in attempted"
+        check_contains "X11 try was saved" 'SERVER="x11"' "$(conf_for "$INSTANCE")"
+    else
+        ok "failed X11 opt-in reported an error"
+        check_contains "failed X11 keeps VNC" 'SERVER="vnc"' "$(conf_for "$INSTANCE")"
+    fi
+    "${LFA[@]}" switch vnc -i "$INSTANCE" --no-start >$WORK/lfa-e2e-optin-restore.log 2>&1
+    check_contains "VNC restore returns to VNC" 'SERVER="vnc"' "$(conf_for "$INSTANCE")"
 }
 
 test_switch() {
@@ -224,8 +231,8 @@ test_switch() {
     check_contains "both backend installed" 'SERVER="both"' "$(conf_for "$INSTANCE")"
     start_vnc
     stop_desktop
-    # The scenario is only generated for SDK >= 26, because Both itself is
-    # refused on older devices.
+    # The switch scenario is only generated for SDK >= 26; older devices use
+    # the legacy scenario for the warning and explicit X11 opt-in/fallback.
     start_x11
     stop_desktop
     "${LFA[@]}" switch vnc -i "$INSTANCE" --remove-old >$WORK/lfa-e2e-switch-vnc.log 2>&1
@@ -292,13 +299,6 @@ main() {
         ok "running over SSH"
     fi
 
-    if [ "$DESKTOP" != "none" ] && [ "$SDK" -gt 0 ] && [ "$SDK" -lt 26 ] && { [ "$BACKEND" = "x11" ] || [ "$BACKEND" = "both" ]; }; then
-        say "Unsupported combination: SDK $SDK with backend $BACKEND"
-        bad "the harness was asked for X11 on a device that cannot run it"
-        printf '\nPASS=%s FAIL=%s\n' "$PASS" "$FAIL"
-        return 1
-    fi
-
     if [ "${LFA_E2E_SKIP_INSTALL:-0}" != "1" ]; then
         run_install || true
     fi
@@ -315,9 +315,9 @@ main() {
     if [ "$DESKTOP" != "none" ]; then
         case "$SCENARIO" in
             legacy)
-                test_legacy_refusal
-                # The refusal path is only half the story: prove the VNC
-                # desktop it keeps still starts on the legacy device.
+                test_legacy_optin
+                # The opt-in/fallback path is only half the story: prove the
+                # VNC desktop it keeps still starts on the legacy device.
                 start_vnc
                 stop_desktop
                 [ "$LEAVE_RUNNING" = "1" ] && start_vnc

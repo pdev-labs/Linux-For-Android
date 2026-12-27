@@ -402,10 +402,13 @@ Two cutoffs are tracked separately because they moved at different times:
 | `IS_LEGACY` | SDK < 24 | archived Termux repos, proot-distro v4.2.0 source install, Alpine/Debian bullseye recommendations |
 | `X11_SUPPORTED` | SDK >= 26 (or SDK 0 for non-Android shells) | Termux:X11, Both, GNOME, VirGL expectations |
 
-Android 7.0/7.1 (SDK 24/25) has modern Termux packages but no Termux:X11.
-Installer defaults, `lfa install`, `lfa switch`, `lfa autostart`, menu 14,
-quick setup, and the generated `start-linux` all consult `X11_SUPPORTED`, so
-the two paths cannot disagree.
+Android 7.0/7.1 (SDK 24/25) has modern Termux packages but no supported
+Termux:X11. On Android < 8, installer defaults, `lfa install`, `lfa switch`,
+`lfa autostart`, menu 14, quick setup, and the generated `start-linux` all
+consult `X11_SUPPORTED`: they warn once with recommendations and pick VNC and
+software rendering by default, while explicit experimental choices proceed
+(interactive setup confirms first) and keep VNC as a fallback. GNOME stays
+unavailable below SDK 26.
 
 ## Compatibility and Android bridge layers
 

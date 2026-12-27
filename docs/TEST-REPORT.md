@@ -1,6 +1,33 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=4310 FAIL=0`.
+> Current development suite: `PASS=4352 FAIL=0`.
+
+## Older Android warning and opt-in policy, 2026-12-27
+
+Android versions below 8 (SDK 26) now get one compatibility warning per run
+instead of repeated banners or hard refusals. It recommends Alpine Linux or
+Debian bullseye with VNC and software rendering on Android 5/6, and Debian or
+Ubuntu with VNC and software rendering on Android 7.0/7.1. Safe defaults stay
+selected, GNOME stays unavailable, and saved `SERVER="x11"`/`"both"` configs
+are no longer clamped.
+
+Interactive guided/classic setup still offers Termux:X11, Both, VirGL, and
+modern-glibc distros on Android 5/6, and menu 14 offers Termux:X11/Both, but
+selecting an experimental option shows a `Try anyway?` confirmation (default
+No). Explicit CLI choices
+(`lfa install --backend x11|both`, `lfa switch`, `lfa autostart`) print the
+warning once and proceed. `--remove-old` keeps VNC installed as a fallback on
+Android < 8, failed Termux:X11 package installs leave VNC/configuration intact,
+and the generated `start-linux` warns and attempts X11 instead of refusing up
+front, reporting the log path and `lfa switch vnc -i NAME` if the packages are
+missing.
+
+Host stub coverage was updated and extended in G, H, H2, I, N5, Y6, Y7 and new
+Y49 (warnings once, recommendations, guided experimental confirmations, VirGL
+and X11 package attempts, failed-install fallback, saved-config preservation,
+and start-linux warning/attempt). The Oppo A37fw and other physical Android 5/6
+hardware were not re-run for this policy change; the host suite is
+`PASS=4352 FAIL=0`.
 
 ## Round-4 Android 5.1.1 legacy simulation, 2026-12-26
 

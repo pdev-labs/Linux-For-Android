@@ -34,7 +34,7 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | `Multiple distributions found` / `Choose one with -i NAME` | [§3.10](#310-lfa-needs-an-instance-name) |
 | `start-linux opens the start menu` | [§3.11](#311-the-start-linux-change-notice) |
 | `Termux:X11 is still used by another installed distro` | [§3.9](#39-how-do-i-switch-between-termuxx11-and-vnc) |
-| `Termux:X11 requires Android 8 or newer` | [§3.9](#39-how-do-i-switch-between-termuxx11-and-vnc) |
+| `Older Android detected` / `Termux:X11` fails on Android 5/6/7 | [§4.0](#40-termuxx11-is-experimental-on-android-567) |
 | Black screen, `Unable to contact settings server` | [§3.3](#33-black-screen-or-unable-to-contact-settings-server) |
 | Desktop dies with `Gtk:ERROR ... Bail out!` | [§3.4](#34-desktop-dies-with-a-gtk-bail-out) |
 | `Non UTF-8 locale` or apps exit with status 8 | [§3.5](#35-non-utf-8-locale) |
@@ -613,8 +613,9 @@ opening Termux:X11 after the switch shows the desktop instead of a lone cross
 cursor.
 
 If only one backend was installed by an old version, menu 12 can add the other
-one without touching packages. On Android 5/6, X11 and Both are refused with
-an explanation; stay on VNC.
+one without touching packages. On Android 5/6/7, LFA warns once and recommends
+VNC, but X11 and Both can still be tried; VNC is kept as a fallback there even
+when `--remove-old` is requested.
 
 ### 3.9a Android storage shows an X, and chmod fails
 
@@ -776,31 +777,32 @@ is stored in `~/.config/linux-for-android/preferences.conf`.
 
 ## 4. Display and input
 
-### 4.0 X11 is refused on Android 7.0/7.1
+### 4.0 Termux:X11 is experimental on Android 5/6/7
 
-Symptom: on a device reporting Android SDK 24 or 25, `lfa install --backend
-x11`, `lfa switch x11`, `lfa autostart x11`, or menu 14 says:
+Symptom: on a device reporting Android SDK below 26, LFA prints one notice
+recommending VNC (and, on Android 5/6, Alpine or Debian bullseye with software
+rendering). If you explicitly try `lfa install --backend x11`, `lfa switch
+x11`, `lfa autostart x11`, menu 14, or X11/Both in guided setup, LFA confirms
+in interactive setup and then attempts it anyway. If Termux:X11 is missing or
+cannot start, the log ends with a package-install error or a start failure.
 
-```text
-Termux:X11 requires Android 8 (SDK 26) or newer.
-```
+Why: Termux packages work on Android 7, but Termux:X11 and GNOME need Android
+8 (SDK 26) and usually fail below that. LFA tracks the package cutoff (SDK <
+24 is legacy) separately from the X11 cutoff (SDK >= 26), warns once per run,
+and keeps VNC as the default and as a fallback. GNOME remains unavailable.
 
-Why: Termux packages work on Android 7, but Termux:X11 and GNOME do not. LFA
-tracks the package cutoff (SDK < 24 is legacy) separately from the X11 cutoff
-(SDK >= 26). This is not a bug and there is no setting that makes X11 work on
-Android 7.
-
-Fix: use VNC. The installer already selects it automatically on these
-devices:
+Fix: stay on VNC (recommended):
 
 ```bash
 lfa switch vnc -i <instance>
 lfa start -i <instance> --vnc
 ```
 
-If a config was copied from another device and says `SERVER="x11"`,
-`start-linux` refuses with the same message instead of trying to install an
-unusable package. Edit the config or run `lfa switch vnc -i <instance>`.
+If X11 packages failed to install, `--remove-old` did not delete VNC; the
+instance still has VNC installed and the command above restores its config.
+If a config says `SERVER="x11"`, `start-linux` warns and attempts X11; if the
+packages cannot be installed it exits with the log path and the same switch
+command.
 
 ### Display profiles
 

@@ -5,7 +5,7 @@
 #   * entry modes: quick / guided / manager passthrough / saved replay /
 #     corrupt-config fallback / invalid input recovery
 #   * install matrix: debian CLI, alpine VNC, ubuntu X11, fedora MATE,
-#     legacy bullseye remap, legacy kali rejection, legacy glibc warning
+#     legacy bullseye remap, legacy kali/glibc opt-in warnings
 #   * questionnaire validation loops (bad distro/DE/user/software/instance)
 #   * generated artifacts: setup script syntax, placeholder substitution,
 #     launchers syntax, manager conf, setup.conf (0600), boot script
@@ -447,44 +447,53 @@ fresh_env
 export GETPROP_SDK=22 PD_V4=1 FREE_MB=1024
 printf '%s\n' 2 2 4 '' '' '' '' '' '' '' 1 'n' '' 'n' 'n' '' '' '13' \
 | bash "$REPO/install_linux.sh" > "$T/g.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: run g exit $rc"; }
-check "G legacy banner" 'LEGACY MODE' "$T/g.log"
+check "G legacy warning" 'Older Android detected (SDK 22, Android 5/6)' "$T/g.log"
+check "G legacy recommends Alpine/Debian" 'Recommended here: Alpine Linux or Debian bullseye with VNC' "$T/g.log"
+[ "$(grep -cF '[!] Older Android detected' "$T/g.log")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: G legacy warning appeared more than once"; }
 check "G bullseye notice" 'bullseye' "$T/g.log"
 check "G plugin deployed" 'bullseye' "$T/prefix/etc/proot-distro/bullseye.sh"
 grep -q "STUB-PD-INSTALL-OK" "$T/g.log" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: G install ran"; }
 unset GETPROP_SDK PD_V4 FREE_MB
 
-echo "===== H: legacy kali rejected, repick alpine ====="
+echo "===== H: legacy kali warns and can be declined, repick alpine ====="
 fresh_env
 export GETPROP_SDK=22 PD_V4=1 FREE_MB=1024
-printf '%s\n' 2 3 8 4 '' '' '' '' '' '' '' 1 'n' '' 'n' 'n' '' '' '13' \
+printf '%s\n' 2 3 n 8 4 '' '' '' '' '' '' '' 1 'n' '' 'n' 'n' '' '' '13' \
 | bash "$REPO/install_linux.sh" > "$T/h.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: run h exit $rc"; }
-check "H kali blocked" 'no legacy plugin' "$T/h.log"
+check "H kali warns" 'Kali on Android 5/6 (no legacy plugin) is experimental' "$T/h.log"
+check "H kali tries confirmation" 'Try anyway? It may fail on this device.' "$T/h.log"
+check "H repick after decline" 'Choose Linux Distribution' "$T/h.log"
 check "H completes" 'Installation complete!' "$T/h.log"
 unset GETPROP_SDK PD_V4 FREE_MB
 
 echo "===== H2: legacy alpine XFCE VNC (pinned branch, minimal set) ====="
 fresh_env
 export GETPROP_SDK=22 PD_V4=1 FREE_MB=1024
-printf '%s\n' 2 8 1 1 1 '' h2alpine h2user 123 123 UTC h2alpine 1 'n' '' 'n' 'n' '' '' '13' \
+printf '%s\n' 2 8 1 1 2 2 1 '' h2alpine h2user 123 123 UTC h2alpine 1 'n' '' 'n' 'n' '' '' '13' \
 | bash "$REPO/install_linux.sh" > "$T/h2.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: run h2 exit $rc"; }
 check "H2 completes" 'Installation complete!' "$T/h2.log"
-check "H2 vnc auto" 'display server auto-set to VNC' "$T/h2.log"
+check "H2 vnc recommended default" 'Choose Display Server (VNC recommended here)' "$T/h2.log"
+check "H2 vnc saved" 'SERVER="vnc"' "$T/home/.config/linux-for-android/setup.conf"
+check "H2 virgl safe default" 'NEED_VIRGL="0"' "$T/home/.config/linux-for-android/setup.conf"
 H2S=$(setup_sh_of)
 check "H2 alpine pinned" 's|/edge/|/v3.18/|g' "$H2S"
 check_absent "H2 legacy no GNOME option" 'GNOME (experimental)' "$T/h2.log"
-check_absent "H2 legacy hides Both" '3) Both' "$T/h2.log"
+check "H2 legacy offers Both experimental" '3) Both (experimental)' "$T/h2.log"
+check "H2 legacy offers X11 experimental" '1) Termux:X11 (experimental)' "$T/h2.log"
 check "H2 minimal xfce" 'xfce4-session xfwm4 xfce4-panel' "$H2S"
 H2ROOT="$T/prefix/var/lib/proot-distro/installed-rootfs/h2alpine"
 [ -s "$H2ROOT/usr/share/backgrounds/lfa-default.jpg" ] && cmp -s "$H2ROOT/usr/share/backgrounds/lfa-default.jpg" "$REPO/assets/wallpapers/alpine.jpg" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: H2 alpine wallpaper not staged"; }
 [ -f "$H2ROOT/home/h2user/.config/autostart/lfa-wallpaper.desktop" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: H2 wallpaper autostart missing"; }
 unset GETPROP_SDK PD_V4 FREE_MB
 
-echo "===== I: legacy ubuntu glibc warning ====="
+echo "===== I: legacy ubuntu glibc warning and opt-in ====="
 fresh_env
 export GETPROP_SDK=22 PD_V4=1 FREE_MB=1024
-printf '%s\n' 2 1 4 '' '' '' '' '' '' '' 1 'n' '' 'n' 'n' '' '' '' '13' \
+printf '%s\n' 2 1 y 4 '' '' '' '' '' '' '' 1 'n' '' 'n' 'n' '' '' '' '13' \
 | bash "$REPO/install_linux.sh" > "$T/i.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: run i exit $rc"; }
 check "I warning" 'modern glibc' "$T/i.log"
+check "I experimental confirmation" 'Ubuntu on Android 5/6 is experimental' "$T/i.log"
+[ "$(grep -cF '[!] Older Android detected' "$T/i.log")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: I legacy warning appeared more than once"; }
 check "I completes" 'Installation complete!' "$T/i.log"
 unset GETPROP_SDK PD_V4 FREE_MB
 
@@ -975,7 +984,7 @@ ln -s /etc/alternatives/vncserver "$N4ROOT/usr/bin/vncserver"
 printf '%s\n' 3 12 13 | bash "$REPO/install_linux.sh" > "$T/n4.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: run n4 exit $rc"; }
 check_absent "N4 no false tigervnc warning" 'missing components newer releases need' "$T/n4.log"
 
-echo "===== N5: legacy both config is clamped and persisted ====="
+echo "===== N5: legacy both config is preserved, not clamped ====="
 fresh_env
 export GETPROP_SDK=22 PD_V4=1 FREE_MB=1024
 N5ROOT="$T/prefix/var/lib/proot-distro/installed-rootfs/legacyinst"
@@ -983,11 +992,12 @@ mkdir -p "$N5ROOT/etc" "$N5ROOT/var/lib/dpkg" "$N5ROOT/home/user" "$T/home/.conf
 printf 'DISTRO="alpine"\nDE="xfce4"\nSERVER="both"\nAUTOSTART_SERVER="x11"\nRESOLUTION="1280x720"\nUPDATE_CMD="apk update"\nUSER_NAME="user"\n' > "$N5ROOT/etc/termux-linux-manager.conf"
 printf 'x11\n' > "$T/home/.config/linux-for-android/last-server-legacyinst"
 printf '%s\n' 3 12 13 | bash "$REPO/install_linux.sh" > "$T/n5.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: run n5 exit $rc"; }
-check "N5 clamp message" 'cannot run Termux:X11' "$T/n5.log"
-check "N5 persisted vnc" 'SERVER="vnc"' "$N5ROOT/etc/termux-linux-manager.conf"
-check "N5 autostart vnc" 'AUTOSTART_SERVER="vnc"' "$N5ROOT/etc/termux-linux-manager.conf"
-check_absent "N5 cleared remembered choice" 'last-server-legacyinst' "$T/n5.log"
-[ ! -e "$T/home/.config/linux-for-android/last-server-legacyinst" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: N5 remembered choice file survived"; }
+check "N5 warning" 'Older Android detected (SDK 22, Android 5/6)' "$T/n5.log"
+check_absent "N5 no clamp message" 'clamping display server to VNC' "$T/n5.log"
+check_absent "N5 no cannot-run message" 'cannot run Termux:X11' "$T/n5.log"
+check "N5 kept both" 'SERVER="both"' "$N5ROOT/etc/termux-linux-manager.conf"
+check "N5 kept autostart" 'AUTOSTART_SERVER="x11"' "$N5ROOT/etc/termux-linux-manager.conf"
+[ -e "$T/home/.config/linux-for-android/last-server-legacyinst" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: N5 remembered choice file was removed"; }
 check_absent "N5 no X11 prompt" 'Enable Termux:X11 as a second backend' "$T/n5.log"
 unset GETPROP_SDK PD_V4 FREE_MB
 
@@ -1477,45 +1487,85 @@ check "Y5 no guessed backend" 'no default is remembered' "$T/y5-start.log"
 "$T/prefix/bin/start-linux" --desktop -i cliboth --server vnc < /dev/null > "$T/y5-wrong.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y5 wrong backend exit $rc"; }
 check "Y5 wrong backend refused" "Requested backend 'vnc' is not installed" "$T/y5-wrong.log"
 
-echo "===== Y6: Android 5/6 refuses X11 and explains how to restore VNC ====="
+echo "===== Y6: Android 5/6 warns once, recommends VNC/Alpine, and allows trying X11 ====="
 export GETPROP_SDK=22
 LEGROOT="$T/prefix/var/lib/proot-distro/installed-rootfs/legacygui"
 mkdir -p "$LEGROOT/etc" "$LEGROOT/usr" "$LEGROOT/home/user"
 printf 'DISTRO="alpine"\nDE="xfce4"\nSERVER="vnc"\nAUTOSTART_SERVER="vnc"\nUSER_NAME="user"\n' > "$LEGROOT/etc/termux-linux-manager.conf"
-"$LFA" switch x11 -i legacygui --remove-old > "$T/y6-switch.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y6 legacy switch exit $rc"; }
-check "Y6 legacy refusal" 'Termux:X11 requires Android 8 (SDK 26) or newer' "$T/y6-switch.log"
-check "Y6 legacy keeps vnc" 'Nothing was changed' "$T/y6-switch.log"
-check "Y6 legacy removal warning" '--remove-old was ignored on purpose' "$T/y6-switch.log"
-check "Y6 legacy restore command" 'lfa switch vnc -i legacygui' "$T/y6-switch.log"
-check "Y6 legacy conf kept" 'SERVER="vnc"' "$LEGROOT/etc/termux-linux-manager.conf"
-"$LFA" install --distro alpine --desktop xfce4 --backend both -i legacynew > "$T/y6-install.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y6 legacy install exit $rc"; }
-check "Y6 legacy install refusal" 'Use --backend vnc' "$T/y6-install.log"
+# A failed X11 package install must leave the VNC config and packages intact.
+mkdir -p "$T/y6bin"
+cat > "$T/y6bin/pkg" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >> "${Y6_PKG_LOG:-/dev/null}"
+case "$*" in
+    *termux-x11*|*x11-repo*) exit 1 ;;
+esac
+exit 0
+EOF
+chmod +x "$T/y6bin/pkg"
+PATH="$T/y6bin:$PATH" Y6_PKG_LOG="$T/y6-pkg-fail.log" \
+    "$LFA" switch x11 -i legacygui --remove-old > "$T/y6-switch-fail.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y6 failed legacy switch exit $rc"; }
+check "Y6 legacy warning" 'Older Android detected (SDK 22, Android 5/6)' "$T/y6-switch-fail.log"
+check "Y6 legacy recommendation" 'Alpine Linux or Debian bullseye with VNC and software rendering' "$T/y6-switch-fail.log"
+[ "$(grep -cF '[!] Older Android detected' "$T/y6-switch-fail.log")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y6 warning appeared more than once"; }
+[ "$(grep -cF 'install -y x11-repo' "$T/y6-pkg-fail.log")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y6 did not try x11-repo"; }
+check "Y6 failed switch keeps vnc" 'SERVER="vnc"' "$LEGROOT/etc/termux-linux-manager.conf"
+check "Y6 failed switch keeps vnc packages" 'Keeping VNC installed as a fallback' "$T/y6-switch-fail.log"
+check_absent "Y6 failed switch removed vnc packages" 'apt-get remove' "$T/y6-switch-fail.log"
+# Success path with the normal stub pkg: explicit try proceeds, warning once.
+"$LFA" switch x11 -i legacygui --remove-old > "$T/y6-switch.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y6 legacy switch exit $rc"; }
+check "Y6 legacy try succeeds" 'legacygui now uses x11' "$T/y6-switch.log"
+check "Y6 legacy removes old ignored" '--remove-old was ignored on purpose' "$T/y6-switch.log"
+[ "$(grep -cF '[!] Older Android detected' "$T/y6-switch.log")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y6 successful switch warning appeared more than once"; }
+check "Y6 legacy conf switched" 'SERVER="x11"' "$LEGROOT/etc/termux-linux-manager.conf"
+# Explicit CLI install both also proceeds (no refusal) and warns once.
+"$LFA" install --distro alpine --desktop xfce4 --backend both -i legacynew > "$T/y6-install.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y6 legacy install exit $rc"; }
+check "Y6 legacy install warning" 'Older Android detected (SDK 22, Android 5/6)' "$T/y6-install.log"
+[ "$(grep -cF '[!] Older Android detected' "$T/y6-install.log")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y6 install warning appeared more than once"; }
+grep -q '^STUB-PD-INSTALL-OK:.*legacynew' "$T/y6-install.log" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y6 legacy install did not run"; }
+check "Y6 legacy install both saved" 'SERVER="both"' "$T/prefix/var/lib/proot-distro/installed-rootfs/legacynew/etc/termux-linux-manager.conf"
+# start-linux warns and attempts Termux:X11 instead of rejecting it up front.
+"$T/prefix/bin/start-linux" --desktop -i legacynew --server x11 --no-notice < /dev/null > "$T/y6-start.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y6 start-linux exit $rc"; }
+check "Y6 start warns old Android" 'Older Android detected (SDK 22)' "$T/y6-start.log"
+check "Y6 start tries X11" 'Termux:X11 is not installed yet - installing it now' "$T/y6-start.log"
+check "Y6 start recommends VNC" 'lfa switch vnc -i legacynew' "$T/y6-start.log"
+check_absent "Y6 start no old hard refusal" 'Termux:X11 requires Android 8 (SDK 26) or newer.' "$T/y6-start.log"
 unset GETPROP_SDK
 
-echo "===== Y7: Android 7.0/7.1 (SDK 24/25) is not modern for X11 ====="
+echo "===== Y7: Android 7.0/7.1 (SDK 24/25) warns once and allows explicit tries ====="
 fresh_env
 export GETPROP_SDK=24
 printf '%s\n' 1 '' 13 | bash "$REPO/install_linux.sh" > "$T/y7-quick.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y7 quick exit $rc"; }
 check "Y7 quick setup selects VNC" 'SERVER="vnc"' "$T/home/.config/linux-for-android/setup.conf"
-check "Y7 banner names X11" 'X11 UNAVAILABLE: Android 7.0/7.1' "$T/y7-quick.log"
-"$LFA" install --distro ubuntu --desktop xfce4 --backend x11 -i api24x > "$T/y7-x11.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y7 install x11 exit $rc"; }
-check "Y7 install x11 refusal" 'Termux:X11 requires Android 8 (SDK 26) or newer' "$T/y7-x11.log"
-check "Y7 install x11 reports sdk" 'this device reports SDK 24' "$T/y7-x11.log"
+check "Y7 quick setup software rendering" 'NEED_VIRGL="0"' "$T/home/.config/linux-for-android/setup.conf"
+check "Y7 banner warns once" 'Older Android detected (SDK 24, Android 7.0/7.1)' "$T/y7-quick.log"
+check "Y7 banner recommendation" 'Recommended here: Debian/Ubuntu with VNC and software rendering' "$T/y7-quick.log"
+check_absent "Y7 no legacy repo mode at 24/25" 'LEGACY MODE' "$T/y7-quick.log"
+"$LFA" install --distro ubuntu --desktop xfce4 --backend x11 -i api24x > "$T/y7-x11.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y7 install x11 exit $rc"; }
+check "Y7 install x11 warns" 'Older Android detected (SDK 24, Android 7.0/7.1)' "$T/y7-x11.log"
+check "Y7 install x11 proceeds" 'Installation complete!' "$T/y7-x11.log"
+check "Y7 install x11 backend saved" 'SERVER="x11"' "$T/prefix/var/lib/proot-distro/installed-rootfs/api24x/etc/termux-linux-manager.conf"
 "$LFA" install --distro ubuntu --desktop xfce4 --backend vnc -i api24v > "$T/y7-vnc.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y7 install vnc exit $rc"; }
 Y7ROOT="$T/prefix/var/lib/proot-distro/installed-rootfs/api24v"
 check "Y7 vnc install backend" 'SERVER="vnc"' "$Y7ROOT/etc/termux-linux-manager.conf"
-"$LFA" switch x11 -i api24v > "$T/y7-switch.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y7 switch x11 exit $rc"; }
-check "Y7 switch refusal" 'Termux:X11 requires Android 8 (SDK 26) or newer' "$T/y7-switch.log"
-check "Y7 switch keeps vnc" 'Nothing was changed' "$T/y7-switch.log"
-"$LFA" switch both -i api24v > "$T/y7-both.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y7 switch both exit $rc"; }
-check "Y7 both refusal" 'Termux:X11 requires Android 8 (SDK 26) or newer' "$T/y7-both.log"
+"$LFA" switch x11 -i api24v > "$T/y7-switch.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y7 switch x11 exit $rc"; }
+check "Y7 switch warns" 'Older Android detected (SDK 24, Android 7.0/7.1)' "$T/y7-switch.log"
+[ "$(grep -cF '[!] Older Android detected' "$T/y7-switch.log")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y7 switch warning appeared more than once"; }
+check "Y7 switch x11 saved" 'SERVER="x11"' "$Y7ROOT/etc/termux-linux-manager.conf"
+"$LFA" switch both -i api24v > "$T/y7-both.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y7 switch both exit $rc"; }
+check "Y7 switch both saved" 'SERVER="both"' "$Y7ROOT/etc/termux-linux-manager.conf"
 export GETPROP_SDK=25
-"$LFA" autostart x11 -i api24v > "$T/y7-auto.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y7 autostart x11 exit $rc"; }
-check "Y7 autostart refusal" 'Termux:X11 requires Android 8 (SDK 26) or newer' "$T/y7-auto.log"
+"$LFA" autostart x11 -i api24v > "$T/y7-auto.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y7 autostart x11 exit $rc"; }
+check "Y7 autostart warns" 'Older Android detected (SDK 25, Android 7.0/7.1)' "$T/y7-auto.log"
+check "Y7 autostart x11 saved" 'AUTOSTART_SERVER="x11"' "$Y7ROOT/etc/termux-linux-manager.conf"
 export GETPROP_SDK=26
 "$LFA" switch x11 -i api24v > "$T/y7-ok.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y7 SDK 26 switch exit $rc"; }
 check "Y7 SDK 26 accepts x11" 'SERVER="x11"' "$Y7ROOT/etc/termux-linux-manager.conf"
-check_absent "Y7 no legacy repo mode at 24/25" 'LEGACY MODE' "$T/y7-quick.log"
+check_absent "Y7 SDK 26 no old warning" 'Older Android detected' "$T/y7-ok.log"
 unset GETPROP_SDK
 
 echo "===== Y8: lfa compat and lfa android ====="
@@ -11865,6 +11915,24 @@ check "Y48 clear rootfs failure" "Could not install 'r48bad'" "$T/y48-fail.log"
 grep -q '^install bullseye' "$T/home/pd-calls.log" && { fail=$((fail+1)); echo "FAIL: Y48 failed call used wrong-alias fallback"; } || pass=$((pass+1))
 cp "$T/fakebin/proot-distro.base" "$T/fakebin/proot-distro"
 chmod +x "$T/fakebin/proot-distro"
+unset GETPROP_SDK PD_V4 FREE_MB
+
+echo "===== Y49: older Android guided setup can try X11 and VirGL with warnings ====="
+fresh_env
+export GETPROP_SDK=22 PD_V4=1 FREE_MB=1024
+printf '%s\n' 2 8 1 1 1 y 1 y '' optx11 '' '' '' UTC localhost 1 'n' '' 'n' 'n' '' '' '13' \
+| bash "$REPO/install_linux.sh" > "$T/y49.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y49 guided opt-in exit $rc"; }
+check "Y49 completes" 'Installation complete!' "$T/y49.log"
+check "Y49 warns old Android" 'Older Android detected (SDK 22, Android 5/6)' "$T/y49.log"
+[ "$(grep -cF '[!] Older Android detected' "$T/y49.log")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y49 warning appeared more than once"; }
+check "Y49 confirms X11" 'Termux:X11 is experimental on Android SDK 22' "$T/y49.log"
+check "Y49 confirms VirGL" 'VirGL is experimental on Android SDK 22' "$T/y49.log"
+check "Y49 X11 saved" 'SERVER="x11"' "$T/home/.config/linux-for-android/setup.conf"
+check "Y49 VirGL saved" 'NEED_VIRGL="1"' "$T/home/.config/linux-for-android/setup.conf"
+check "Y49 tries x11-repo" 'STUB-PKG: install -y x11-repo' "$T/y49.log"
+check "Y49 tries termux-x11" 'STUB-PKG: install -y termux-x11-nightly' "$T/y49.log"
+check "Y49 tries virglrenderer" 'STUB-PKG: install -y virglrenderer-android' "$T/y49.log"
 unset GETPROP_SDK PD_V4 FREE_MB
 
 echo "===== Z: documentation links ====="

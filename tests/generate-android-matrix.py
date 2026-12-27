@@ -10,8 +10,9 @@ The output is a GitHub Actions matrix object:
 
   {"include": [{"name": "...", "api": "33", ...}, ...]}
 
-Only combinations LFA claims to support are generated. Unsupported ones are
-tested by the `legacy` and refusal scenarios instead of being silently run.
+Only combinations LFA claims to support are generated. Older-Android
+combinations use the `legacy` scenario to verify the warning, safe defaults,
+explicit opt-in/fallback, and that VNC still starts.
 """
 
 from __future__ import annotations
@@ -37,7 +38,8 @@ DISTRO_DESKTOPS = {
     "alpine": ["xfce4", "mate"],
 }
 
-# Android 8+ can run Termux:X11. Older devices use VNC only.
+# Android 8+ supports Termux:X11. Older devices default to VNC and cover
+# experimental X11 opt-in/fallback through the legacy scenario.
 MODERN_BACKENDS = ["x11", "vnc", "both"]
 LEGACY_BACKENDS = ["vnc"]
 

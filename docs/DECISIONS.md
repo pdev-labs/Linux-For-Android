@@ -96,14 +96,20 @@ runs cover that (issue #39).
 
 ## D9: legacy support is a first-class path
 
-Decision: Android 5/6 gets `proot-distro` v4.2.0 from source, forced VNC, no
-VirGL, and Alpine or Debian bullseye recommendations.
+Decision: Android 5/6 gets `proot-distro` v4.2.0 from source, safe defaults of
+VNC with software rendering, Alpine or Debian bullseye recommendations, and
+one compatibility warning per run. Explicit X11/Both/VirGL or modern-glibc
+tries are allowed after the warning (interactive setup confirms first); GNOME
+is not offered.
 
 Why: modern glibc aborts on a 3.10 kernel at the first guest command. musl and
-glibc 2.31 do not. The alternative is telling those users no.
+glibc 2.31 do not. Safe defaults keep new users on proven choices, while an
+explicit try avoids pretending the device is a hard wall when a user wants to
+experiment. A failed attempt still leaves the VNC fallback available.
 
-Cost: a second code path in every package decision, and a frozen
-`proot-distro` release that will never get fixes.
+Cost: a second code path in every package decision, a frozen `proot-distro`
+release that will never get fixes, and display/GPU paths that must accept a
+user's experimental choice without silently swapping it away.
 
 ## D10: what is not attempted
 
@@ -133,7 +139,9 @@ another device. Reinstalling to switch was unnecessary.
 Cost: the package, password, xstartup, verification, and autostart paths all
 check for VNC rather than comparing `SERVER` to `vnc`. The two back ends still
 share display `:1` and port `5901`, so they cannot run at the same time.
-Android 5/6 keeps VNC only because Termux:X11 requires Android 8 or newer.
+On Android 5/6/7, VNC stays the recommended default because Termux:X11 needs
+Android 8 or newer; X11/Both remain opt-in experimental tries and keep VNC as
+a fallback.
 
 ## D12: a unified `lfa` command, a `linux` shortcut, and explicit removal
 
@@ -152,9 +160,9 @@ xstartup.
 
 Cost: `lfa` needs a private runtime copy rather than calling the clone, so an
 upgrade has one more directory to refresh. The shared-X11 guard has to inspect
-every installed config before removing a host package. Android 5/6 needs an
-extra refusal path with a recovery instruction instead of a generic "not
-supported" message.
+every installed config before removing a host package. Android < 8 needs one
+compatibility warning, opt-in confirmation, and fallback handling instead of a
+generic "not supported" message or silent clamp.
 
 The `linux` wrapper is a real script in `$PREFIX/bin`, not a shell alias. That
 is deliberate: aliases do not exist in widgets, SSH commands, `nohup`, or
@@ -165,22 +173,25 @@ interactive classic runs only. It can be hidden for one run with
 `--no-notice` or `LFA_NO_NOTICE=1`, and permanently with `lfa notice off`.
 The preference is stored outside the guest so it survives distro reinstalls.
 
-## D13: Android 7 is not "legacy", but it still has no X11
+## D13: Android 7 is not "legacy", but it still has no supported X11
 
 Decision: keep two independent Android cutoffs. `IS_LEGACY` means SDK < 24
-(archived Termux repositories). `X11_SUPPORTED` means SDK >= 26 (Termux:X11,
-Both, and GNOME). SDK 24/25 gets modern packages and VNC only.
+(archived Termux repositories). `X11_SUPPORTED` means SDK >= 26 (supported
+Termux:X11, Both, and GNOME). SDK 24/25 gets modern packages, one warning,
+recommended VNC/software defaults, and opt-in experimental X11/Both/VirGL
+tries; saved configs are never silently clamped.
 
 Why: the old single `IS_LEGACY` flag answered two different questions. Android
 7.0/7.1 has working modern Termux packages, so treating it as legacy would
 force obsolete repos and the proot-distro source path for no reason. But
 Termux:X11 genuinely needs Android 8, so treating it as fully modern offered a
-desktop that could never start. Two flags describe the two realities.
+desktop that could never start. Two flags describe the two realities while
+still letting an explicit user choice be tried.
 
-Cost: six call sites had to change (installer defaults, guided server choice,
-configured-setup clamp, `lfa install`, `lfa switch`, `lfa autostart`, menu 14,
-and the generated launcher). The CI includes API 24 and 25 boundary scenarios
-so the two flags cannot drift back together.
+Cost: call sites had to change (installer defaults, guided server choice,
+compatibility warning/confirmation, `lfa install`, `lfa switch`,
+`lfa autostart`, menu 14, and the generated launcher). The CI includes API 24
+and 25 boundary scenarios so the two flags cannot drift back together.
 
 ## D14: `lfa compat` and `lfa android` are separate commands
 

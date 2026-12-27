@@ -74,17 +74,22 @@ These may start, or may work on some distros, but LFA does not promise them.
 | Item | Android 5/6 (SDK < 24) | Android 7.0/7.1 (SDK 24/25) |
 |---|---|---|
 | Termux packages | frozen/archived repositories; `proot-distro` may need the source fallback | modern packages |
-| Ubuntu, Fedora, openSUSE, Void, Arch | modern glibc usually fails on the 3.10 kernel. Debian maps to bullseye; Alpine works. | generally usable |
-| Kali | no legacy proot-distro plugin | usable |
-| Termux:X11 | unavailable | **unavailable** (needs SDK 26) |
-| Both backend | unavailable | **unavailable** |
+| Ubuntu, Fedora, openSUSE, Void, Arch | modern glibc usually fails on the 3.10 kernel. Debian maps to bullseye; Alpine works. An explicit try is allowed after the warning (interactive setup confirms). | generally usable |
+| Kali | no legacy proot-distro plugin (an explicit try is still allowed) | usable |
+| Termux:X11 | experimental try only; needs SDK 26 and usually fails | **experimental try only** (needs SDK 26) |
+| Both backend | experimental try, with VNC kept as fallback | **experimental try**, with VNC kept as fallback |
 | GNOME | unavailable | **unavailable** |
-| VirGL / hardware acceleration | unavailable | may work, but not promised |
+| VirGL / hardware acceleration | experimental try; the package is usually missing | may work, but not promised |
 | Modern Electron apps and browsers | not guaranteed; old glibc and CPU limits | likely, subject to distro packages |
 
-Android 7.0/7.1 is a real gap that older LFA versions missed: it is **not**
-"legacy" for Termux packages, but it **is** too old for Termux:X11. LFA now
-tracks those two cutoffs separately and automatically selects VNC.
+Android 5/6/7 gets one compatibility warning per run with recommendations:
+use Alpine or Debian bullseye on Android 5/6, use VNC, and keep software
+rendering. The safe defaults are selected automatically, and explicit
+X11/Both/VirGL or modern-glibc tries are allowed after the warning (interactive
+setup asks `Try anyway?`). A failed X11 package install keeps VNC available.
+GNOME remains hidden because it depends on X11 and is very likely to fail.
+Android 7.0/7.1 is **not** "legacy" for Termux packages, but it **is** too old
+for Termux:X11; LFA tracks those two cutoffs separately.
 
 ## 32-bit ARM
 

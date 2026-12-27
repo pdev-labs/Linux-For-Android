@@ -131,10 +131,13 @@ Supported distributions:
 
 > Android 5/6 devices with a 3.10 kernel are detected automatically. The script
 > installs `proot-distro` v4.2.0 from source when the package is missing,
-> forces VNC instead of Termux:X11, and skips VirGL. Alpine (musl) and Debian
-> (auto-switches to bullseye, glibc 2.31) are verified working there. Modern
-> glibc distributions such as bookworm, Ubuntu mantic, and Fedora 39 cannot
-> execute on a 3.10 kernel.
+> warns once per run with recommendations (Alpine or Debian bullseye, VNC and
+> software rendering), and keeps those safe defaults. You can still try
+> Termux:X11/Both, VirGL, or another distro after the warning (interactive
+> setup confirms first), and a failed X11 install keeps VNC available.
+> Alpine (musl) and Debian (auto-switches to
+> bullseye, glibc 2.31) are verified working there. Modern glibc distributions
+> such as bookworm, Ubuntu mantic, and Fedora 39 usually fail on a 3.10 kernel.
 
 ## Verified on real hardware
 
@@ -156,10 +159,10 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Arch Linux ARM | Yes | Yes | | v1.7.0 |
 | Void Linux | Yes | Partial | X11 works; panel inconsistent over VNC | v1.7.0 |
 | Alpine Linux (edge) | Yes | Partial | desktop and wallpaper render; `xfce4-panel` does not start | v1.7.0 |
-| Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11 and Both hidden | v1.7.1 |
+| Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11/Both are experimental opt-in tries | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `4310` checks with 0 failures. The same suite runs on the
+> The test suite runs `4352` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -343,8 +346,9 @@ as experimental only.
   `installed-rootfs/` or `containers/<name>/rootfs`, understands v5 OCI image
   installs such as `alpine:latest`, and supports its `restore FILE` interface.
   Doctor, migration, backup and restore, and the launchers work on all layouts.
-- Android 5/6 devices are detected and get proot-distro v4.2.0 from source,
-  forced VNC, Alpine and Debian bullseye options, and workarounds for old
+- Older Android devices (SDK < 26) get one compatibility warning per run with
+  recommendations (Alpine or Debian bullseye on Android 5/6, VNC, software
+  rendering), safe defaults, opt-in experimental tries, and workarounds for old
   proot.
 - VirGL configures `virglrenderer-android` and passes 3D OpenGL rendering to
   the phone's GPU.
@@ -356,8 +360,10 @@ as experimental only.
 - `lfa switch <backend> --remove-old` removes the packages of the backend
   you are leaving. Termux:X11 is shared between distros, so the manager refuses to
   remove it while another installed distro still uses it unless `--force` is
-  given. Android 5/6 refuses X11 and Both switches and explains how to restore
-  VNC if its packages are ever removed by hand.
+  given. On Android 5/6/7 the compatibility warning recommends VNC, but
+  explicit X11/Both installation and switching still try after the warning;
+  VNC packages are kept as a fallback even when `--remove-old` is requested,
+  and the message shows `lfa switch vnc -i <instance>` if restoration is needed.
 - If a desktop was running, `lfa switch` restarts it on the new backend;
   `--no-start` leaves it stopped. A second `linux`/`start-linux` for the same
   instance is refused instead of starting a competing session, and
@@ -2090,9 +2096,11 @@ aarch64.
 
 > **Android 7.0/7.1 (SDK 24/25) is different from Android 5/6.** Termux
 > packages are modern, but Termux:X11 and GNOME still need Android 8 (SDK 26).
-> LFA now tracks the package cutoff and the X11 cutoff separately, selects VNC
-> automatically, and refuses X11/Both with an explanation. Android 5/6 still
-> uses the legacy package path described below.
+> LFA tracks the package cutoff and the X11 cutoff separately, warns once,
+> recommends VNC and software rendering, and keeps VNC as the default. Explicit
+> X11/Both/VirGL tries are allowed (with a confirmation in interactive setup);
+> GNOME stays hidden. Android 5/6 still uses the legacy package path described
+> below.
 
 ### 1. Install the right Termux
 
@@ -2103,18 +2111,24 @@ aarch64.
 
 ### 2. What the script handles automatically
 
-- Detects legacy devices with the `LEGACY MODE` banner and installs
-  proot-distro v4.2.0 from source when the package is missing or broken.
-- Forces VNC. Termux:X11 needs Android 8 or newer, and VirGL is unavailable.
-  The guided setup hides Termux:X11 and Both on these devices.
-- Skips GPU and audio backends gracefully when their packages do not exist.
+- Detects older Android with one compatibility warning per run that
+  recommends what works (Alpine or Debian bullseye, VNC, software rendering)
+  and installs proot-distro v4.2.0 from source when the package is missing or
+  broken.
+- Keeps VNC and software rendering as safe defaults. Guided setup still offers
+  Termux:X11, Both, and VirGL as **experimental** options; choosing one asks
+  `Try anyway?` and explicit CLI choices proceed after the warning. If the X11
+  packages cannot be installed, the install/switch falls back to VNC and keeps
+  VNC available. GNOME is not offered on Android 5/6/7.
+- Skips optional audio backends gracefully when their packages do not exist,
+  and a failed VirGL package install continues with software rendering.
 
 ### 3. Recommended choices in the wizard
 
 - Distro: Alpine (option 8, musl, about 35 MB) or Debian, which auto-switches
-  to bullseye on legacy devices. Do not pick Ubuntu, Fedora, Kali, Arch, or
-  Void here. Their modern glibc cannot execute on a 3.10 kernel; this was
-  verified as an instant failure at the first guest command. Kali has no legacy
+  to bullseye on legacy devices. Ubuntu, Fedora, Kali, Arch, and Void are still
+  available to try after a confirmation, but their modern glibc usually fails
+  on the 3.10 kernel at the first guest command; Kali also has no legacy
   plugin.
 - Desktop: None (CLI only) for 1 to 2 GB RAM phones. XFCE with VNC is also
   verified there, at 3m32s and 204 MB for Alpine 3.18, if you have headroom.
@@ -2244,12 +2258,14 @@ still has `SERVER="x11"` or `SERVER="both"`, the manager refuses to remove it
 and tells you which distro is using it. Use `--force` only when you mean to
 remove X11 for all of them.
 
-On Android 5/6, `lfa switch x11`, `lfa switch both`, and the equivalent
-installer options are refused with an explanation because Termux:X11 needs
-Android 8 or newer. `--remove-old` is ignored on those devices: removing VNC
-would leave the phone with no desktop. The message shows the exact command to
-restore VNC (`lfa switch vnc -i <instance>`), which reinstalls the server,
-password, and xstartup.
+On Android 5/6/7, `lfa switch x11`, `lfa switch both`, and the equivalent
+installer options warn once with recommendations and then try anyway because
+Termux:X11 needs Android 8 or newer. On the target instance, `--remove-old`
+keeps VNC installed as a fallback on those devices instead of leaving the
+phone with no desktop. If X11 installation fails, nothing is removed and the
+message shows `lfa switch vnc -i <instance>`, which restores the server,
+password, and xstartup. `start-linux` likewise warns and attempts X11 instead
+of refusing up front, and reports the real failure if Termux:X11 is missing.
 
 The same operation is available as menu 14, **Change Display Backend**.
 
@@ -2879,7 +2895,7 @@ plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=4310 FAIL=0
+./tests/test-all.sh   # expect: PASS=4352 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

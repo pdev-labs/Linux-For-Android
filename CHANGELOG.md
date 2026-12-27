@@ -321,6 +321,15 @@ tag names, define the order. See the table at the bottom.
   Lazy-ESP32, PlatformIO — see the bridged `/dev/ttyUSB0` and detect the real
   chip before flashing.
 
+### Changed
+
+- Older Android (SDK < 26) now gets one compatibility warning per run with
+  recommendations (Alpine/Debian bullseye on Android 5/6, VNC, software
+  rendering) instead of repeated banners or hard refusals. Safe defaults stay
+  selected, guided setup offers X11/Both/VirGL as experimental with a
+  `Try anyway?` confirmation, explicit CLI choices proceed, failed X11 installs
+  keep VNC available, and saved X11/Both configs are no longer clamped.
+
 ### Fixed
 
 - The camera preload no longer swallows zero-timeout `poll()`/`ppoll()` calls

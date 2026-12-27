@@ -55,8 +55,11 @@ outdated and missing the packages LFA needs.
 ## Which Android versions are supported?
 
 Android 5.1 (API 22) and newer. Android 16 (API 36) is verified. The
-Termux:X11 display backend needs Android 8.0 (API 26) or newer; Android 5/6/7
-uses VNC in a legacy mode. See the [verified hardware table](../README.md#verified-on-real-hardware).
+Termux:X11 display backend needs Android 8.0 (API 26) or newer. On Android
+5/6/7, LFA warns once, recommends VNC with software rendering (plus Alpine or
+Debian bullseye on Android 5/6), and keeps those safe defaults; you can still
+choose to try Termux:X11/Both, VirGL, or another distro after a confirmation.
+See the [verified hardware table](../README.md#verified-on-real-hardware).
 
 ## Which phones, tablets, and CPUs work?
 

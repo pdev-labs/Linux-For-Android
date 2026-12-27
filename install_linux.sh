@@ -590,30 +590,49 @@ detect_environment() {
     esac
 }
 
+# Show the Android-version compatibility notice once per process/run.
+# Old devices keep safe defaults (VNC, software rendering, Alpine/Debian
+# bullseye) but are allowed to try experimental choices explicitly.
+old_android_warning() {
+    [ "${ANDROID_SDK:-0}" -gt 0 ] && [ "${ANDROID_SDK:-0}" -lt 26 ] || return 0
+    [ "${LFA_OLD_ANDROID_WARNED:-0}" = "1" ] && return 0
+    LFA_OLD_ANDROID_WARNED=1
+    export LFA_OLD_ANDROID_WARNED
+    if [ "${IS_LEGACY:-0}" = "1" ]; then
+        {
+            echo ""
+            echo "[!] Older Android detected (SDK ${ANDROID_SDK}, Android 5/6)."
+            echo "    Recommended here: Alpine Linux or Debian bullseye with VNC and software rendering."
+            echo "    You can try Termux:X11/Both, VirGL, or modern glibc distros, but they may fail on this device."
+            echo "    GNOME is not offered on this Android version."
+            echo ""
+        } >&2
+    else
+        {
+            echo ""
+            echo "[!] Older Android detected (SDK ${ANDROID_SDK}, Android 7.0/7.1)."
+            echo "    Recommended here: Debian/Ubuntu with VNC and software rendering."
+            echo "    You can try Termux:X11/Both or VirGL, but they need Android 8+ and may fail on this device."
+            echo "    GNOME is not offered on this Android version."
+            echo ""
+        } >&2
+    fi
+}
+
+# Ask before an explicitly selected experimental option in interactive setup.
+# Returns 0 to try it, 1 to keep the safe default.
+old_android_try() {  # $1 = short option description
+    local _what="${1:-This option}"
+    [ "${ANDROID_SDK:-0}" -gt 0 ] && [ "${ANDROID_SDK:-0}" -lt 26 ] || return 0
+    old_android_warning
+    echo "[!] $_what is experimental on Android SDK ${ANDROID_SDK:-unknown} and may fail." >&2
+    ui_confirm "Try anyway? It may fail on this device." n
+}
+
 print_device_info() {
     detect_environment
     echo "[*] Device detected: arch=$ARCH | android_sdk=$ANDROID_SDK | legacy=$IS_LEGACY"
-    if [ "$IS_LEGACY" = "1" ]; then
-        echo "----------------------------------------------------------------"
-        echo " LEGACY MODE: Android 5/6 detected (SDK $ANDROID_SDK)."
-        echo " - Termux:X11 and VirGL GPU acceleration are NOT available."
-        echo "   VNC (software rendering) will be used automatically."
-        echo " - 'proot-distro' package may be missing. The script will"
-        echo "   try to install it from source (pure bash + proot)."
-        echo " - STRONGLY recommended: Alpine Linux (musl, option 8)."
-        echo "   glibc distros (Ubuntu/Debian/Fedora/...) fail on the"
-        echo "   3.10 kernel at the first guest command (verified)."
-        echo "   32-bit ARM note: Alpine/Ubuntu/Debian/Kali have arm builds;"
-        echo "   Fedora / openSUSE / Void / Arch may lack 32-bit images."
-        echo "----------------------------------------------------------------"
-    elif [ "$X11_SUPPORTED" != "1" ]; then
-        echo "----------------------------------------------------------------"
-        echo " X11 UNAVAILABLE: Android 7.0/7.1 detected (SDK $ANDROID_SDK)."
-        echo " - Termux packages are modern, so the normal install path is used."
-        echo " - Termux:X11 and GNOME require Android 8 (SDK 26) or newer."
-        echo "   VNC (software rendering) will be used automatically."
-        echo "----------------------------------------------------------------"
-    fi
+    old_android_warning
 }
 
 # Install proot-distro from GitHub when 'pkg install proot-distro'
@@ -775,12 +794,11 @@ ensure_dependencies() {
         }
     fi
 
-    # virglrenderer-android = optional GPU accel, Android 7+ only.
-    # Missing on Android 5 -> silently skip, VNC will be used.
+    # virglrenderer-android = optional GPU accel. Missing on Android 5
+    # repos: if the user explicitly opted in, try it and continue
+    # without GPU acceleration if the package is unavailable.
     # NEED_VIRGL (from guided setup) can disable it on modern devices too.
-    if [ "$IS_LEGACY" = "1" ]; then
-        echo "[*] Skipping virglrenderer-android (not available on Android 5/6)."
-    elif [ "${NEED_VIRGL:-1}" = "1" ]; then
+    if [ "${NEED_VIRGL:-1}" = "1" ]; then
         if command -v virgl_test_server_android >/dev/null 2>&1; then
             echo "[*] VirGL is already installed."
         else
@@ -792,9 +810,7 @@ ensure_dependencies() {
     fi
 
     if [ "$NEED_X11" = "1" ]; then
-        if ! x11_supported; then
-            echo "[!] Termux:X11 requires Android 8+ (SDK 26). Cannot install on this device."
-        elif command -v termux-x11 >/dev/null 2>&1; then
+        if command -v termux-x11 >/dev/null 2>&1; then
             echo "[*] Termux:X11 is already installed."
         else
             echo "[*] Installing Termux:X11 backend..."
@@ -1001,15 +1017,28 @@ ask_desktop_environment() {   # $1 = suggestion label, $2 = default index
 
 ask_display_server() {        # $1 = default index (1=x11, 2=vnc)
     local _def="${1:-1}"
-    ui_select "Choose Display Server" "$_def" \
-        "1|Termux:X11|hardware acceleration, faster, smoother" \
-        "2|VNC|software rendering, works everywhere, slower" \
-        "3|Both|install both; choose one each time you start" || return 1
+    if ! x11_supported; then
+        ui_select "Choose Display Server (VNC recommended here)" "$_def" \
+            "1|Termux:X11 (experimental)|may fail; needs Android 8+" \
+            "2|VNC|software rendering, works here; recommended" \
+            "3|Both (experimental)|install VNC and try X11 too" || return 1
+    else
+        ui_select "Choose Display Server" "$_def" \
+            "1|Termux:X11|hardware acceleration, faster, smoother" \
+            "2|VNC|software rendering, works everywhere, slower" \
+            "3|Both|install both; choose one each time you start" || return 1
+    fi
     case "$UI_SELECTED" in
         1) SERVER="x11" ;;
         2) SERVER="vnc" ;;
         3) SERVER="both" ;;
     esac
+    if ! x11_supported && { [ "$SERVER" = "x11" ] || [ "$SERVER" = "both" ]; }; then
+        if ! old_android_try "Termux:X11"; then
+            echo "[*] Using VNC instead (recommended on this Android version)."
+            SERVER="vnc"
+        fi
+    fi
     if [ "$DE" = "gnome" ] && { [ "$SERVER" = "x11" ] || [ "$SERVER" = "both" ]; }; then
         echo "[!] GNOME over Termux:X11 is known to crash the app often."
         echo "    VNC is more stable for GNOME - Both keeps VNC available too."
@@ -1311,7 +1340,7 @@ setup_quick() {
     TIMEZONE="$(setup_guess_timezone)"
     HOSTNAME="localhost"
     PSTYLE="minimal"
-    if [ "$IS_LEGACY" = "1" ]; then NEED_VIRGL=0; else NEED_VIRGL=1; fi
+    if [ "$IS_LEGACY" = "1" ] || ! x11_supported; then NEED_VIRGL=0; else NEED_VIRGL=1; fi
     AUTOSTART_SERVER="$SERVER"
     DO_AUTOSTART=0
     STORAGE_ANDROID=1
@@ -1348,16 +1377,25 @@ setup_guided() {
             return
         fi
         case "$UI_SELECTED" in
-            1) DISTRO="ubuntu"; break ;;
+            1)
+                if [ "$IS_LEGACY" = "1" ] && ! old_android_try "Ubuntu on Android 5/6"; then continue; fi
+                DISTRO="ubuntu"; break ;;
             2) DISTRO="debian"; break ;;
-            3) if [ "$IS_LEGACY" = "1" ]; then
-                   ui_err "Kali has no legacy plugin (Android 5/6). Pick Debian (bullseye) or Alpine."
-                   continue
-               else DISTRO="kali"; break; fi ;;
-            4) DISTRO="fedora"; break ;;
-            5) DISTRO="opensuse"; break ;;
-            6) DISTRO="void"; break ;;
-            7) DISTRO="archlinux"; break ;;
+            3)
+                if [ "$IS_LEGACY" = "1" ] && ! old_android_try "Kali on Android 5/6 (no legacy plugin)"; then continue; fi
+                DISTRO="kali"; break ;;
+            4)
+                if [ "$IS_LEGACY" = "1" ] && ! old_android_try "Fedora on Android 5/6"; then continue; fi
+                DISTRO="fedora"; break ;;
+            5)
+                if [ "$IS_LEGACY" = "1" ] && ! old_android_try "openSUSE on Android 5/6"; then continue; fi
+                DISTRO="opensuse"; break ;;
+            6)
+                if [ "$IS_LEGACY" = "1" ] && ! old_android_try "Void Linux on Android 5/6"; then continue; fi
+                DISTRO="void"; break ;;
+            7)
+                if [ "$IS_LEGACY" = "1" ] && ! old_android_try "Arch Linux on Android 5/6"; then continue; fi
+                DISTRO="archlinux"; break ;;
             8) DISTRO="alpine"; break ;;
             9) DISTRO="custom"; break ;;
         esac
@@ -1420,16 +1458,26 @@ setup_guided() {
     NEED_VIRGL=0
     AUTOSTART_SERVER=""
     if [ "$DE" != "none" ]; then
-        if [ "$IS_LEGACY" = "1" ]; then
-            echo "[*] Legacy Android: display server auto-set to VNC, HW acceleration off."
-            SERVER="vnc"
-        else
-            local _srvdef=1
-            [ "$DE" = "gnome" ] && _srvdef=2
-            if ! ask_display_server "$_srvdef"; then
+        local _srvdef=1
+        if ! x11_supported; then _srvdef=2; fi
+        [ "$DE" = "gnome" ] && _srvdef=2
+        if ! ask_display_server "$_srvdef"; then
+            show_menu
+            return
+        fi
+        if ! x11_supported; then
+            if ! ui_select "Hardware acceleration (VirGL GPU passthrough)?" "2" \
+                "1|On (experimental)|may fail on this Android; software rendering is safer" \
+                "2|Off|recommended here - software rendering"; then
                 show_menu
                 return
             fi
+            case "$UI_SELECTED" in
+                1)
+                    if old_android_try "VirGL"; then NEED_VIRGL=1; else NEED_VIRGL=0; echo "[*] Using software rendering (recommended here)."; fi ;;
+                2) NEED_VIRGL=0 ;;
+            esac
+        else
             if ! ui_select "Hardware acceleration (VirGL GPU passthrough)?" "1" \
                 "1|On|recommended for X11" \
                 "2|Off|use if the screen is black or glitchy"; then
@@ -1609,7 +1657,10 @@ setup_load_saved() {
     : "${INSTANCE_NAME:=}" "${SETUP_USER:=user}"
     : "${SETUP_USER_B64:=cm9vdA==}" "${SETUP_ROOT_B64:=cm9vdA==}"
     : "${TIMEZONE:=UTC}" "${HOSTNAME:=localhost}" "${PSTYLE:=minimal}"
-    : "${NEED_VIRGL:=1}" "${DO_AUTOSTART:=0}" "${DO_STORAGE:=1}"
+    if [ -z "${NEED_VIRGL:-}" ]; then
+        if [ "$IS_LEGACY" = "1" ] || ! x11_supported; then NEED_VIRGL=0; else NEED_VIRGL=1; fi
+    fi
+    : "${DO_AUTOSTART:=0}" "${DO_STORAGE:=1}"
     if [ "${DO_STORAGE:-1}" = "0" ]; then
         : "${STORAGE_ANDROID:=0}" "${STORAGE_EXTERNAL:=0}"
     else
@@ -9108,9 +9159,9 @@ lfa_cli_install() {
     fi
     case "$_backend" in x11|vnc|both|none) ;; *) echo "Unknown backend: $_backend" >&2; return 2 ;; esac
     if ! x11_supported && { [ "$_backend" = "x11" ] || [ "$_backend" = "both" ]; }; then
-        echo "[!] Termux:X11 requires Android 8 (SDK 26) or newer; this device reports SDK ${ANDROID_SDK:-unknown}." >&2
-        echo "    Use --backend vnc." >&2
-        return 1
+        # Explicit CLI choice: warn once (from the run-level notice) and
+        # proceed; the install falls back to VNC if the packages fail.
+        old_android_warning
     fi
     if [ "$_backend" = "none" ] && [ "$_de" != "none" ]; then
         echo "[!] A GUI desktop needs --backend x11, vnc, or both." >&2
@@ -9133,9 +9184,12 @@ lfa_cli_install() {
     TIMEZONE="$_tz"; HOSTNAME="$_host"; PSTYLE="minimal"; COLOR_MODE="light"
     RESOLUTION="${LFA_RESOLUTION:-1280x720}"
     APP_CHOICES="$_software_choices"
-    # Respect an explicit NEED_VIRGL=0 (headless CI, emulators without a
-    # working host GPU). Legacy devices still force it off.
-    NEED_VIRGL="${NEED_VIRGL:-1}"; [ "$IS_LEGACY" = "1" ] && NEED_VIRGL=0
+    # Respect an explicit NEED_VIRGL setting (e.g. headless CI or an
+    # opt-in try on an older Android). Otherwise use the safe default:
+    # software rendering on Android < 8, VirGL on modern devices.
+    if [ -z "${NEED_VIRGL:-}" ]; then
+        if [ "$IS_LEGACY" = "1" ] || ! x11_supported; then NEED_VIRGL=0; else NEED_VIRGL=1; fi
+    fi
     [ "$_de" = "none" ] && NEED_VIRGL=0
     DO_AUTOSTART=0; AUTOSTART_SERVER="none"
     if [ -n "$_auto" ] && [ "$_auto" != "none" ]; then
@@ -9225,6 +9279,9 @@ lfa_cli() {
         ver) _cmd=version ;;
         desktop) _cmd=start ;;
     esac
+    # One advisory notice per run on Android < 8. It goes to stderr so
+    # machine-readable command output (list --json, features --json) stays clean.
+    old_android_warning
     case "$_cmd" in
         help|-h|--help) lfa_cli_usage ;;
         version|-V|--version)
@@ -9503,6 +9560,7 @@ lfa_run_cli() {
                 shift ;;
             --list)
                 detect_environment
+                old_android_warning
                 local _n
                 _n="$(pd_instances)"
                 if [ -z "$_n" ]; then
@@ -9514,6 +9572,7 @@ lfa_run_cli() {
                 exit 0 ;;
             --doctor)
                 detect_environment
+                old_android_warning
                 LFA_NONINTERACTIVE=1
                 repair_linux
                 exit $? ;;
@@ -9524,10 +9583,12 @@ lfa_run_cli() {
                     exit 2
                 fi
                 detect_environment
+                old_android_warning
                 lfa_diagnostics
                 exit $? ;;
             --yes|-y)
                 detect_environment
+                old_android_warning
                 LFA_NONINTERACTIVE=1
                 setup_quick
                 exit 0 ;;
@@ -9541,6 +9602,7 @@ lfa_run_cli() {
 
 setup_entry() {
     detect_environment
+    old_android_warning
     lfa_check_update
     if [ "$UI_TTY" = "1" ]; then
         UI_NOTE="$ARCH · Android SDK ${ANDROID_SDK:-0} · legacy=${IS_LEGACY:-0}"
@@ -10714,6 +10776,7 @@ write_boot_script() {  # $1 = instance, $2 = x11|vnc|none, $3 = ssh 0/1
 change_backend() {  # change_backend TARGET [flags]
     local _target="${1:-}"; shift || true
     local _remove_old=0 _force=0 _no_start=0 _was_running=0
+    old_android_warning
     [ -n "$_target" ] || { echo "Usage: switch x11|vnc|both" >&2; return 2; }
     case "$_target" in x11|vnc|both) ;; *) echo "Unknown backend: $_target" >&2; return 2 ;; esac
     while [ $# -gt 0 ]; do
@@ -10743,19 +10806,13 @@ change_backend() {  # change_backend TARGET [flags]
         return 1
     fi
     if ! x11_supported && { [ "$_target" = "x11" ] || [ "$_target" = "both" ]; }; then
-        echo "[!] Termux:X11 requires Android 8 (SDK 26) or newer." >&2
-        echo "    This device (Android SDK ${ANDROID_SDK:-unknown}) can only use VNC." >&2
-        echo "    Nothing was changed; the current VNC desktop keeps working." >&2
-        echo "    Stay on VNC with: lfa switch vnc -i $INSTANCE_NAME" >&2
-        if [ "$_remove_old" = "1" ]; then
-            echo "" >&2
-            echo "[!] --remove-old was ignored on purpose: deleting the VNC packages" >&2
-            echo "    would leave this device with no desktop at all." >&2
-            echo "    If VNC is ever removed by hand, restore it with:" >&2
-            echo "      lfa switch vnc -i $INSTANCE_NAME" >&2
-            echo "    That reinstalls the VNC server, password and xstartup." >&2
+        # Older Android: warn once, then let the user try. Keep VNC packages
+        # installed as a fallback even when --remove-old was requested.
+        if [ "$_remove_old" = "1" ] && { [ "$_old" = "vnc" ] || [ "$_old" = "both" ]; }; then
+            echo "[i] Keeping VNC installed as a fallback on Android SDK ${ANDROID_SDK:-unknown}."
+            echo "    --remove-old was ignored on purpose; VNC is the recommended backend here."
+            _remove_old=0
         fi
-        return 1
     fi
     if [ "$_target" = "$_old" ] && [ "$_remove_old" != "1" ]; then
         echo "[*] $INSTANCE_NAME already uses $_target."
@@ -10784,6 +10841,7 @@ change_backend() {  # change_backend TARGET [flags]
                 echo "[*] Installing Termux:X11 host packages..."
                 { pkg install -y x11-repo && pkg install -y termux-x11-nightly; } || {
                     echo "[!] Termux:X11 packages could not be installed; nothing was removed." >&2
+                    echo "    VNC is recommended on Android SDK ${ANDROID_SDK:-unknown}; keep it with: lfa switch vnc -i $INSTANCE_NAME" >&2
                     return 1
                 }
             fi
@@ -10882,31 +10940,43 @@ menu_change_backend() {
         show_menu
         return
     fi
-    if ! x11_supported; then
-        echo ""
-        echo "This device supports VNC only. Termux:X11 needs Android 8 (SDK 26)"
-        echo "or newer, so X11 and Both are not offered here."
-        echo "Current backend: $_cur (VNC)."
-        ui_pause
-        show_menu
-        return
-    fi
     local _def="1"
-    case "$_cur" in vnc) _def="2" ;; both) _def="3" ;; esac
-    if ! ui_select "Display backend for $INSTANCE_NAME (now: $_cur)" "$_def" \
-        "1|Termux:X11|hardware acceleration" \
-        "2|VNC|software rendering" \
-        "3|Both|install both; choose each start"; then
-        show_menu
-        return
+    if ! x11_supported; then
+        _def="2"
+        if ! ui_select "Display backend for $INSTANCE_NAME (now: $_cur)" "$_def" \
+            "1|Termux:X11 (experimental)|may fail; needs Android 8+" \
+            "2|VNC|recommended here; software rendering" \
+            "3|Both (experimental)|VNC stays available; try X11 too"; then
+            show_menu
+            return
+        fi
+    else
+        case "$_cur" in vnc) _def="2" ;; both) _def="3" ;; esac
+        if ! ui_select "Display backend for $INSTANCE_NAME (now: $_cur)" "$_def" \
+            "1|Termux:X11|hardware acceleration" \
+            "2|VNC|software rendering" \
+            "3|Both|install both; choose each start"; then
+            show_menu
+            return
+        fi
     fi
     case "$UI_SELECTED" in
         1) _target="x11" ;;
         2) _target="vnc" ;;
         3) _target="both" ;;
     esac
+    if ! x11_supported && { [ "$_target" = "x11" ] || [ "$_target" = "both" ]; }; then
+        if ! old_android_try "Termux:X11"; then
+            echo "[*] Keeping the current backend ($_cur)."
+            ui_pause
+            show_menu
+            return
+        fi
+    fi
     if [ "$_cur" != "$_target" ] && [ "$_target" != "both" ]; then
-        if ui_confirm "Remove the unused backend packages?" y; then
+        if ! x11_supported && { [ "$_target" = "x11" ]; }; then
+            _remove=""
+        elif ui_confirm "Remove the unused backend packages?" y; then
             _remove="--remove-old"
         fi
     fi
@@ -10917,6 +10987,7 @@ menu_change_backend() {
 
 set_autostart() {  # set_autostart x11|vnc|none [flags]
     local _srv="${1:-}"; shift || true
+    old_android_warning
     case "$_srv" in x11|vnc|none) ;; *) echo "Usage: autostart x11|vnc|none" >&2; return 2 ;; esac
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -10932,10 +11003,6 @@ set_autostart() {  # set_autostart x11|vnc|none [flags]
     if [ "${DE:-none}" = "none" ] && [ "$_srv" != "none" ]; then
         echo "[!] $INSTANCE_NAME has no desktop installed (CLI-only)." >&2
         echo "    Autostart needs a desktop; re-install with one first." >&2
-        return 1
-    fi
-    if [ "$_srv" = "x11" ] && ! x11_supported; then
-        echo "[!] Termux:X11 requires Android 8 (SDK 26) or newer; use VNC." >&2
         return 1
     fi
     if [ "$_srv" = "vnc" ] && [ "${SERVER:-none}" != "vnc" ] && [ "${SERVER:-none}" != "both" ]; then
@@ -11003,6 +11070,7 @@ UPGRADE
 # Option 12: bring a distro created by an older Linux-for-Android up to date
 # with the current installer's tweaks, without reinstalling it.
 upgrade_existing() {
+    old_android_warning
     require_proot_distro || return
     select_installed_instance
     if [ -z "$INSTANCE_NAME" ]; then return; fi
@@ -11073,65 +11141,50 @@ upgrade_existing() {
 
     # 2b. Offer the missing backend on an existing single-backend install.
     # Default is no, so an unattended migration never downloads packages.
-    local _LEGACY_CLAMPED=0
+    # A saved SERVER="x11"/"both" is never silently clamped on older Android.
+    local _added_backend=0
     if [ "$DE" != "none" ]; then
-        if [ "$IS_LEGACY" = "1" ] && [ "$SERVER" = "both" ]; then
-            echo "[*] Android 5/6 cannot run Termux:X11; keeping VNC only."
-            SERVER="vnc"
-            _LEGACY_CLAMPED=1
-        fi
         case "$SERVER" in
             x11)
                 if ! vnc_guest_ready "$ROOTFS"; then
                     if ui_confirm "Add VNC to $INSTANCE_NAME? It installs $(vnc_pkg_for_distro)." n; then
                         echo "[*] Installing VNC packages..."
                         if guest_install_pkgs "$(vnc_pkg_for_distro)" && enable_vnc_backend; then
-                            :
+                            _added_backend=1
                         else
                             echo "[!] VNC install failed; keeping Termux:X11 only."
                         fi
                     fi
                 elif ui_confirm "Enable VNC as a second backend for $INSTANCE_NAME?" n; then
-                    enable_vnc_backend || echo "[!] VNC setup failed; keeping Termux:X11 only."
+                    if enable_vnc_backend; then
+                        _added_backend=1
+                    else
+                        echo "[!] VNC setup failed; keeping Termux:X11 only."
+                    fi
                 fi
                 ;;
             vnc)
-                if [ "$IS_LEGACY" != "1" ] && ! command -v termux-x11 >/dev/null 2>&1; then
+                if ! command -v termux-x11 >/dev/null 2>&1; then
                     if ui_confirm "Add Termux:X11 to $INSTANCE_NAME? It installs the Termux X11 packages." n; then
                         echo "[*] Installing Termux:X11..."
                         if pkg install -y x11-repo && pkg install -y termux-x11-nightly; then
-                            SERVER="both"
+                            SERVER="both"; _added_backend=1
                         else
                             echo "[!] Termux:X11 install failed; keeping VNC only."
                         fi
                     fi
-                elif [ "$IS_LEGACY" != "1" ] && ui_confirm "Enable Termux:X11 as a second backend for $INSTANCE_NAME?" n; then
-                    SERVER="both"
+                elif ui_confirm "Enable Termux:X11 as a second backend for $INSTANCE_NAME?" n; then
+                    SERVER="both"; _added_backend=1
                 fi
                 ;;
         esac
-        if [ "$SERVER" = "both" ] && [ -f "$CONF" ]; then
+        if [ "$_added_backend" = "1" ] && [ "$SERVER" = "both" ] && [ -f "$CONF" ]; then
             if grep -q '^SERVER=' "$CONF"; then
                 sed -i 's/^SERVER=.*/SERVER="both"/' "$CONF"
             else
                 echo 'SERVER="both"' >> "$CONF"
             fi
             # A backend added later starts with no remembered default.
-            rm -f "$HOME/.config/linux-for-android/last-server-$INSTANCE_NAME" 2>/dev/null || true
-        fi
-        if [ "$_LEGACY_CLAMPED" = "1" ] && [ -f "$CONF" ]; then
-            # Persist the clamp: leaving SERVER="both" in the file would make
-            # start-linux show the unsupported X11 choice on the next boot.
-            if grep -q '^SERVER=' "$CONF"; then
-                sed -i 's/^SERVER=.*/SERVER="vnc"/' "$CONF"
-            else
-                echo 'SERVER="vnc"' >> "$CONF"
-            fi
-            if grep -q '^AUTOSTART_SERVER=' "$CONF"; then
-                sed -i 's/^AUTOSTART_SERVER=.*/AUTOSTART_SERVER="vnc"/' "$CONF"
-            else
-                echo 'AUTOSTART_SERVER="vnc"' >> "$CONF"
-            fi
             rm -f "$HOME/.config/linux-for-android/last-server-$INSTANCE_NAME" 2>/dev/null || true
         fi
         if [ -f "$CONF" ] && ! grep -q '^AUTOSTART_SERVER=' "$CONF"; then
@@ -12399,6 +12452,23 @@ if [ "$SERVER_MODE" = "both" ] && [ "$MODE" == "desktop" ]; then
     printf '%s\n' "$SERVER" > "$LAST_SERVER_FILE" 2>/dev/null || true
 fi
 
+# One advisory notice per run when starting a desktop on Android < 8.
+if [ "$MODE" = "desktop" ] && [ "${LFA_OLD_ANDROID_WARNED:-0}" != "1" ]; then
+    _lfa_sdk="$(getprop ro.build.version.sdk 2>/dev/null | tr -cd '0-9')"
+    if [ -n "$_lfa_sdk" ] && [ "$_lfa_sdk" -gt 0 ] && [ "$_lfa_sdk" -lt 26 ]; then
+        LFA_OLD_ANDROID_WARNED=1
+        export LFA_OLD_ANDROID_WARNED
+        if [ "$SERVER" = "x11" ] || [ "$SERVER" = "both" ]; then
+            echo "[!] Older Android detected (SDK $_lfa_sdk): Termux:X11 needs Android 8+ and may fail." >&2
+            echo "    Trying it as configured. Recommended here: VNC." >&2
+            echo "    Switch with: lfa switch vnc -i $DISTRO" >&2
+        else
+            echo "[!] Older Android detected (SDK $_lfa_sdk): recommended here is VNC with software rendering." >&2
+            echo "    You can try Termux:X11/Both or VirGL, but they may fail on this device." >&2
+        fi
+    fi
+fi
+
 LOGIN_INSTANCE="$DISTRO"
 LOGIN_ROOTFS="$(lfa_rootfs "$DISTRO")"
 if [ -n "$SCRATCH_MODE" ]; then
@@ -12474,20 +12544,13 @@ if command -v virgl_test_server_android >/dev/null 2>&1 && [ "${NEED_VIRGL:-1}" 
 elif [ "${NEED_VIRGL:-1}" != "1" ]; then
     echo "[*] Hardware acceleration disabled by setup choice."
 else
-    echo "[!] virgl_test_server_android not found, continuing with software rendering (expected on Android 5/6)."
+    echo "[!] virgl_test_server_android not found, continuing with software rendering."
 fi
 
 if [ "$SERVER" == "x11" ]; then
-    # Termux:X11 needs Android 8 (SDK 26). Configs copied from another
-    # device can still say x11 on Android 7.0/7.1; fail with a clear
-    # instruction instead of trying to install an unusable package.
-    _lfa_sdk="$(getprop ro.build.version.sdk 2>/dev/null | tr -cd '0-9')"
-    if [ -n "$_lfa_sdk" ] && [ "$_lfa_sdk" -gt 0 ] && [ "$_lfa_sdk" -lt 26 ]; then
-        echo "ERROR: Termux:X11 requires Android 8 (SDK 26) or newer." >&2
-        echo "This device reports SDK $_lfa_sdk. Start with VNC instead:" >&2
-        echo "  linux --vnc" >&2
-        exit 1
-    fi
+    # Termux:X11 needs Android 8 (SDK 26), but an explicit config is
+    # still attempted after the warning above. If the packages cannot be
+    # installed, report the failure and point back to VNC.
     # An install that chose VNC never pulled the X11 packages. Switching the
     # distro to X11 later (re-install / menu 12) used to dead-end here.
     if ! command -v termux-x11 >/dev/null 2>&1; then
@@ -12502,7 +12565,7 @@ if [ "$SERVER" == "x11" ]; then
         echo "Read the log:  tail -n 20 \"$PREFIX/tmp/lfa-x11-install.log\""
         echo "Common cause: the Termux mirror is mid-sync. Retry with:"
         echo "  pkg update && pkg install x11-repo && pkg install termux-x11-nightly"
-        echo "or switch this distro to VNC by re-running the installer."
+        echo "or switch this distro to VNC: lfa switch vnc -i $DISTRO"
         exit 1
     fi
     echo "Starting Termux:X11..."
@@ -13268,10 +13331,6 @@ install_linux() {
     PD_ALIAS="$DISTRO"
     if [ "${LFA_CUSTOM:-0}" = "1" ]; then
         PD_ALIAS=""
-        if [ "$IS_LEGACY" = "1" ]; then
-            echo "[!] Android 5/6 runs a 3.10 kernel; modern glibc userlands fail."
-            echo "    A musl rootfs (Alpine) is the safe choice on this device."
-        fi
     elif [ "$IS_LEGACY" = "1" ]; then
         case "$DISTRO" in
             alpine) ;;
@@ -13280,19 +13339,12 @@ install_linux() {
                 echo "[*] Legacy Android: Debian bookworm cannot run on the 3.10 kernel;"
                 echo "    installing Debian bullseye (oldstable) instead - same apt experience."
                 ;;
-            kali)
-                echo "ERROR: Kali has no plugin in legacy proot-distro (Android 5/6)."
-                echo "Please re-run and choose Debian (bullseye) or Alpine instead."
-                ui_pause
-                show_menu
-                return
-                ;;
             *)
-                echo "[!] Warning: $DISTRO uses modern glibc which fails on the"
-                echo "    Android 5/6 (3.10) kernel at the first guest command."
-                echo "    Debian (auto-switches to bullseye) or Alpine (option 8) work here."
-                if [ "$SETUP_ANSWERED" != "1" ]; then
-                    if ! ui_confirm "Continue anyway? ($DISTRO may fail on this kernel)" n; then
+                # Guided setup already confirmed experimental distros in the
+                # menu. The classic install wizard asks here; CLI choices
+                # proceed because they are explicit.
+                if [ "$SETUP_ANSWERED" != "1" ] && [ "${LFA_CUSTOM_UNKNOWN:-0}" != "1" ]; then
+                    if ! old_android_try "$DISTRO on Android 5/6 (modern glibc may fail)"; then
                         show_menu
                         return
                     fi
@@ -13328,21 +13380,36 @@ install_linux() {
     fi
 
     if [ "$DE" != "none" ] && [ "$SETUP_ANSWERED" != "1" ]; then
-        # Termux:X11 needs Android 8+ (SDK 26). This covers both legacy
-        # Android 5/6 and the SDK 24/25 gap where Termux is modern but X11 is not.
+        local _srvdef=1
+        if ! x11_supported; then _srvdef=2; fi
+        [ "$DE" = "gnome" ] && _srvdef=2
+        if ! ask_display_server "$_srvdef"; then
+            show_menu
+            return
+        fi
         if ! x11_supported; then
-            echo ""
-            echo "[*] Android SDK ${ANDROID_SDK:-unknown}: Termux:X11 unavailable -> using VNC."
-            SERVER="vnc"
-        else
-            local _srvdef=1
-            [ "$DE" = "gnome" ] && _srvdef=2
-            if ! ask_display_server "$_srvdef"; then
+            if ! ui_select "Hardware acceleration (VirGL GPU passthrough)?" "2" \
+                "1|On (experimental)|may fail on this Android; software rendering is safer" \
+                "2|Off|recommended here - software rendering"; then
                 show_menu
                 return
             fi
+            case "$UI_SELECTED" in
+                1) if old_android_try "VirGL"; then NEED_VIRGL=1; else NEED_VIRGL=0; fi ;;
+                2) NEED_VIRGL=0 ;;
+            esac
+        else
+            if ! ui_select "Hardware acceleration (VirGL GPU passthrough)?" "1" \
+                "1|On|recommended for X11" \
+                "2|Off|use if the screen is black or glitchy"; then
+                show_menu
+                return
+            fi
+            case "$UI_SELECTED" in
+                1) NEED_VIRGL=1 ;;
+                2) NEED_VIRGL=0 ;;
+            esac
         fi
-        
         if server_has_vnc; then
             if ! ui_select "Choose Display Resolution / UI Scaling" "1" \
                 "1|Auto / 720p|lightweight, recommended" \
@@ -13357,14 +13424,6 @@ install_linux() {
                 3) RESOLUTION="1440x1080" ;;
             esac
         fi
-    fi
-    # Safety clamp for answered setups replayed on hardware that cannot run
-    # Termux:X11 (Android 5/6 and the SDK 24/25 gap).
-    if ! x11_supported && [ "$DE" != "none" ] && { [ "$SERVER" = "x11" ] || [ "$SERVER" = "both" ]; }; then
-        echo "[*] Android SDK ${ANDROID_SDK:-unknown}: clamping display server to VNC."
-        SERVER="vnc"
-        AUTOSTART_SERVER="vnc"
-        [ -z "$RESOLUTION" ] && RESOLUTION="1280x720"
     fi
 
     # SOFTWARE SELECTOR

@@ -8,7 +8,7 @@ release does not depend on manual phone testing.
 
 | Tier | Workflow | Trigger | Scope | Approx. jobs |
 |---|---|---|---|---|
-| PR smoke | `android-e2e.yml` | PR touching the installer, launchers, tests or CI | CLI, VNC, X11, Both/switch, legacy refusal, software probe | 6 |
+| PR smoke | `android-e2e.yml` | PR touching the installer, launchers, tests or CI | CLI, VNC, X11, Both/switch, older-Android opt-in/fallback, software probe | 6 |
 | Weekly reduced | `android-matrix.yml` | Sunday 02:00 UTC | every distro, every desktop, Android version sweep, switch, software | ~23 |
 | Full matrix | `android-full.yml` | manual, sharded | every valid distro × desktop × backend × API level | ~674 |
 
@@ -23,9 +23,9 @@ python3 tests/generate-android-matrix.py --mode reduced --format json
 python3 tests/generate-android-matrix.py --mode full --shard 0 --total-shards 8 --format json
 ```
 
-Only combinations LFA claims to support are generated. Unsupported ones are
-covered by the `legacy` scenario, which verifies the refusal message instead
-of running a broken desktop.
+Only combinations LFA claims to support are generated. Older-Android
+combinations use the `legacy` scenario, which verifies the one-time warning,
+the safe VNC default, explicit X11 opt-in/fallback, and that VNC still starts.
 
 ## How a scenario works
 
@@ -110,7 +110,7 @@ returns 502/504.
   `xdpyinfo` inside the guest
 - Both install → start VNC → stop → start X11 → stop → switch to VNC with
   `--remove-old`
-- on SDK < 26: X11/Both refusal, unchanged config, and the VNC restore hint
+- on SDK < 26: one compatibility warning with recommendations, VNC defaults, and explicit X11/Both opt-in/fallback checks
 - compatibility shims: enable `systemctl`, verify the guest file, disable it
 - diagnostics bundle creation (when enabled)
 - optional software install and launch probes (`tests/software-probe.sh`)
