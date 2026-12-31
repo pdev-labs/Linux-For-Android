@@ -3,14 +3,14 @@
 Scratch sessions let you run a distribution without keeping the changes you
 make. LFA has two safe modes:
 
-- **home** (`start-linux --scratch`, `lfa scratch start --mode home`): copies
+- **home** (`lfa start --scratch`, `lfa scratch start --mode home`): copies
   the selected user's home into a temporary directory and binds it over that
   home inside the guest. System changes (for example packages installed with
   `apt`) still persist in the real rootfs; only home changes are discarded.
   This is the lighter mode because only home is copied, not the whole
   rootfs. Copy time and space still scale with the size of the guest home,
   so a multi-gigabyte home can take minutes to prepare.
-- **system** (`start-linux --scratch=system`,
+- **system** (`lfa start --scratch=system`,
   `lfa scratch start --mode system`): clones the complete rootfs into a
   temporary proot-distro container and starts that clone. Both home and system
   changes are discarded. The clone is slow to create on a large distro and
@@ -27,14 +27,14 @@ mode when safety matters more than speed.
 ## Commands
 
 ```bash
-# start-linux directly
-start-linux --scratch                 # home scratch (fast)
-start-linux --scratch=system          # full rootfs clone (safe)
-start-linux --scratch --keep          # keep the temporary home after exit
-start-linux --scratch=system --keep   # keep the clone after exit
-start-linux --scratch=system --fast   # experimental hardlink + copy-up
+# lfa start directly
+lfa start --scratch                 # home scratch (fast)
+lfa start --scratch=system          # full rootfs clone (safe)
+lfa start --scratch --keep          # keep the temporary home after exit
+lfa start --scratch=system --keep   # keep the clone after exit
+lfa start --scratch=system --fast   # experimental hardlink + copy-up
 
-# lfa CLI (starts a desktop session through start-linux)
+# lfa scratch CLI
 lfa scratch start --mode home -i ubuntu
 lfa scratch start --mode system -i ubuntu
 lfa scratch start --mode system --keep -i ubuntu
@@ -46,8 +46,9 @@ lfa scratch clean --force
 
 `-i NAME` is optional when only one distribution is installed (or when the
 last instance is remembered). The scratch session uses the same backend and
-desktop selection as a normal `start-linux` run; pass `--x11`, `--vnc`,
-`--backend`, or `--restart` to `start-linux` or `lfa scratch start` as needed.
+desktop selection as a normal `lfa start` run; pass `--desktop` to skip the
+start menu, and `--x11`, `--vnc`, `--backend`, or `--restart` as needed (or
+pass the equivalent flags to `lfa scratch start`).
 
 ## What is temporary
 
@@ -75,7 +76,7 @@ manifest under `$PREFIX/tmp/lfa-scratch/sessions/<id>.conf`.
 - **Exit / logout / Ctrl-C**: terminal-mode scratch sessions have an
   `EXIT`/`INT`/`TERM`/`HUP` trap that removes the temporary home or clone.
   Desktop sessions get a detached monitor that removes the tree when the
-  session process exits; `stop-linux` also kills scratch processes and removes
+  session process exits; `lfa stop` also kills scratch processes and removes
   their trees. `--keep` leaves the tree on disk and prints its path.
 - **Stale trees**: the next scratch start sweeps old manifests whose session
   PID is gone and removes orphan trees/clones left by interruptions. Kept
@@ -98,7 +99,7 @@ manifest under `$PREFIX/tmp/lfa-scratch/sessions/<id>.conf`.
 
 ## How the guest is launched
 
-For **home** mode, `start-linux` adds:
+For **home** mode, `lfa start` adds:
 
 ```text
 --isolated --bind <temp-home>:/home/<user>
@@ -141,7 +142,7 @@ used.
 ## Fast (experimental)
 
 ```bash
-start-linux --scratch=system --fast
+lfa start --scratch=system --fast
 lfa scratch start --mode fast -i ubuntu
 lfa scratch start --mode fast --keep -i ubuntu
 ```
@@ -192,7 +193,7 @@ This is interposition, not a kernel snapshot or overlay filesystem:
 - **Source placeholders**: mode-000 placeholder dirs/files are recreated as
   new empty entries rather than hardlinked.
 
-Fast mode is never the default; `start-linux --scratch=system` remains the
+Fast mode is never the default; `lfa start --scratch=system` remains the
 safe full-copy path. `--fast` requires `--scratch=system`, and `lfa scratch
 list` reports the session mode as `fast`.
 
@@ -204,7 +205,7 @@ list` reports the session mode as `fast`.
   on a normal session.
 - **USB / adb / camera**: scratch sessions still share `/tmp` and the normal
   bridge helpers; mode-specific bindings are kept outside storage binds.
-- **Stop**: `stop-linux -i NAME` runs normal shutdown and then
+- **Stop**: `lfa stop -i NAME` runs normal shutdown and then
   `lfa_scratch_stop_instance NAME`, which kills scratch session processes and
   removes their trees (honoring `--keep`).
 
@@ -215,7 +216,7 @@ list` reports the session mode as `fast`.
   needs roughly the full rootfs size plus the margin. Home mode is only fast
   relative to a rootfs clone; a large home still takes time to copy.
 - **`A scratch session for NAME is already running`**: stop the desktop with
-  `stop-linux -i NAME`, use `start-linux --scratch --restart`, or run
+  `lfa stop -i NAME`, use `lfa start --scratch --restart`, or run
   `lfa scratch list` and `lfa scratch clean --force`.
 - **`Fast scratch mode needs the copy-up shim`**: the prebuilt shim for the
   host/guest architecture is missing or `LFA_SCRATCH_COPYUP_SO` is invalid;

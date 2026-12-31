@@ -80,7 +80,7 @@ lfa adb doctor --fix    # restart the selected engine and reconnect
 lfa adb disconnect      # drop the connection and forget the port
 lfa adb port 5038       # move the server off a busy port (persisted)
 lfa adb otg on|off      # wired USB auto-search on/off
-lfa adb autostart off   # do not connect when start-linux runs
+lfa adb autostart off   # do not connect when lfa start runs
 lfa adb menu            # menu 15 in the manager
 ```
 

@@ -46,12 +46,12 @@ Lint: `shellcheck -S warning` clean, `bash -n` clean, CI workflow added.
 | Item | Status | Notes |
 |---|---|---|
 | Unified `lfa` command line | `done` | install/list/status/start/shell/stop/switch/autostart/update/doctor/backup/restore/remove/diagnostics/notice/version/help |
-| `linux` desktop shortcut | `done` | script wrapper around `start-linux --desktop`; no menu, works from widgets/SSH/boot |
+| `lfa` session commands | `done` | `lfa start [--desktop]`, `lfa shell`, `lfa stop`, and the rest run in the installed runtime; classic wrappers removed |
 | `-i` shorthand | `done` | accepted by every command and launcher that accepts `--instance` |
 | Backend switching | `done` | `lfa switch` and menu 14; install-before-remove order; remembered choice cleared |
 | Clean package removal | `done` | VNC guest packages + config, host Termux:X11; shared-X11 guard and `--force` |
 | Android 5/6 refusal | `done` | explicit explanation, `--remove-old` warning, VNC restore command |
-| `start-linux` notice | `done` | stderr, interactive classic runs only; `lfa notice`, `--no-notice`, `LFA_NO_NOTICE` |
+| `lfa start` notice | `done` | stderr, interactive `lfa start` only; `lfa notice`, `--no-notice`, `LFA_NO_NOTICE` |
 | Boot script ownership | `done` | switching a non-autostart instance no longer hijacks another instance's boot script |
 | Host suite | `done` | `PASS=881 FAIL=0`; Y1-Y11 cover CLI, switch, removal, guard, `-i`, legacy, SDK 24/25, compat/android, matrix, AppImage, USB bridge (attach/tty/flash), short commands, and Android notices |
 | Device verification | `done` | Vivo V2437 (SDK 36): VNC `PASS=14`, Both switch `PASS=22`, X11 `PASS=14`, VirGL fallback, shims, bridge, `--software`; Oppo SDK 22 pending (off network) |
@@ -72,7 +72,7 @@ Lint: `shellcheck -S warning` clean, `bash -n` clean, CI workflow added.
 
 | Item | Status | Notes |
 |---|---|---|
-| SDK 24/25 cutoff | `done` | `IS_LEGACY` (SDK < 24) separated from `X11_SUPPORTED` (SDK >= 26); install, switch, autostart, menu 14, quick setup, and `start-linux` agree |
+| SDK 24/25 cutoff | `done` | `IS_LEGACY` (SDK < 24) separated from `X11_SUPPORTED` (SDK >= 26); install, switch, autostart, menu 14, quick setup, and `lfa start` agree |
 | `lfa compat` | `done` | list/status/explain/enable/disable; systemctl, loginctl, upower, snap, bwrap, CPU Vulkan/OpenCL; kernel features reported unsupported |
 | `lfa android` | `done` | status/install/permissions/test/refresh/enable/disable/pump; battery/location/clipboard/notification bridge |
 | `lfa install --software` | `done` | comma-separated app list mapped to the existing selector |
@@ -105,7 +105,7 @@ Lint: `shellcheck -S warning` clean, `bash -n` clean, CI workflow added.
 | Storage, Android, compat, AppImage, notice | `done` | `st`, `fx`, `x`, `o`, `d`, `pl` for storage data; `st`, `in`, `perm`, `rf`, `t`, `en`, `dis`, `br`, `pp` for android; `ls`, `st`, `ex`, `en`, `dis` for compat; `a` for appimage add; `st` for notice status |
 | Options | `done` | `-D`, `-u`, `-H`, `-t`, `-s`, `-a` for install; `-r`, `-k`, `-f` for switch; `-x`, `-v`, `-r` for start; `-j`, `-d`, `-b`, `-C`, `-n`, `-c`, `-v`, `-y`, `-f` for USB |
 | Refusal of ambiguous names | `done` | `lfa s` and `lfa usb st` fail with `Unknown ... command` instead of guessing |
-| Tests and docs | `done` | table-driven checks compare each short form with its long form; `lfa desktop` is exercised; README, `docs/USB.md`, and the help screens show both forms |
+| Tests and docs | `done` | table-driven checks compare each short form with its long form; `lfa start` (and its `desktop` alias) are exercised; README, `docs/USB.md`, and the help screens show both forms |
 
 ## Android notifications (2026-11-22)
 
@@ -210,7 +210,7 @@ Lint: `shellcheck -S warning` clean, `bash -n` clean, CI workflow added.
 | 2026-10-31 | Device diagnostics bundle | `report.txt`, launchers, redacted conf, mode 0600 |
 | 2026-10-31 | Menu 12 on the existing Ubuntu install | statoverride sanitised, snapd pinned, launchers regenerated |
 | 2026-10-31 | Ubuntu 24.04, XFCE4, Termux:X11 on device | desktop live; screenshot in `docs/screenshots/vivo-ubuntu-xfce-x11-v170.png` |
-| 2026-10-31 | `stop-linux` on device | `termux-x11` gone, `.X11-unix` empty, `.X1-lock` removed |
+| 2026-10-31 | `lfa stop` on device | `termux-x11` gone, `.X11-unix` empty, `.X1-lock` removed |
 | 2026-10-31 | Alpine CLI install on device | `Installation complete! (5m 11s)`, user and sudo ritual work |
 | 2026-10-31 | Alpine uninstall on device | rootfs, pidfile, log, and `xdg-*` runtime dir removed (#49) |
 | 2026-10-31 | GitHub repo metadata | description, homepage, 20 topics, Discussions enabled |
@@ -223,18 +223,18 @@ Lint: `shellcheck -S warning` clean, `bash -n` clean, CI workflow added.
 | 2026-11-04 | Both install on device | Ubuntu 24.04 + XFCE4, `bothdev`, 40m27s; host and guest packages present |
 | 2026-11-04 | X11 and VNC on device | each desktop reached display `:1`; VNC RFB banner on `127.0.0.1:5901` |
 | 2026-11-04 | Remembered backend on device | blank first start refused; later starts reused the stored X11/VNC choice |
-| 2026-11-04 | `stop-linux` on device | X11 and VNC both fully stopped; no proot wrapper or keepalive left |
+| 2026-11-04 | `lfa stop` on device | X11 and VNC both fully stopped; no proot wrapper or keepalive left |
 | 2026-11-04 | Menu 12 backend migration on device | X11-only gained VNC; VNC-only gained X11; stale remembered choice cleared |
 | 2026-11-04 | Both autostart menu on device | VNC, Termux:X11, and None offered; summary cancel left setup.conf unchanged |
 | 2026-11-04 | Device suite, Oppo A37fw, Android 5.1.1 | `PASS=404 FAIL=0` (python3 installed for test shims) |
 | 2026-11-04 | Legacy guided setup | X11 and Both hidden, VNC selected automatically |
 | 2026-11-04 | Legacy Alpine 3.18 + XFCE4 + VNC | installed in 9m38s; RFB banner and XFCE session on display `:1` |
-| 2026-11-04 | Legacy `stop-linux` | Xvnc, vncserver, xinit, xfce4-session, and proot wrapper all stopped |
+| 2026-11-04 | Legacy `lfa stop` | Xvnc, vncserver, xinit, xfce4-session, and proot wrapper all stopped |
 | 2026-11-04 | Legacy both config through Menu 12 | persisted `SERVER="vnc"`, `AUTOSTART_SERVER="vnc"`, cleared remembered choice |
 | 2026-11-04 | Android 5 bugs fixed | toybox df free space, legacy VNC stop, persisted clamp, anchored kill patterns |
 | 2026-11-04 | `bash -n` after the backend change | install script and test suite clean |
 | 2026-11-05 | AppImage support | `APPIMAGE_EXTRACT_AND_RUN=1` in every guest session; `lfa appimage add/list/run/remove` and `lfa run`; official Prism Launcher 11.1.1 AppImage extracted and launched under XFCE on the Vivo |
-| 2026-11-05 | Duplicate-session fix | `start-linux` refuses a second session, `--restart` replaces one, and `stop-linux` now stops the guest session wrapper |
+| 2026-11-05 | Duplicate-session fix | `lfa start` refuses a second session, `--restart` replaces one, and `lfa stop` now stops the guest session wrapper |
 | 2026-11-05 | Cursor theme fix | `XCURSOR_THEME=Adwaita` in X11/VNC launches plus `lfa-set-cursor` autostart |
 | 2026-11-05 | Cross cursor root cause | `xfce4-session` blocks on `gpgconf --kill`/`--launch gpg-agent` under proot before starting `xfwm4`; a scoped, versioned `gpgconf` guard removes the hang |
 | 2026-11-05 | Non-interactive fixes | Added `lfa fix -i NAME` (runs the menu 12 upgrade path headless); `lfa start --restart` now forwards the flag |

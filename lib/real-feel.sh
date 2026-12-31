@@ -575,8 +575,8 @@ cat <<'MSG'
 Linux for Android: this is a proot container, not a virtual machine.
 There is no init/systemd (PID 1), so reboot and shutdown cannot work here.
 
-  restart the desktop : open Termux and run  start-linux
-  stop everything     : open Termux and run  stop-linux
+  restart the desktop : open Termux and run  lfa start
+  stop everything     : open Termux and run  lfa stop
   leave this shell    : exit
 
 MSG

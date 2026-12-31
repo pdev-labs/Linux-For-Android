@@ -12,8 +12,8 @@ LFA is a Bash installer and manager that wraps
 [proot-distro](https://github.com/termux/proot-distro) inside
 [Termux](https://termux.dev/). It installs Ubuntu, Debian, Kali, Arch, Fedora,
 openSUSE, Void, or Alpine, then configures a desktop (XFCE by default), users,
-`sudo`, audio, storage, and a display server. It adds the `lfa` command line,
-the classic `start-linux`/`stop-linux` commands, and a home-screen shortcut.
+`sudo`, audio, storage, and a display server. It adds the `lfa` command line
+(`lfa start`, `lfa shell`, `lfa stop`, and the rest) and home-screen shortcuts.
 It is created and maintained by [pdev-labs](https://github.com/pdev-labs) and
 licensed under GPL-3.0.
 
@@ -128,10 +128,10 @@ data helpers. See [Storage](../README.md#android-storage).
 
 ## Does it start automatically after a reboot?
 
-`lfa autostart x11|vnc|none` chooses which desktop `start-linux` launches.
+`lfa autostart x11|vnc|none` chooses which desktop `lfa start` launches.
 LFA does not make Termux itself start after an Android reboot; that needs a
 separate mechanism such as Termux:Boot, which LFA does not configure. Without
-it, open Termux and run `start-linux` after a reboot.
+it, open Termux and run `lfa start` after a reboot.
 
 ## Is it secure? Does it give me root on Android?
 

@@ -14,17 +14,11 @@ Termux (Android app, one UID)
 │   ├── lib/uid0.c            tiny LD_PRELOAD shim so dpkg accepts uid 0
 │   └── lib/dpkg-statoverride.sh  proot-safe statoverride replacement
 │
-├── $PREFIX/bin/start-linux   classic launcher (X11 or VNC, desktop or shell)
-├── $PREFIX/bin/linux         desktop shortcut: start-linux --desktop
-├── $PREFIX/bin/stop-linux    generated teardown
-├── $PREFIX/bin/terminal-linux  shell only, no display/audio servers
-├── $PREFIX/bin/lfa           unified command line (install/list/status/...)
-├── $PREFIX/bin/switch-linux  alias for lfa switch
-├── $PREFIX/bin/autostart-linux  alias for lfa autostart
+├── $PREFIX/bin/lfa           the only session and manager command
 ├── $PREFIX/bin/lfa-lib.sh    shared layout/pid/display helpers
 ├── $PREFIX/lib/linux-for-android/  private runtime used by lfa
 │   ├── install_linux.sh      copied manager (works after the repo moves)
-│   ├── lib/                  guest helper scripts and C sources
+│   ├── lib/                  guest helpers, C sources, and lfa-session.sh
 │   ├── plugins/              legacy proot-distro plugins
 │   └── assets/               wallpapers used by the runtime
 │
@@ -107,8 +101,8 @@ The opt-in guest sshd is part of the same module. `lfa ssh enable` installs
 under `$PREFIX/var/lib/lfa/instances/<instance>.ssh/` (mode 0700/0600), binds
 that directory at `/tmp/lfa-ssh` only while sshd runs, and listens on the
 instance slot SSH port, `127.0.0.1` by default or `0.0.0.0` only with `--lan`.
-Termux's own sshd on `8022` is untouched. `start-linux` starts it only when
-enabled and `stop-linux` stops only that instance's wrapper and sshd.
+Termux's own sshd on `8022` is untouched. `lfa start` starts it only when
+enabled and `lfa stop` stops only that instance's wrapper and sshd.
 
 `lib/lfa-headless.sh` is a separate lifecycle layer on top of the same slot
 and guest-SSH helpers. `lfa headless start` runs a detached `proot-distro
@@ -207,8 +201,8 @@ warnings/errors, `1` with remaining issues and `2` on usage errors.
 small mode-0600 policy file at `$PREFIX/var/lib/lfa/shield/<instance>.conf`
 (`FORMAT=lfa-shield-v1`, `ENABLED=0|1`, repeated `PATH=` lines) parsed line
 by line as data; it is never sourced or evaluated. At launch time
-`pd_login_flags` and the generated `start-linux`/`terminal-linux` wrappers
-call `lfa_shield_flags`, which maps each stored guest path through the known
+`pd_login_flags` and the `lfa start`/`lfa shell` runtime call
+`lfa_shield_flags`, which maps each stored guest path through the known
 rootfs, `$PREFIX`, `$HOME`, `/tmp` and shared-storage bind aliases and appends
 proot `-b` flags after the storage binds. Each flag overlays a host mask file
 the Termux app cannot read/write/execute (`/data/system/packages.xml` with
@@ -302,7 +296,7 @@ keeping the temporary boundary and avoiding `/dev/net/tun`.
 The VNC server runs inside the proot session, which is why the launcher keeps an
 `exec sleep 2147483647` alive: `proot --kill-on-exit` would otherwise reap
 the server when the login command returns. `exec` matters for shutdown: a
-shell loop defers SIGTERM until its current `sleep` returns, so `stop-linux`
+shell loop defers SIGTERM until its current `sleep` returns, so `lfa stop`
 could leave the proot wrapper behind. The single sleep process dies at once.
 
 `lfa wayland` adds a third session on the same display. It starts Sway with
@@ -312,11 +306,11 @@ render node exists. The session has its own pidfile and log, and it refuses to
 start while an X11 or VNC desktop is up.
 
 An install can carry both back ends. `SERVER="both"` installs both package
-sets, and `start-linux` resolves the choice to `x11` or `vnc` before starting.
+sets, and `lfa start` resolves the choice to `x11` or `vnc` before starting.
 Only one runs at a time because they share `:1` and port `5901`. The last
 desktop choice is stored per instance under
 `~/.config/linux-for-android/last-server-<instance>`. Terminal-only sessions
-do not update it. `stop-linux` handles both values, so a both install can stop
+do not update it. `lfa stop` handles both values, so a both install can stop
 whichever server is running without leaving the other behind.
 
 `lfa switch` changes `SERVER` in the guest config, installs the backend being
@@ -326,18 +320,20 @@ so removal scans the other installed configs first; `--force` overrides that
 guard. VNC removal runs the guest package manager and deletes the per-user
 `.vnc` and `.config/tigervnc` directories.
 
-The generated launchers are deliberately small and self-contained. They read
-`lfa-lib.sh` when present and fall back to inline helpers, so a damaged or
-partially upgraded install still starts. `lfa` is different: it uses the
-private runtime copy under `$PREFIX/lib/linux-for-android`, which is refreshed
-on every install and on menu 12. That copy is what lets the command line keep
-working after the repository is moved, renamed, or deleted.
+`lfa` is a thin wrapper that executes the private runtime copy under
+`$PREFIX/lib/linux-for-android`, which is refreshed on every install and on
+menu 12. That copy holds `install_linux.sh`, `lib/lfa-session.sh` (`start`,
+`stop`, and `shell`), and every feature module, so the command line keeps
+working after the repository is moved, renamed, or deleted. No per-session
+launcher scripts are generated: `lfa start`, `lfa stop`, and `lfa shell` call
+the runtime directly. Installs and repairs also remove stale classic wrapper
+commands and rewrite old boot hooks to `lfa start --desktop`.
 
 Preferences that are not tied to one distro live in
 `~/.config/linux-for-android/preferences.conf`. The key there is
 `START_NOTICE`, written by `lfa notice on|off`. The notice is printed to
-stderr by the classic `start-linux` path only; `linux`, non-interactive runs,
-and Termux:Boot are silent. The Wayland compositor choice lives next to it in
+stderr by an interactive `lfa start` run only; `--desktop`, non-interactive
+runs, and Termux:Boot are silent. The Wayland compositor choice lives next to it in
 `wayland.conf`.
 
 ### Display profiles
@@ -355,7 +351,7 @@ Xresources block to a live session.
 
 Auto mode starts a detached guest watcher (`display-guest.sh watch`) when
 the instance slot display is live; it polls geometry every two seconds and re-applies when
-the X screen changes. Manual profiles stop the watcher, and `start-linux`
+the X screen changes. Manual profiles stop the watcher, and `lfa start`
 re-applies the stored profile after the display starts. This is userspace
 desktop configuration, not a display-server integration: it cannot make DeX
 or Android resize Termux:X11, so a fixed X screen is handled manually. See
@@ -363,18 +359,18 @@ or Android resize Termux:X11, so a fixed X screen is handled manually. See
 
 ### Scratch sessions
 
-`lib/lfa-scratch.sh` is sourced by `lfa`, `start-linux`, and `stop-linux`.
+`lib/lfa-scratch.sh` is sourced by `lfa`, `lfa start`, and `lfa stop`.
 Each session has a manifest under `$PREFIX/tmp/lfa-scratch/sessions/<id>.conf`
 and a tree either under `$PREFIX/tmp/lfa-scratch/trees/<id>` (home mode) or as
 a temporary proot-distro container `containers/lfa-scratch-<id>` (system
 mode). Preparation records the guest home from `/etc/passwd`, checks `du`
 against `df -Pk` plus a margin, copies the home or rootfs, and returns the
-proot-distro login target and argument array. `start-linux` skips normal storage
+proot-distro login target and argument array. `lfa start` skips normal storage
 binds when scratch is active, adds `--isolated` (plus `--bind temp-home:home`
 for home mode), and routes all logins through the scratch container. Terminal
 sessions rely on an `EXIT/INT/TERM/HUP` trap; desktop sessions hand ownership
 to a detached monitor process that waits for the session PID and removes the
-tree. `stop-linux` calls `lfa_scratch_stop_instance`, which kills scratch
+tree. `lfa stop` calls `lfa_scratch_stop_instance`, which kills scratch
 processes by PID/cwd and removes the tree. Stale trees are swept on the next
 scratch start; `--keep` marks a tree to survive until `lfa scratch clean`.
 Fast mode (`--fast`) uses the native `lfa-scratch-clone` helper to create a
@@ -404,8 +400,8 @@ Two cutoffs are tracked separately because they moved at different times:
 
 Android 7.0/7.1 (SDK 24/25) has modern Termux packages but no supported
 Termux:X11. On Android < 8, installer defaults, `lfa install`, `lfa switch`,
-`lfa autostart`, menu 14, quick setup, and the generated `start-linux` all
-consult `X11_SUPPORTED`: they warn once with recommendations and pick VNC and
+`lfa autostart`, menu 14, quick setup, and `lfa start` all consult
+`X11_SUPPORTED`: they warn once with recommendations and pick VNC and
 software rendering by default, while explicit experimental choices proceed
 (interactive setup confirms first) and keep VNC as a fallback. GNOME stays
 unavailable below SDK 26.
@@ -582,7 +578,7 @@ config. With both on, LFA leaves proot-distro's default binds alone. If either
 is off, `lfa_storage_args` adds `--isolated` and re-adds only the enabled
 category: `/sdcard` plus `/storage/emulated/0` for Android, or
 `/media/<VOLUME-ID>` for SD cards and USB drives. The same helper is used by
-`start-linux`, `terminal-linux`, and `lfa storage status`, so the policy
+`lfa start`, `lfa shell`, and `lfa storage status`, so the policy
 applies to every normal guest session rather than only the desktop.
 
 `chmod` does not work there. The FUSE mount fixes the mode, so `chmod +x` is
@@ -608,7 +604,7 @@ Android. `lib/lfa-share.sh` reads `~/.config/linux-for-android/share.conf` and
 - the current instance is skipped, and the guest destination directories are
   created inside its rootfs first.
 
-`start-linux` and `terminal-linux` append those arguments to the same array as
+`lfa start` and `lfa shell` append those arguments to the same array as
 `lfa_storage_args`, so the desktop and `lfa shell` see the same mounts. The
 module also owns the `Shared -> /shared` symlink in each guest home, added on
 `on` and removed on `off`. There is no daemon and no copy: the mount list is
@@ -777,7 +773,7 @@ runs without `--venus` and owns the OpenGL path on its own socket. Replacing or
 reconfiguring that process would require a desktop restart, and a failed Vulkan
 probe could disturb the running session. A second server on
 `/tmp/lfa-venus.sock` leaves the desktop alone and lets the test start and stop
-the compute path on demand. `lfa gpu compute` is not part of `start-linux` or
+the compute path on demand. `lfa gpu compute` is not part of `lfa start` or
 the desktop lifecycle: it is a research path, and enabling it by default would
 put an unverified Vulkan stack in every session.
 

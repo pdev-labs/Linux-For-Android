@@ -30,7 +30,7 @@ mounts:
 
 ```bash
 lfa shell -i debian
-lfa start -i ubuntu --restart
+lfa start --desktop -i ubuntu --restart
 ```
 
 Check the state at any time:
@@ -144,7 +144,7 @@ first; Android mounts that tree `noexec` and ignores `chmod`.
 Mounts are fixed when the session starts. Restart it:
 
 ```bash
-lfa start -i NAME --restart
+lfa start --desktop -i NAME --restart
 ```
 
 ## Commands

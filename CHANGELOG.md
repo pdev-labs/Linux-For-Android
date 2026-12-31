@@ -182,20 +182,20 @@ tag names, define the order. See the table at the bottom.
   runtime directory and guest `XDG_RUNTIME_DIR`; slot 1 keeps the historical
   `:1`, `5901`, `4713` and `2201` defaults. `lfa slots list [--json]`,
   `show NAME`, and `clean [--force]` inspect and reclaim state; `lfa status`
-  reports the slot fields; the generated launchers, VNC/X11 handling, Pulse
+  reports the slot fields; the session runtime, VNC/X11 handling, Pulse
   start/stop, display/web/codec/GPU helpers and uninstall all use the slot.
   `lfa ssh` adds an opt-in per-instance guest sshd with host keys/config under
   `$PREFIX/var/lib/lfa/instances/<name>.ssh/`, bound into the guest at
   `/tmp/lfa-ssh`: the default bind is `127.0.0.1` and `--lan` is required for
   `0.0.0.0`; Termux's own sshd on `8022` is untouched. See
   [docs/SLOTS.md](docs/SLOTS.md).
-- `lfa scratch` and `start-linux --scratch` add temporary sessions. Home mode
+- `lfa scratch` and `lfa start --scratch` add temporary sessions. Home mode
   copies only the guest home into a temporary tree (fast; system changes
   persist); `--scratch=system` clones the full rootfs into a temporary
   proot-distro container (safe; all changes discarded). Scratch sessions pass
   `--isolated` to hide `/sdcard`, `/storage`, and `/mnt`, preflight free space,
   clean stale trees on the next start, remove trees on exit/logout/Ctrl-C or
-  `stop-linux`, and honor `--keep`. `lfa scratch start --mode home|system|fast`,
+  `lfa stop`, and honor `--keep`. `lfa scratch start --mode home|system|fast`,
   `lfa scratch list [--json]`, and `lfa scratch clean [--force]` are included.
   `--fast` adds an experimental hardlink clone with an `LD_PRELOAD` copy-up
   shim installed in the clone's `/etc/ld.so.preload`; it is fast and uses
@@ -209,7 +209,7 @@ tag names, define the order. See the table at the bottom.
   (`Xft.dpi`, `Xcursor.size`), XFCE xsettings/xfwm4 fonts and theme, every
   panel's size/icon-size, and LXQt panel/font files plus `environment.d`;
   `auto` runs a detached geometry watcher, `dpi N` forces 72-384, and
-  `start-linux` re-applies the stored profile after the display starts.
+  `lfa start` re-applies the stored profile after the display starts.
   `status`, `detect`, `apply`, `watch on|off|status`, and `--json` are
   included. This is userspace desktop configuration and does not force DeX
   to resize a fixed X screen. See [docs/DISPLAY.md](docs/DISPLAY.md).
@@ -252,7 +252,7 @@ tag names, define the order. See the table at the bottom.
   state. The bridge is a compatibility view, not a kernel feature; FUSE,
   render nodes, PID namespaces, and raw DRM ioctls keep their honest
   fallbacks.
-- The `start-linux` start menu now includes stop-the-desktop, the full
+- The `lfa start` start menu now includes stop-the-desktop, the full
   manager menu, and quit, so leaving no longer needs Ctrl-C. `lfa menu`
   opens the manager directly, and the one-time notice describes the menu
   that actually appears.
@@ -323,6 +323,18 @@ tag names, define the order. See the table at the bottom.
 
 ### Changed
 
+- `lfa` is now the only installed session and manager command. `lfa start`,
+  `lfa stop`, `lfa shell`, `lfa switch`, and `lfa autostart` execute directly
+  in the installed runtime (`install_linux.sh` and `lib/lfa-session.sh`)
+  instead of exec'ing generated wrapper scripts. `lfa start` opens the start
+  menu unless `--desktop` is passed; `lfa start --desktop`, widgets, boot
+  hooks, and backend restarts remain non-interactive. The `lfa` entry point
+  stays a thin `exec bash ... install_linux.sh --cli "$@"` wrapper. Installs,
+  upgrades, `lfa fix`, and menu 12 remove stale `start-linux`, `stop-linux`,
+  `terminal-linux`, `linux`, `switch-linux`, and `autostart-linux` scripts
+  and rewrite old boot hooks to `lfa start --desktop`; the
+  `start-linux-session.log` and `start-linux-services.sh` filenames remain
+  for compatibility.
 - Older Android (SDK < 26) now gets one compatibility warning per run with
   recommendations (Alpine/Debian bullseye on Android 5/6, VNC, software
   rendering) instead of repeated banners or hard refusals. Safe defaults stay
@@ -581,10 +593,10 @@ July 2026; the suffix keeps the two apart. The stable release remains `v1.7.1`.
   device still cannot exist in the guest, so `losetup` and `mount -o loop`
   remain impossible.
 - USB automatic mode. `lfa usb enable -i NAME` makes every later session that
-  LFA starts (`lfa shell`, `lfa desktop`, the Terminal shortcut) open with the
-  plugged-in device already available. The launchers call `lfa-usb-auto`, which
+  LFA starts (`lfa shell`, `lfa start --desktop`, the Terminal shortcut) open with the
+  plugged-in device already available. The session runtime calls `lfa-usb-auto`, which
   takes the real descriptor from Termux:API, prepares the synthetic sysfs tree
-  once per device, and re-runs the launcher with `--bind` flags and the guest
+  once per device, and re-runs the session command with `--bind` flags and the guest
   preload exported. There is no `lfa usb attach` step and no environment
   variables to set, and GUI programs inherit the same view. Sessions still
   start normally when nothing is plugged in, and `lfa usb disable` turns the
@@ -685,9 +697,10 @@ July 2026; the suffix keeps the two apart. The stable release remains `v1.7.1`.
   `remove`, `compat`, `android`, `appimage`, `run`, `diagnostics`, `notice`,
   `version`, and `help`. `-i` is shorthand for `--instance` everywhere the long
   form is accepted.
-- New `linux` shortcut starts the desktop directly without the classic
-  terminal/desktop menu. It is a script, not an alias, so it works from
-  widgets, SSH, and boot scripts. `start-linux` keeps the full advanced menu.
+- A direct desktop shortcut started the desktop without the classic
+  terminal/desktop menu. It was a script, not an alias, so it worked from
+  widgets, SSH, and boot scripts. The full start menu stayed available
+  through `lfa start`.
 - `lfa switch x11|vnc|both` changes the backend in place. `--remove-old` removes
   the packages of the backend being left, and `--keep-packages` is the default.
   The new backend is installed before anything is removed.
@@ -696,15 +709,15 @@ July 2026; the suffix keeps the two apart. The stable release remains `v1.7.1`.
   the package and warns that the other distro's desktop will break. VNC removal
   also deletes the per-user `.vnc` and `.config/tigervnc` directories.
 - Menu 14, Change Display Backend, wraps the same switch and removal logic.
-- Interactive `start-linux` runs print a short change notice. Hide it with
-  `lfa notice off`, `start-linux --no-notice`, or `LFA_NO_NOTICE=1`; restore it
+- Interactive `lfa start` runs print a short change notice. Hide it with
+  `lfa notice off`, `lfa start --no-notice`, or `LFA_NO_NOTICE=1`; restore it
   with `lfa notice on`. The preference is stored per user, not per distro.
 - Android 5 and 6 refuse X11 and Both switches and installer requests with an
   explanation. If `--remove-old` was requested, the manager warns that deleting
   VNC would leave no desktop and prints the command that reinstalls VNC.
-- Guided setup can install Termux:X11, VNC, or both. With both, `start-linux`
+- Guided setup can install Termux:X11, VNC, or both. With both, `lfa start`
   asks which backend to use, remembers the last desktop choice, and
-  `stop-linux` stops either or both.
+  `lfa stop` stops either or both.
 - Apply Latest Fixes (menu 12) can add the missing backend to an existing
   single-backend install after confirmation.
 - Termux:Boot can start either backend when both are installed. X11 autostart
@@ -731,21 +744,21 @@ July 2026; the suffix keeps the two apart. The stable release remains `v1.7.1`.
   `$PREFIX/lib/linux-for-android`, so the command line keeps working after
   the cloned repository is moved or deleted. The copy is refreshed on install
   and on menu 12.
-- The generated launchers now reject unknown options instead of silently
+- The session runtime now rejects unknown options instead of silently
   starting a desktop. Explicit `-i` names are validated even when only one
   distro is installed, and non-interactive Both starts fail rather than
   guessing a backend.
 - A backend switch no longer rewrites a Termux:Boot script that belongs to a
   different instance.
-- Diagnostics bundles now include the `lfa`, `linux`, `switch-linux`, and
-  `autostart-linux` wrappers.
+- Diagnostics bundles now include the `lfa` command and shared launcher
+  helpers.
 
 ### Fixed
 
 - Starting a desktop twice for the same instance left two session managers on
   display `:1`. They competed for the window manager, and the screen showed
-  only the X root cross cursor. `start-linux` now refuses a second session,
-  `--restart` replaces one, and `stop-linux` also stops the guest session
+  only the X root cross cursor. `lfa start` now refuses a second session,
+  `--restart` replaces one, and `lfa stop` also stops the guest session
   process instead of only the X server.
 - `xfce4-session` waits for `gpgconf` before launching `xfwm4`. Under proot,
   both `gpgconf --kill gpg-agent` and `gpgconf --launch gpg-agent` can block
@@ -754,7 +767,7 @@ July 2026; the suffix keeps the two apart. The stable release remains `v1.7.1`.
   GPG/SSH agent startup in the user's `xfce4-session` channel and keeps a
   scoped `gpgconf` guard as a fallback; outside a session the real `gpgconf`
   is untouched.
-- `stop-linux` now recognises a desktop session by `/proc/<pid>/cwd`, so an
+- `lfa stop` now recognises a desktop session by `/proc/<pid>/cwd`, so an
   orphaned `xfce4-session` whose proot wrapper died is stopped too. This was
   the remaining way to end up with two sessions and no window manager.
 - Desktop sessions disable GNOME compatibility and XFCE session save/restore.
@@ -775,10 +788,10 @@ July 2026; the suffix keeps the two apart. The stable release remains `v1.7.1`.
   `lfa-set-cursor` autostart helper), so a desktop that starts before its
   theme is available no longer stays on the root cross cursor.
 - `lfa status` failed on a fresh install because its PID helper only existed
-  in the generated launcher library, not in the CLI's private runtime. The
+  in the shared helper library, not in the CLI's private runtime. The
   helper now lives in both. X11 is also reported only for the instance whose
   rootfs is actually running, instead of for every installed distro.
-- `start-linux --vnc` printed "VNC server started" even when nothing was
+- `lfa start --vnc` printed "VNC server started" even when nothing was
   listening on 5901. It now verifies the port, prints the log path, and exits
   non-zero on failure. A VNC server owned by another instance is refused
   instead of being mistaken for this one.
@@ -807,18 +820,18 @@ July 2026; the suffix keeps the two apart. The stable release remains `v1.7.1`.
   Termux:X11, Both, and GNOME even though all three require Android 8 (SDK 26).
   The package/repo cutoff (`IS_LEGACY`, SDK < 24) and the X11 cutoff
   (`X11_SUPPORTED`, SDK >= 26) are now tracked separately. The installer,
-  `lfa install`, `lfa switch`, `lfa autostart`, menu 14, quick setup, and the
-  generated `start-linux` all select or refuse VNC correctly on those devices.
+  `lfa install`, `lfa switch`, `lfa autostart`, menu 14, quick setup, and
+  `lfa start` all select or refuse VNC correctly on those devices.
 - Android 5's toybox `df` ignores `-Pk` and prints human units. The disk
   preflight read `3.6G` as zero and refused every legacy install. It now
   falls back to `stat -f` and then to the human value.
 - Legacy Alpine's TigerVNC has no `-kill`, and its Xvnc reparents to init and
-  survives the proot wrapper, so `stop-linux` left the desktop running. It now
+  survives the proot wrapper, so `lfa stop` left the desktop running. It now
   stops the managed `:1` processes directly as a fallback.
 - Menu 12 clamped `SERVER="both"` to VNC in memory on Android 5/6 but did not
-  write it back, so the next `start-linux` offered the unsupported X11 choice
+  write it back, so the next `lfa start` offered the unsupported X11 choice
   again. The clamp is now persisted and the autostart backend is forced to VNC.
-- `stop-linux` could leave the VNC proot wrapper behind. The keepalive used a
+- `lfa stop` could leave the VNC proot wrapper behind. The keepalive used a
   shell loop around `sleep`, which defers SIGTERM; it is now a single
   `exec sleep`, with a SIGKILL fallback for a wedged wrapper.
 - Menu 12 reported `tigervnc` missing on healthy installs. `vncserver` is an
@@ -917,7 +930,7 @@ and 5 deliberately deferred. See `tracker.md`.
   `:1` is now released on stop, and only when no real X server holds it.
 - PID files are verified against the process command line before signalling,
   so a recycled PID can no longer kill an unrelated process.
-- `stop-linux` only stops the Termux:X11 instance for display `:1`, not every
+- `lfa stop` only stops the Termux:X11 instance for display `:1`, not every
   instance on the device.
 - UTF-8 locale is set for XFCE, LXDE, and MATE too. GTK apps used to fail with
   "Non UTF-8 locale".

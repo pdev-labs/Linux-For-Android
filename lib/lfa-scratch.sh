@@ -1,5 +1,5 @@
 #!/bin/bash
-# Scratch sessions for `lfa scratch` and `start-linux --scratch`.
+# Scratch sessions for `lfa scratch` and `lfa start --scratch`.
 #
 # A scratch session is a temporary session tree under $PREFIX/tmp/lfa-scratch:
 #   home    copy the guest user's home into a temporary directory and bind it
@@ -540,7 +540,7 @@ lfa_scratch_monitor() { # $1=id, $2=session pid
     lfa_scratch_destroy "$_id" 0 >/dev/null 2>&1 || true
 }
 
-lfa_scratch_detach_monitor() { # $1=session pid; called by start-linux after launching desktop
+lfa_scratch_detach_monitor() { # $1=session pid; called by lfa start after launching desktop
     local _pid="${1:-}" _monpid
     if [ -z "${LFA_SCRATCH_ID:-}" ] || [ -z "$_pid" ]; then
         return 0
@@ -574,7 +574,7 @@ lfa_scratch_kill_pid() { # $1=pid, $2=optional tree, $3=optional instance; grace
     if lfa_scratch_pid_alive "$_pid"; then
         _cmd="$(tr '\0' ' ' < "/proc/$_pid/cmdline" 2>/dev/null || true)"
         case "$_cmd" in
-            *start-linux*|*terminal-linux*|*lfa-scratch*|*proot*|*"lfa scratch"*)
+            *start-linux*|*terminal-linux*|*lfa*|*proot*)
                 _sk_add_target "$_pid" ;;
         esac
     fi
@@ -680,7 +680,7 @@ lfa_scratch_kill_pid() { # $1=pid, $2=optional tree, $3=optional instance; grace
     fi
 }
 
-lfa_scratch_stop_instance() { # $1=instance; stop active scratch sessions for a stop-linux call
+lfa_scratch_stop_instance() { # $1=instance; stop active scratch sessions for lfa stop
     local _inst="${1:-}" _root _m _id _tree _pid
     _root="$(lfa_scratch_root)"
     for _m in "$_root"/sessions/*.conf; do
@@ -711,7 +711,7 @@ Usage: lfa scratch <command> [options]
 
   start [--mode home|system|fast] [-i NAME] [--keep]
         [--x11|--vnc|--restart] [--no-notice]
-        Start a scratch desktop session through start-linux.
+        Start a scratch desktop session through lfa start.
   list [-i NAME] [--json]
         List active, kept, and stale scratch sessions.
   clean [--all] [--force] [--json]
@@ -727,7 +727,7 @@ Modes:
   fast    Experimental hardlink clone + LD_PRELOAD copy-up shim (glibc aarch64/x86_64).
 
 Scratch sessions are isolated from /sdcard, /storage and /mnt.  Trees are
-removed on exit, logout, Ctrl-C, or stop-linux, unless --keep is given.  Stale
+removed on exit, logout, Ctrl-C, or lfa stop, unless --keep is given.  Stale
 trees from crashed sessions are cleaned on the next scratch start.  Use
 `lfa scratch start --mode system --keep` when you want to inspect a tree; it
 remains until `lfa scratch clean`.
@@ -784,10 +784,10 @@ lfa_scratch_cmd() {
             if [ "${#_rest[@]}" -gt 0 ]; then
                 _sargs+=("${_rest[@]}")
             fi
-            if [ -x "$PREFIX/bin/start-linux" ]; then
-                exec "$PREFIX/bin/start-linux" "${_sargs[@]}"
+            if [ -x "$PREFIX/bin/lfa" ]; then
+                exec "$PREFIX/bin/lfa" start "${_sargs[@]}"
             fi
-            lfa_scratch_error "start-linux is missing; run: lfa fix -i ${_inst:-NAME}"
+            lfa_scratch_error "lfa is missing; run: lfa fix -i ${_inst:-NAME}"
             return 1
             ;;
         list)

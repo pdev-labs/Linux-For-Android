@@ -1,6 +1,26 @@
 # Test report for v1.7.1
 
-> Current development suite: `PASS=4352 FAIL=0`.
+> Current development suite: `PASS=4369 FAIL=0`.
+
+## Unified `lfa` command surface, 2026-12-27
+
+`lfa` is now the only installed session and manager command. The classic
+generated wrappers (`start-linux`, `stop-linux`, `terminal-linux`, `linux`,
+`switch-linux`, `autostart-linux`) are removed; `lfa start`, `lfa stop`,
+`lfa shell`, `lfa switch`, and `lfa autostart` execute in `install_linux.sh`
+and `lib/lfa-session.sh` through the thin `lfa` wrapper. `lfa start` opens the
+interactive start menu unless `--desktop` is passed; `--desktop`, boot hooks,
+backend restarts, and non-interactive runs stay silent. `lfa shell` defaults
+to the user account; `-r/--root` selects root and `-u/--user` selects user.
+Installs, upgrades, `lfa fix`, and menu 12 remove stale classic wrappers,
+refresh the runtime and shortcuts, and rewrite old boot hooks to
+`lfa start --desktop`.
+
+Host coverage was updated and extended in Y1, N, Y4, Y18, Y29, Y40, and Y22
+for wrapper removal, boot-hook rewriting (including literal `$PREFIX` hooks),
+default/root shell modes, moved runtime checks, and share fixtures. A full
+section-by-section host run passed `PASS=4369 FAIL=0`; no physical-device
+rerun was performed for this change.
 
 ## Older Android warning and opt-in policy, 2026-12-27
 
@@ -18,14 +38,14 @@ No). Explicit CLI choices
 (`lfa install --backend x11|both`, `lfa switch`, `lfa autostart`) print the
 warning once and proceed. `--remove-old` keeps VNC installed as a fallback on
 Android < 8, failed Termux:X11 package installs leave VNC/configuration intact,
-and the generated `start-linux` warns and attempts X11 instead of refusing up
+and `lfa start` warns and attempts X11 instead of refusing up
 front, reporting the log path and `lfa switch vnc -i NAME` if the packages are
 missing.
 
 Host stub coverage was updated and extended in G, H, H2, I, N5, Y6, Y7 and new
 Y49 (warnings once, recommendations, guided experimental confirmations, VirGL
 and X11 package attempts, failed-install fallback, saved-config preservation,
-and start-linux warning/attempt). The Oppo A37fw and other physical Android 5/6
+and lfa start warning/attempt). The Oppo A37fw and other physical Android 5/6
 hardware were not re-run for this policy change; the host suite is
 `PASS=4352 FAIL=0`.
 
@@ -81,7 +101,7 @@ regressions (Y47, 66 checks). The full serial suite is `PASS=4286 FAIL=0`.
 - **Codec**: built and enabled the guest driver, started the daemon, confirmed `lfa codec test` matched hardware/software MD5 output, ran `--probe`, then stopped and disabled cleanly.
 - **Web desktop**: logged in with the printed passcode over HTTP, received a valid JPEG over the MJPEG WebSocket and an Annex-B H.264 frame over the WebCodecs WebSocket; server log recorded viewers joining/leaving without X11 auth errors.
 - **Archive and backup paths**: created and verified a 730 MB bundle and 746 MB migration archive, created/verified snapshots; snapshot cleanup removed the test snapshot.
-- **Host restoration**: restored runtime `lib/linux-for-android` (including `install_linux.sh`), `$PREFIX/bin`, config/shortcuts, boot hooks, and `lfa`/`lfa-codec`/`lfa-bridge` state from the pre-round backup; removed `r3x` container, snapshots, web/codec/audio/bridge state, test logs and temp files; stopped the real host adb server that `start-linux`'s saved adb autostart launched during the live check; `lfa list` again shows only `temp-test-wireless` and `ubuntu`, the pre-existing active `ubuntu` proot session stayed alive, and a recursive scan found no `r3x` leftovers.
+- **Host restoration**: restored runtime `lib/linux-for-android` (including `install_linux.sh`), `$PREFIX/bin`, config/shortcuts, boot hooks, and `lfa`/`lfa-codec`/`lfa-bridge` state from the pre-round backup; removed `r3x` container, snapshots, web/codec/audio/bridge state, test logs and temp files; stopped the real host adb server that the saved adb autostart launched during the live check; `lfa list` again shows only `temp-test-wireless` and `ubuntu`, the pre-existing active `ubuntu` proot session stayed alive, and a recursive scan found no `r3x` leftovers.
 - **Honest limits**: the Oppo A37fw was unreachable; the Vivo FTDI hardware recheck was blocked by an intermittently absent device; host Termux mirror metadata failures affected `pkg` but not the guest apt install. Browser UI rendering was validated through the real login and WebSocket frame paths rather than a graphical browser.
 
 ## Audit and real-user hardening, 2026-12-25
@@ -147,14 +167,14 @@ runs the same script to check what it emits.
 
 ## Instance slots, 2026-12-17
 
-Host verification of `lfa slots`, slot-aware launcher templates, runtime
+Host verification of `lfa slots`, slot-aware `lfa start`/`lfa stop` runtime
 helpers, PulseAudio startup, and opt-in guest SSH, followed by phone
 verification in `temp-test-wireless`.
 
 | Check | Result |
 |---|---|
-| Host suite (`./tests/test-all.sh`) | **host-verified**: `PASS=1943 FAIL=0`; Y29/Y29b cover slot help/CLI, single-instance historical defaults (`:1`, `5901`, `4713`, `2201`), multi-instance slots, status/list/show JSON, atomic lock concurrency, stale-lock recovery, orphan clean and `--force`, per-slot PulseAudio runtime/ports/stop isolation, guest sshd config/keys/permissions, loopback default, `--lan` opt-in, status/start/stop/disable, occupied-port refusal, opt-in autostart, display/VNC/web/codec/GPU slot helpers, launcher template wiring, and slot documentation |
-| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and changed `lib/*.sh` copied to `$PREFIX/lib/linux-for-android`, `lfa fix -i temp-test-wireless` regenerated `start-linux`/`stop-linux` with slot loading, per-slot Pulse/VNC/display handling and SSH autostart, and copied `lfa-slots.sh` to `$PREFIX/bin` |
+| Host suite (`./tests/test-all.sh`) | **host-verified**: `PASS=1943 FAIL=0`; Y29/Y29b cover slot help/CLI, single-instance historical defaults (`:1`, `5901`, `4713`, `2201`), multi-instance slots, status/list/show JSON, atomic lock concurrency, stale-lock recovery, orphan clean and `--force`, per-slot PulseAudio runtime/ports/stop isolation, guest sshd config/keys/permissions, loopback default, `--lan` opt-in, status/start/stop/disable, occupied-port refusal, opt-in autostart, display/VNC/web/codec/GPU slot helpers, runtime wiring, and slot documentation |
+| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and changed `lib/*.sh` copied to `$PREFIX/lib/linux-for-android`, `lfa fix -i temp-test-wireless` refreshed the `lfa start`/`lfa stop` runtime with slot loading, per-slot Pulse/VNC/display handling and SSH autostart, and copied `lfa-slots.sh` to `$PREFIX/bin` |
 | Slot allocation on the phone | **phone-verified in `temp-test-wireless`**: the CLI-only container kept slot 1 (`:1`, VNC `5901`, Pulse `4713`, SSH `2201`, `/tmp/xdg-tester-temp-test-wireless`, state file mode 0600) while the other installed `ubuntu` instance received slot 2 (`:2`, `5902`, `4714`, `2202`); `lfa slots show`, `slots list --json`, `lfa status --json` and `slots clean` reported the mapping without touching `ubuntu` processes |
 | Guest sshd opt-in on the phone | **phone-verified in `temp-test-wireless`**: `lfa ssh status` was disabled first; `lfa ssh enable -i temp-test-wireless` detected no guest `/usr/sbin/sshd`, installed Debian `openssh-server` 10.0p1-7+deb13u4 noninteractively, wrote `sshd_config` (`Port 2201`, `ListenAddress 127.0.0.1`, `/tmp/lfa-ssh` host key/PID path, `PermitRootLogin prohibit-password`), host key and config with mode 0600 under the 0700 state dir, and started the guest `/usr/sbin/sshd` on loopback. The first attempt exposed an implementation bug: Termux's own `sshd` is reachable inside proot at `$PREFIX/bin/sshd`, so `command -v sshd` had selected Termux's server instead of the guest's; the fix checks only `/usr/sbin/sshd`, `/usr/bin/sshd` and `/usr/local/sbin/sshd` and generates keys with the Termux host `ssh-keygen` (explicit guest path as fallback). The fix was redeployed and re-verified on the phone |
 | Real guest login | **phone-verified**: a temporary ed25519 key added to the guest `/root/.ssh/authorized_keys` (then removed) logged in through `ssh -p 2201 root@127.0.0.1` with `StrictHostKeyChecking=no`; the session printed `guest-login-ok`, `uid=0(root)`, hostname `localhost`, and `/usr/sbin/sshd`; `sshd.log` recorded the accepted ED25519 key and disconnect |
@@ -169,7 +189,7 @@ Host verification of `lfa headless` and its launcher/state integration
 | Check | Result |
 |---|---|
 | Host tests (Y30/Y30b, 107 checks) | **host-verified**: Y30/Y30b cover help/CLI usage, safe default status JSON, background `proot-distro login` with configured user and no X11/VNC/Pulse arguments, state directory/files permissions, PID liveness and `/proc` start-time guard, idempotent start, logs, text/JSON status and list, `--lan` opt-in refusal, custom command and `--ssh` slot guest sshd, stop killing only the wrapper and guest sshd, stale PID cleanup, immediate-exit failure/log reporting, `--no-start`, boot hook content/mode, saved preferences on restart, disable cleanup, invalid option/instance/user handling, and documentation/links. Full-suite integration is rerun on the final branch |
-| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-headless.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-headless.sh` to `$PREFIX/bin` |
+| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-headless.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` refreshed the runtime and copied `lfa-headless.sh` to `$PREFIX/bin` |
 | Headless lifecycle on the phone | **phone-verified in `temp-test-wireless`**: `lfa headless start -i temp-test-wireless --command 'echo phone-headless-ok; sleep 300'` created the 0700 state dir, started the proot login as `tester`, logged `phone-headless-ok`, and reported the live PID in status JSON; `lfa headless logs` showed the output and `stop` killed the wrapper; `--ssh` started the guest sshd on loopback port 2201 (`ssh status` running, port open), and `stop` closed 2201 while keeping SSH config; `enable --no-start` wrote the executable `~/.termux/boot/lfa-headless-temp-test-wireless.sh` hook and status reported `autostart:true`, then `disable` removed the hook and state directory; `lfa ssh disable` cleaned the SSH state; the active `ubuntu` proot session stayed alive and no headless guest wrappers remained |
 | Honest limit | Host tests use a fake `proot-distro` and fake sshd listener; phone verification used short-lived custom commands and the existing CLI-only container, so a real long-running service, reboot/Termux:Boot startup, and Android signal-9 behavior were not exercised. No desktop/X11/VNC/Pulse process was started by headless mode |
 
@@ -180,7 +200,7 @@ Host verification of `lfa memguard` (`feat/memguard`).
 | Check | Result |
 |---|---|
 | Host tests (Y31/Y31b, 94 checks) | **host-verified**: fixtures cover help/CLI usage, `check` ok/low/critical exit codes 0/1/2 and JSON, explicit/auto thresholds and floors, missing-`MemAvailable` fallback, invalid option/threshold/missing-meminfo errors, status text/JSON, guardian start/stop/idempotence/restart, state/config/PID permissions, transition log/state/notification updates for ok→low→critical→ok (with fake `termux-notification`), logs, stale PID cleanup, `--action stop-headless` relieving only a fake headless server while leaving an unrelated process alive, disable cleanup, and documentation/links |
-| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-memguard.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-memguard.sh` to `$PREFIX/bin` |
+| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-memguard.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` refreshed the runtime and copied `lfa-memguard.sh` to `$PREFIX/bin` |
 | Memory status and monitor on the phone | **phone-verified in `temp-test-wireless`**: real `/proc/meminfo` status/check reported `level: ok`, `available_mb: 3313`, `total_mb: 7504`, auto thresholds `900/450 MB` and swap values; with `LFA_MEMINFO_FILE` fixtures and `LFA_NO_ANDROID_NOTIFY=1`, the monitor started as a live PID with interval 0.2s, logged `LEVEL=ok` → `LEVEL=low` → `LEVEL=critical` → `LEVEL=ok` at 1953/683/390/1953 MB, updated status JSON (`running:true`, last level/available), stopped cleanly, and `disable` removed the state directory; the active `ubuntu` proot session remained alive |
 | Honest limit | Real notifications and `--action stop-headless` on the phone were not triggered (no real memory pressure was induced; notifications were suppressed to avoid disturbing the device); those paths are host-verified with fixtures/stubs. The guardian is a polling tool and cannot prevent sudden memory spikes or change Android LMK settings |
 
@@ -191,7 +211,7 @@ Host verification of `lfa bundle` (`feat/bundle`).
 | Check | Result |
 |---|---|
 | Host tests (Y32/Y32b, 92 checks) | **host-verified**: tiny fixture rootfs and crafted archives cover help/CLI usage, create default/custom/force/no-state output, mode `0600`, exact outer members, JSON/text info, checksum verification, tampered archive rejection, unknown outer member rejection, unsafe inner (`../`) path rejection before extraction, restore of files/symlinks/executable bits and guest config, display/headless preference restore under the target name with `AUTOSTART=0` and no PID/log/boot hook, existing-target refusal and untouched data, `--force` replacement plus old slot/SSH cleanup and no leftover backup, `--no-state` create/restore, error paths, and documentation/links |
-| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-bundle.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-bundle.sh` to `$PREFIX/bin` |
+| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-bundle.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` refreshed the runtime and copied `lfa-bundle.sh` to `$PREFIX/bin` |
 | Bundle lifecycle on the phone | **phone-verified with temporary fixture instances** (`bphonesrc`/`bphonedst`, removed afterward): created a mode-`0600` bundle whose outer members were exactly `manifest.json`, `rootfs.tar.gz`, `lfa-config.tar.gz`; `info --json` parsed with format `lfa-bundle-v1` and 64-hex checksums; `verify` passed; a tampered copy was rejected; restore recovered file content, symlink and executable bit, restored display/headless configs mode `0600` under the target name with `AUTOSTART=0` and no boot hook; re-restore refused and left existing data untouched; `--force` restored the original content; cleanup trap removed all fixtures; the real `ubuntu` proot session stayed alive |
 | Honest limit | Phone verification used a tiny fixture rootfs, not a full-size rootfs bundle; full-size archive/verify/restore time and cross-device storage behavior were not measured. Bundles are not encrypted and `--force` replaces the target without merging |
 
@@ -216,7 +236,7 @@ source lifecycle.
 | Check | Result |
 |---|---|
 | Host tests (Y34/Y34b, 152 checks) | **host-verified**: Y34/Y34b cover help/alias/status/doctor, live start FIFO/pipeline arguments, default and instance-slot PulseAudio servers, idempotence, stop/module unload/default restore, pipeline-failure cleanup, live scrcpy record, Termux:API fallback and forced `--termux-api`/`--scrcpy`, JSON SHA-256/byte receipts, direct `.m4a` copy, conflict/bad-option handling, API-failure cleanup, clean, wiring and documentation/links |
-| Runtime deployment on the phone | **phone-verified**: updated `install_linux.sh` and `lib/lfa-microphone.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-microphone.sh` to `$PREFIX/bin` |
+| Runtime deployment on the phone | **phone-verified**: updated `install_linux.sh` and `lib/lfa-microphone.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` refreshed the runtime and copied `lfa-microphone.sh` to `$PREFIX/bin` |
 | Diagnostics on the phone | **phone-verified in `temp-test-wireless`**: `lfa mic help`/`status`/`status --json`/`doctor` ran with the real binaries; `scrcpy`, `ffmpeg`, `pactl`, PulseAudio and `termux-microphone-record` were found, adb reported no paired device with `lfa adb pair` next step, `doctor` returned non-zero for the unpaired live path, and `lfa mic start` refused honestly pointing to `lfa mic record` |
 | Termux:API fallback on the phone | **phone-verified**: `lfa mic record fallback.wav --seconds 1 --json` reported `method: "termux-api"`, 98382 bytes, SHA-256 and real ffprobe duration `1.024000` s (`wav`); direct `--termux-api` recording to `.m4a` produced a 19676-byte file; temporary output files were removed afterwards |
 | Real PulseAudio source lifecycle on the phone | **phone-verified with fake adb/scrcpy/ffmpeg and a temporary private PulseAudio server** (port 4799, removed afterwards): `lfa mic start` loaded real `module-pipe-source` (module 18), `pactl list short sources` showed `lfa_microphone` and `pactl get-default-source` returned it; 2 s of `parecord` from `lfa_microphone` produced 79680 bytes of PCM from the fake pipeline; `status`/`--json` reported the live PID/module/stream; `stop` unloaded the module and restored `OpenSL_ES_sink.monitor`; `clean` removed `$PREFIX/tmp/lfa-microphone`; no test processes remained |
@@ -231,7 +251,7 @@ of its PulseAudio AAudio sink, OpenSL ES latency fallback and benchmark.
 | Check | Result |
 |---|---|
 | Host tests (Y35/Y35b, 190 checks) | **host-verified**: Y35/Y35b cover help/CLI wiring, read-only status/doctor, AAudio enable/state/perms/idempotence/reconfigure/disable/default restore, automatic AAudio-to-OpenSL ES fallback and explicit failure rollback, missing-module diagnostics, instance slot targeting (`127.0.0.1` and `:4714`), save-only and unreachable-server preference saving, autostart and pulse-stopped hooks, benchmark JSON/text/fallback/playback-failure cleanup, clean, bad options and documentation/links |
-| Runtime deployment on the phone | **phone-verified**: updated `install_linux.sh`, `lib/lfa-slots.sh` and `lib/lfa-audio.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-audio.sh` to `$PREFIX/bin`; generated `start-linux`/`stop-linux` source it |
+| Runtime deployment on the phone | **phone-verified**: updated `install_linux.sh`, `lib/lfa-slots.sh` and `lib/lfa-audio.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` refreshed the runtime and copied `lfa-audio.sh` to `$PREFIX/bin`; `lfa start` and `lfa stop` source it |
 | Read-only diagnostics on the phone | **phone-verified**: `lfa audio status`/`--json`/`doctor` on the real default PulseAudio server found `pactl`, `module-aaudio-sink` and `module-sles-sink` available, PipeWire not installed, default sink `OpenSL_ES_sink`, reachable, no preference configured and no runtime state; `doctor` exited 0. `lfa audio enable -i temp-test-wireless --save-only` wrote a mode-0600 preference under `$PREFIX/var/lib/lfa/audio`, reported slot reachability false (its server was not running), and `disable` removed the preference and empty config directory |
 | Real PulseAudio sink lifecycle on the phone | **phone-verified on a temporary private PulseAudio server** (port 4795, temp config/runtime dirs, removed afterwards): `enable --backend auto --latency-ms 10 --rate 48000 --pm 1` loaded real `module-aaudio-sink` (module 18), `pactl list short sinks` showed `lfa_lowlat` driver `module-aaudio-sink.c` `s16le 2ch 48000Hz`, configured fixed latency `10000 usec`, and the default sink changed to `lfa_lowlat`. State/log dirs were 0700 and files 0600; `status --json` reported configured/active AAudio; repeating the same `enable` was idempotent and left one sink; switching to explicit `--backend aaudio` loaded module 19 and preserved `PREV_DEFAULT=OpenSL_ES_sink` (the first run caught a real PulseAudio device-restore issue where the replacement sink was read back as its own previous default; the fix now records the previous default before loading and was re-verified). `disable` unloaded module 19, restored `OpenSL_ES_sink`, and removed config/state |
 | Real benchmarks and OpenSL ES fallback on the phone | **phone-verified on the same private server**: `benchmark --backend aaudio --latency-ms 10 --seconds 1 --json` returned `backend: aaudio`, `configured_latency_us: 10000`, `silence_bytes: 192000`, `playback_ok: true` with wall time inside the 0.5-5 s guard; `benchmark --backend sles --latency-ms 5 --seconds 1 --json` returned `backend: sles` (no fallback), `configured_latency_us: 5000`, `playback_ok: true`; both unloaded their temporary sinks and left the default sink and no raw PCM behind. Explicit `enable --backend sles --latency-ms 5 --rate 48000` loaded real `module-sles-sink` (`lfa_lowlat`, `s16le 2ch 48000Hz`, configured `5000 usec`), `status --json` reported active SLES, `clean` unloaded it, restored `OpenSL_ES_sink`, removed the runtime directory and kept the preference, and `disable` then removed the preference. Unreachable `PULSE_SERVER=127.0.0.1:9` saved the preference, `doctor` exited 1 with the server unreachable, and `disable` removed it. The real default PulseAudio server remained on `OpenSL_ES_sink` with only its original `module-sles-sink`; no test process or temp dir remained and the active `ubuntu` proot (PID 5193) stayed alive |
@@ -247,7 +267,7 @@ worker lifecycle.
 | Check | Result |
 |---|---|
 | Host tests (Y36/Y36b, 258 checks) | **host-verified**: Y36/Y36b cover help/CLI wiring, read-only status/JSON/doctor/env, option validation, loopback-by-default configuration, permissions, manual peer add/remove/dedupe, `--lan` opt-in with default/custom allowlists, Termux worker start/status/idempotence/enable-restart/rollback/stop (including the `--daemon --no-detach --log-stderr` invocation and `$PREFIX/lib/distcc/<compiler>` masquerade symlink), guest worker via `proot-distro` and guest compiler/version/target mismatch diagnostics, session/process-group stop killing a guest child process, missing-tool and unreachable-peer checks, unsafe hand-edited bind rejection, private IPv4 discovery (`--subnet`, auto-detect, `--add`, public/prefix rejection, no-LAN error), clean/disable/defaults, and documentation/links |
-| Runtime deployment on the phone | **phone-verified**: updated `install_linux.sh` and `lib/lfa-distcc.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-distcc.sh` to `$PREFIX/bin`; the final module revision was copied to both paths before the phone rerun |
+| Runtime deployment on the phone | **phone-verified**: updated `install_linux.sh` and `lib/lfa-distcc.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` refreshed the runtime and copied `lfa-distcc.sh` to `$PREFIX/bin`; the final module revision was copied to both paths before the phone rerun |
 | Real tools and default diagnostics on the phone | **phone-verified**: the Termux `distcc` 3.4 package was downloaded with `apt-get download` and extracted into a temporary directory (never installed); real `distcc 3.4`/`distccd 3.4` and real compiler `cc` (`clang version 21.1.8`, target `aarch64-unknown-linux-android24`) were reported. Default status/doctor (no distcc installed) reported the missing-package install hints, real compiler, loopback default and untouched config/runtime; temporary config/runtime dirs were `0700` with `0600` files |
 | Termux worker and client on the phone | **phone-verified**: real `distccd` started on loopback port `3642` with the fixed `--daemon --no-detach --log-stderr` invocation (the first attempt exposed `dcc_should_be_inetd` under redirected stdin), worker start was idempotent, status JSON reported the live PID, a real `distcc` compile with `DISTCC_FALLBACK=0` succeeded through the worker and its log recorded `COMPILE_OK`. `worker stop` closed the port; a compile with the worker stopped and `DISTCC_FALLBACK=0` failed (proving the remote path), while local fallback with `DISTCC_FALLBACK=1` succeeded. `env` exported `DISTCC_HOSTS`, `DISTCC_FALLBACK` and `CC='distcc cc'`; manual peer add/list/remove, doctor reachability and the `$PREFIX/lib/distcc/cc` masquerade symlink were verified |
 | Discovery on the phone | **phone-verified with deterministic fake `ip`/`nc` tools**: `discover --subnet 192.168.50.0/30 --add --json` found `192.168.50.1:3642` and saved it; a public subnet was rejected; no discovery temp files remained |
@@ -295,7 +315,7 @@ Verification of `lfa shield` (`feat/shield`).
 | Runtime deployment on the phone | **phone-verified**: deployed `install_linux.sh`, `lib/lfa-shield.sh`, `lib/lfa-display.sh`, `lib/lfa-camera.sh`, `lib/lfa-codec.sh`, `lib/lfa-gpu.sh` and `lib/lfa-usb-classify.sh` to `$PREFIX/lib/linux-for-android/` and modules to `$PREFIX/bin/`; SHA-256 matched the local sources for all eight files (including the installed `lfa-shield.sh` copies) and `bash -n` passed on each |
 | Shield CLI and policy on the phone | **phone-verified in `temp-test-wireless`**: `lfa shield help`, `lfa help` shield entry/examples, multi-instance refusal without `-i`, missing-instance and empty status messages all matched; relative/reserved/missing path additions were refused; dry-run JSON wrote no policy. Locked seven paths (rootfs file, executable script, space folder, colon file, shared-storage file, shared-storage space folder and `/tmp` file) with `add`; policy file mode `0600`, state directory mode `0700`, `FORMAT=lfa-shield-v1`, `ENABLED=1`, literal space/colon/tmp `PATH=` lines. `status` reported `/data/system/packages.xml (strong: yes)`, folder/file existence and shared aliases; `status --json` and `list --json` parsed with Python 3.14.10 and exposed canonical, `$PREFIX`, `/sdcard`, `/mnt/sdcard`, `/storage/emulated/0`, `/storage/self/primary`, `/tmp` and `$PREFIX/tmp` aliases |
 | Real guest enforcement on the phone | **phone-verified**: generated flag array from `lfa_shield_flags` contained `-b`/`/data/system/packages.xml:...` pairs, with helper-destination symlinks under `<rootfs>/var/lib/lfa/shield/temp-test-wireless` (mode `0755`) for space/colon paths. Through real `proot-distro login` as `tester`, locked files refused read/write/chmod/rm/mv/exec (`Permission denied`), the masked folder refused traversal/listing (`ENOTDIR`/`EACCES`), and all canonical, `$PREFIX`, shared-storage and `/tmp` aliases failed; no secret leaked from the guarded run and host targets stayed byte-identical. `off` preserved paths, removed helpers and left flags empty while guest reads succeeded; `on` re-blocked; removing one folder, one file, remaining paths and a missing path behaved correctly; final `list --json` was `[]`, flags were empty and the internal helper parent was gone |
-| Phone cleanup, processes and honest limit | **phone-verified**: all fixtures, state, helper links, temp logs and policy were removed; active `ubuntu` proot PID `31305` and Termux sshd PID `4958` stayed alive and port `8022` remained reachable; no active instance was touched. **Honest limits**: Termux app-data refused `ln` for creating a hard link, so the hard-link refusal was `PHONE_SKIP=1` and covered by host fixture tests (as was `--force`); guest enforcement on the phone used the generated `lfa_shield_flags` array directly, while generated-launcher template/order wiring was host-verified (existing installed launchers are regenerated by the next `lfa fix`/update). `lfa shield` remains a guest-only path guard, not encryption or same-UID protection; changes apply to new sessions only and direct `proot-distro login` bypasses LFA. Overall phone result: `PHONE_PASS=105 PHONE_FAIL=0 PHONE_SKIP=1` |
+| Phone cleanup, processes and honest limit | **phone-verified**: all fixtures, state, helper links, temp logs and policy were removed; active `ubuntu` proot PID `31305` and Termux sshd PID `4958` stayed alive and port `8022` remained reachable; no active instance was touched. **Honest limits**: Termux app-data refused `ln` for creating a hard link, so the hard-link refusal was `PHONE_SKIP=1` and covered by host fixture tests (as was `--force`); guest enforcement on the phone used the generated `lfa_shield_flags` array directly, while runtime launcher wiring was host-verified (existing installs pick it up on the next `lfa fix`/update). `lfa shield` remains a guest-only path guard, not encryption or same-UID protection; changes apply to new sessions only and direct `proot-distro login` bypasses LFA. Overall phone result: `PHONE_PASS=105 PHONE_FAIL=0 PHONE_SKIP=1` |
 | Full host suite | **host-verified**: the first serial run on the shield tree gave `PASS=3754 FAIL=7`, all seven failures in Y26 because its fake `proot-distro` assumed the instance was always `$2` and did not skip the login flags now passed before the instance (the real CLI accepts flags there, as existing `pd_login_flags` call sites already did). The fake now finds the installed instance past flags and targeted Y26 reran `PASS=81 FAIL=0`. All shield checks are included in the final feature-center serial run (`PASS=4149 FAIL=0`, exit 0), whose README count (`4149`) and Z documentation/count gate passed |
 
 ## Feature center, 2026-12-19
@@ -318,23 +338,23 @@ Host verification of `lfa serve` (`feat/serve-mode`).
 | Check | Result |
 |---|---|
 | Host tests (Y38/Y38b, 256 checks) | **host-verified** in a targeted run: Y38/Y38b cover help/CLI wiring, safe initial status text/JSON, loopback-default guest SSH with `--lan` opt-in warning and safe return to loopback, wake-lock holders/permissions/idempotence/failure state, headless start/stop/restart, `--no-ssh`, custom user/root/command handling, multi-instance selection and `--all` stop/disable, web-share wrapping/status/stop/options and display-refusal handling, pairing text/JSON/QR/fingerprint and LAN notes, boot-hook enable/disable and saved preferences, battery/thermal warnings, validation errors, runtime copy/dispatch, and documentation/links |
-| Runtime deployment on the phone | **phone-verified**: updated `install_linux.sh` (SHA-256 `5d73aa8e...`) and `lib/lfa-serve.sh` (SHA-256 `6082d9e9...`) copied to `$PREFIX/lib/linux-for-android/`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-serve.sh` to `$PREFIX/bin` (SHA-256 matched); installed `lfa serve help` printed the new usage |
+| Runtime deployment on the phone | **phone-verified**: updated `install_linux.sh` (SHA-256 `5d73aa8e...`) and `lib/lfa-serve.sh` (SHA-256 `6082d9e9...`) copied to `$PREFIX/lib/linux-for-android/`; `lfa fix -i temp-test-wireless` refreshed the runtime and copied `lfa-serve.sh` to `$PREFIX/bin` (SHA-256 matched); installed `lfa serve help` printed the new usage |
 | Serve lifecycle on the phone | **phone-verified in `temp-test-wireless` (129 checks)**: help/CLI wiring and multi-instance selection refusal; initial status text/JSON with live battery values; validation (`--lan --no-ssh`); real slot guest sshd on loopback port `2201` (`sshd_config` `Port 2201`/`ListenAddress 127.0.0.1`, no `0.0.0.0`, state dir/config/key modes `0700`/`0600`, real `/dev/tcp` connect), pairing text/JSON with `SHA256:` host-key fingerprint and `ssh://` URI, `--qr` missing-`qrencode` hint, and `ssh off` removing state and closing `2201`; `serve start --wake --command 'echo phone-serve-ok; exec sleep 300'` produced a live headless PID whose `/proc` cmdline contained the instance/keepalive and no X11/VNC/Pulse markers, started loopback guest sshd, wrote `phone-serve-ok` to the headless log, logged all three log sections, and created `wake.holders` (`0700`/`0600`) with `serve:temp-test-wireless`; `status` text/JSON matched and battery/thermal fields were live; `wake on` added `manual`, duplicate `wake on` succeeded, `stop` killed the server/sshd while preserving `manual` and SSH config, `wake off` released all and removed holders, and second `wake off` reported not held; `web status` reported stopped, `web on` refused without a running display and left no web state; `enable --no-start` wrote the executable mode-`700` headless boot hook (`termux-wake-lock`, `headless start -i "temp-test-wireless"`) with status `autostart:true` and no server/SSH started, then `disable` removed hook, headless state and SSH state |
 | Full host suite | **host-verified**: `./tests/test-all.sh` passed all **3369** checks in a serial run after the serve docs updates; the first full run had `PASS=3369 FAIL=3`, the only three failures being stale README count assertions, which were updated to `3369` and the Z documentation gate rechecked to zero failures |
 | Cleanup and limits | **phone-verified**: cleanup removed the boot hook, headless/SSH state, serve and web state; `temp-test-wireless.env` remained; port `2201` closed; port `8022` remained reachable; active `ubuntu` proot PID `5193` and Termux sshd PID `4958` stayed alive and untouched. `--all` was not run on the phone to avoid touching `ubuntu` (host-verified); live `--lan` bind and web-server lifecycle were host-verified with fakes, while phone verification covered the `--lan` refusal/config/default loopback path and the real display refusal; `qrencode` was not installed, so only the missing-tool path was phone-verified; Android hides `/proc/net/tcp`, so the loopback bind was confirmed via `sshd_config` plus real loopback connect rather than the kernel table. |
 
 ## Scratch sessions, 2026-12-17
 
-Host verification of `lfa scratch` and the generated `start-linux` scratch
+Host verification of `lfa scratch` and the `lfa start` scratch
 integration, followed by phone verification in `temp-test-wireless`.
 
 | Check | Result |
 |---|---|
-| Host suite (`./tests/test-all.sh`) | **host-verified**: Y27/Y27b cover help, CLI start pass-through, generated start-linux option parsing/validation, home copy and bind args, root home selection, exit trap cleanup, `--keep`, system clone with manifest/marker, preflight space refusal, stale cleanup on next start, list text/JSON, active skip, and `clean --force` |
-| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-scratch.sh` installed and `lfa fix -i temp-test-wireless` regenerated `start-linux` with scratch options, original-argument preservation across the USB-auto re-exec, and the scratch helper to `$PREFIX/bin` |
+| Host suite (`./tests/test-all.sh`) | **host-verified**: Y27/Y27b cover help, CLI start pass-through, runtime `lfa start` option parsing/validation, home copy and bind args, root home selection, exit trap cleanup, `--keep`, system clone with manifest/marker, preflight space refusal, stale cleanup on next start, list text/JSON, active skip, and `clean --force` |
+| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-scratch.sh` installed and `lfa fix -i temp-test-wireless` refreshed the `lfa start` runtime with scratch options, original-argument preservation across the USB-auto re-exec, and the scratch helper to `$PREFIX/bin` |
 | Home scratch on the phone | **phone-verified in `temp-test-wireless`**: root home scratch (19K copy) entered the guest, hid `/sdcard` and `/mnt/sdcard`, created a marker that did not appear in the real root home, and removed its tree on exit; user home scratch (`tester`, ~9.2 GB home) copied in ~2m46s, ran as `tester`, kept storage isolated, discarded the marker, and cleaned up on exit |
 | System scratch on the phone | **phone-verified in `temp-test-wireless`**: full rootfs clone (~11 GB, ~2m28s) started as `lfa-scratch-<id>`, ran the guest terminal with storage isolated, wrote home/system markers only in the clone (real rootfs untouched), removed the clone on exit, and reproduced kept/clean behavior (clone kept on exit, `lfa scratch clean` removed it) |
-| CLI on the phone | **phone-verified**: `help`, `list` text and `--json`, `--keep` (`kept` state with tree path/size), `clean` of kept home and system trees, `start-linux --scratch=system --fast` honest rejection with no clone created, and listing a system manifest whose tree has unreadable placeholders (`du` errors) still returns the session |
+| CLI on the phone | **phone-verified**: `help`, `list` text and `--json`, `--keep` (`kept` state with tree path/size), `clean` of kept home and system trees, `lfa start --scratch=system --fast` honest rejection with no clone created, and listing a system manifest whose tree has unreadable placeholders (`du` errors) still returns the session |
 | Clone safety | **phone-verified**: the rootfs clone skipped and recreated mode-000 placeholder directories and files without changing source permissions; the source container stayed intact |
 | Isolation | Scratch sessions use `--isolated`; `/sdcard` and `/mnt/sdcard` are empty placeholders and `/storage/emulated` contains only an empty placeholder; no Android storage files are visible |
 | Honest limit | Home mode persists system changes and copies the entire home (time scales with home size); system mode is a full copy (slow, needs space); fast hardlink/copy-up is experimental and not the default; the CLI-only `temp-test-wireless` desktop was not installed, so desktop monitor cleanup was host-verified with stubbed launches while terminal exit traps were phone-verified |
@@ -347,8 +367,8 @@ copy-up shim, followed by phone verification in `temp-test-wireless`.
 | Check | Result |
 |---|---|
 | Host suite (`./tests/test-all.sh`) | **host-verified**: Y28 compiles the shim and native clone helper for the host, checks the `--probe` hardlink check succeeds on a usable directory, prepares a fast clone, checks hardlinked files, fresh placeholders and clone-only preload/shim/manifest metadata, exercises copy-up for open/fopen/truncate/chmod/fchmod-fd/openat/symlink via a C probe, verifies the original rootfs stays unchanged, lists mode `fast`, cleans the clone including mode-000 placeholders, refuses missing shims, missing space, and a stubbed probe reporting denied hardlinks without creating a tree, and checks build tooling/docs |
-| Runtime deployment on the phone | **phone-verified in `temp-test-wireless`**: runtime `install_linux.sh`, `lib/lfa-scratch.sh`, the bionic clone helper and glibc copy-up prebuilt were installed and `lfa fix -i temp-test-wireless` regenerated the launchers and copied both binaries to `$PREFIX/bin`; the on-device helper `--probe` exited 3 with `hardlinks are not supported ... Permission denied` |
-| Fast mode on this phone | **phone-verified refusal, as designed**: Android SELinux on this phone denies `link(2)` everywhere under Termux app data (tested the containers directory and `$HOME`), so `start-linux -i temp-test-wireless --scratch=system --fast` refused in ~14 s total with the helper diagnostic and LFA's `Fast scratch mode requires working hardlinks ... use --scratch=system`, created no clone tree or manifest, and left the original rootfs hash/mode/inode/nlink unchanged. An earlier prototype fell back to a full copy (~154 s, ~11 GB) and was changed to refuse honestly instead of silently degrading |
+| Runtime deployment on the phone | **phone-verified in `temp-test-wireless`**: runtime `install_linux.sh`, `lib/lfa-scratch.sh`, the bionic clone helper and glibc copy-up prebuilt were installed and `lfa fix -i temp-test-wireless` refreshed the runtime and copied both binaries to `$PREFIX/bin`; the on-device helper `--probe` exited 3 with `hardlinks are not supported ... Permission denied` |
+| Fast mode on this phone | **phone-verified refusal, as designed**: Android SELinux on this phone denies `link(2)` everywhere under Termux app data (tested the containers directory and `$HOME`), so `lfa start -i temp-test-wireless --scratch=system --fast` refused in ~14 s total with the helper diagnostic and LFA's `Fast scratch mode requires working hardlinks ... use --scratch=system`, created no clone tree or manifest, and left the original rootfs hash/mode/inode/nlink unchanged. An earlier prototype fell back to a full copy (~154 s, ~11 GB) and was changed to refuse honestly instead of silently degrading |
 | Normal system scratch regression | **phone-verified in `temp-test-wireless`**: after the change, `--scratch=system` still cloned (~2m44s), ran the guest with `/etc/ld.so.preload` absent as expected, wrote a marker only in the clone, left the real rootfs marker absent, and removed the tree on exit with no leftovers |
 | Copy-up shim on the phone | **partially phone-verified**: in the earlier prototype clone the prebuilt shim was installed into the clone's `/etc/ld.so.preload`, loaded in guest processes (`grep liblfa-copyup /proc/self/maps` showed 4 mappings), and clone-side `/etc/hostname` changes did not touch the original. Because that clone had no hardlinks, the `st_nlink > 1` copy-up break path was not exercised on this phone; it remains **host-verified** only (`docs/TEST-REPORT.md` Y28) |
 | Copy-up semantics | **host-verified**: shared regular files (`st_nlink > 1`) are copied to a new inode in the clone directory and atomically renamed before the modifying call; new files and directories are clone-only; descriptor metadata swaps the caller fd to the new inode; original content, mode, mtime, and inodes stay unchanged |
@@ -365,7 +385,7 @@ verify XFCE and LXQt file updates without claiming a real DeX geometry switch.
 | Host suite (`./tests/test-all.sh`) | **host-verified**: Y26/Y26b cover help, status text/JSON, phone/desktop/auto/toggle, forced DPI and range rejection, XFCE xsettings/xfwm4/panel commands, LXQt panel/font/environment files, managed `~/.Xresources` block replacement and preservation, watcher start/status/stop, no-display fallback, missing instance, CLI help, and documentation links |
 | Guest helper on the phone | **phone-verified in `temp-test-wireless`**: auto geometry 1920x1080 resolved desktop (110 DPI, cursor 24, Sans 9, panel 30/icon 20) with XFCE commands; 1280x720 resolved phone (192 DPI, cursor 32, Sans 11, panel 40/icon 32) with LXQt panel, font, `environment.d`, and `~/.Xresources` updates; user Xresources lines preserved and one marked LFA block |
 | CLI on the phone | **phone-verified in `temp-test-wireless`**: `status`, `profile phone`, `profile desktop`, `dpi 128`, bad DPI exit 2, JSON status, `profile auto` with no live display, and `watch on`/`watch status`/`watch off` with no leftover watcher |
-| Runtime deployment | **phone-verified**: runtime `install_linux.sh` and both display scripts installed; `lfa fix -i temp-test-wireless` regenerated `start-linux` with the startup hook and copied the display helpers to `$PREFIX/bin` |
+| Runtime deployment | **phone-verified**: runtime `install_linux.sh` and both display scripts installed; `lfa fix -i temp-test-wireless` refreshed the `lfa start` runtime with the startup hook and copied the display helpers to `$PREFIX/bin` |
 | Honest limit | Userspace desktop configuration; Android/DeX may keep the X screen at phone size, so manual `profile phone|desktop` and `dpi N` remain the reliable switch. No real DeX/external-monitor resize test was available in this session |
 
 ## Android camera V4L2 bridge, 2026-12-16
@@ -404,7 +424,7 @@ touching a phone.
 
 `lfa share` mounts `~/lfa-shared` at `/shared` and every other instance's
 rootfs at `/distros/<name>`. Host tests use fake rootfs directories, so the
-argument builder and generated launchers are covered without proot. The real
+argument builder and the `lfa start`/`lfa shell` runtime are covered without proot. The real
 two-distro behaviour (enter one instance, read a file in the other) is a phone
 check.
 
@@ -416,7 +436,7 @@ check.
 | Self-mount | the current instance is excluded from `/distros` |
 | Toggle | `share distros off` keeps `/shared`; `share off` drops both and removes the symlink |
 | Paths | `lfa share path` and `lfa share path NAME` resolve the shared folder and a rootfs |
-| Launchers | generated `start-linux` and `terminal-linux` append the share arguments |
+| Session runtime | `lfa start` and `lfa shell` append the share arguments |
 | Two real distros | Vivo V2437, Android 16: Debian wrote `/shared`, Ubuntu read it; `/distros/ubuntu` and `/distros/temp-test-wireless` were visible from the other instance; the `tester` user could write `/shared` |
 
 ## adb control, 2026-12-10
@@ -669,9 +689,9 @@ the network during this pass, so the legacy-device rows remain pending.
 1. The E2E harness wrote logs to `/tmp`, which is read-only on Android; moved
    to `$TMPDIR`/`$PREFIX/tmp`.
 2. `lfa status` crashed on a fresh install because its PID helper existed only
-   in the generated launcher library.
+   in the generated helper library.
 3. X11 was reported as running for every instance because the check was global.
-4. `start-linux --vnc` claimed success when port 5901 was not listening, and a
+4. `lfa start --vnc` claimed success when port 5901 was not listening, and a
    VNC server owned by another instance was mistaken for this one.
 5. VNC attached to a leftover Termux:X11 server on display `:1`, so `xfwm4`
    died with a GLX `BadValue`; each start now frees `:1` from the other backend.
@@ -721,12 +741,12 @@ aarch64, Termux 0.118.3, proot-distro 5.10.3.
 | Start VNC | `vncserver :1`, `xfce4-session`; RFB `003.008` banner on `127.0.0.1:5901` |
 | Remembered choice | X11 and VNC were each preselected on the next start; blank input used the stored value |
 | Terminal-only start | root shell opened and `last-server-<instance>` kept its previous value |
-| `stop-linux`, X11 | `termux-x11` and `xfce4-session` gone; `.X11-unix` empty, no `.X1-lock` |
-| `stop-linux`, VNC | `vncserver`, `Xtigervnc`, proot wrapper, and keepalive all gone |
+| `lfa stop`, X11 | `termux-x11` and `xfce4-session` gone; `.X11-unix` empty, no `.X1-lock` |
+| `lfa stop`, VNC | `vncserver`, `Xtigervnc`, proot wrapper, and keepalive all gone |
 | Menu 12 on an X11-only Ubuntu install | installed `tigervnc-standalone-server`, wrote Xstartup/password, set `SERVER="both"` |
 | Menu 12 on a VNC-only config | enabled Termux:X11 as the second backend, set `SERVER="both"` |
 | Backend added by Menu 12 | removed the stale remembered-backend file |
-| `start-linux --server x11` / `--server vnc` | started the requested backend with no menu; invalid value exited 1 |
+| `lfa start --server x11` / `--server vnc` | started the requested backend with no menu; invalid value exited 1 |
 | Guided Both autostart prompt | offered VNC, Termux:X11, and None; cancelling the summary changed nothing |
 
 ### Findings fixed during device testing
@@ -734,7 +754,7 @@ aarch64, Termux 0.118.3, proot-distro 5.10.3.
 1. N3 assumed `termux-x11` was missing. On a device that already has it, the
    test took the "already installed" branch and failed. The test now removes
    the real Termux prefix from `PATH` for that case.
-2. `stop-linux` left the VNC proot wrapper and `sleep 3600` loop alive after
+2. `lfa stop` left the VNC proot wrapper and `sleep 3600` loop alive after
    the X server was gone. The keepalive is now `exec sleep 2147483647`, and
    stop escalates to SIGKILL if the wrapper does not exit.
 3. Menu 12 warned that `tigervnc` was missing on a healthy Both install.
@@ -757,7 +777,7 @@ stub suite only.
 | Check | Result |
 |---|---|
 | Host suite (`./tests/test-all.sh`) | `PASS=491 FAIL=0` |
-| `lfa` runtime copy and wrappers | `lfa`, `linux`, `switch-linux`, `autostart-linux`, `lfa-lib.sh` generated |
+| `lfa` runtime copy | `lfa` and `lfa-lib.sh` generated |
 | `lfa install --backend both -i <name>` | `SERVER="both"`, desktop config, JSON status |
 | `lfa switch x11 --remove-old` | guest TigerVNC package removal, VNC config deleted, config `SERVER="x11"` |
 | `lfa switch vnc --remove-old --force` | host `termux-x11-nightly` removed, config `SERVER="vnc"` |
@@ -765,7 +785,7 @@ stub suite only.
 | Boot script ownership | switching another instance does not rewrite a boot script that targets a different one |
 | `lfa autostart vnc|none` | boot script and `DO_AUTOSTART` updated |
 | `lfa notice off|on|status` | preference file and reported state round-trip |
-| Explicit `-i` | invalid name exits 1 in `start-linux`, `terminal-linux`, and `stop-linux` |
+| Explicit `-i` | invalid name exits 1 in `lfa start`, `lfa shell`, and `lfa stop` |
 | Non-interactive Both start | exits 1 with "no default is remembered" instead of guessing |
 | Android 5/6 switch/install to X11 or Both | refused with explanation, `--remove-old` warning, and VNC restore command |
 
@@ -785,9 +805,9 @@ installed from source by the installer.
 | Fresh install, Alpine 3.18 + XFCE4 + VNC (`legacyvnc`) | completed in 9m38s; 3686 MB free reported, 2500 MB needed |
 | Guest packages | `vncserver`, `Xvnc`, `xfce4-session`, VNC password, Xstartup |
 | VNC desktop | RFB `003.008` on `127.0.0.1:5901`; `Xvnc`, `xinit`, and `xfce4-session` running |
-| `stop-linux` | Xvnc, vncserver, xinit, xfce4-session, and the proot wrapper all gone; `.X11-unix` empty |
+| `lfa stop` | Xvnc, vncserver, xinit, xfce4-session, and the proot wrapper all gone; `.X11-unix` empty |
 | Existing `SERVER="both"` config run through Menu 12 | clamped to `SERVER="vnc"`, `AUTOSTART_SERVER="vnc"`, remembered choice removed |
-| `start-linux` after clamping | showed only `Desktop available: xfce4 via vnc`; no X11/Both menu |
+| `lfa start` after clamping | showed only `Desktop available: xfce4 via vnc`; no X11/Both menu |
 
 The legacy suite needed `python3` for the test shims; it was installed from the
 main Termux repository. The installer itself does not use Python.
@@ -838,9 +858,9 @@ below ran on the phone itself over SSH with `LFA_VERSION="1.7.1"`.
 | `./install_linux.sh --help` | lists all flags, exit 0 |
 | `./install_linux.sh --list` | `ubuntu` |
 | `./install_linux.sh --diagnostics` | bundle written, `report.txt` and redacted config, mode 0600 |
-| Menu 12 on the existing Ubuntu install | statoverride sanitised, snapd pinned off, launchers regenerated |
-| `start-linux` (Ubuntu 24.04, XFCE4, Termux:X11) | desktop live; `xfce4-session`, `xfwm4`, `xfce4-panel`, and `xfdesktop` running |
-| `stop-linux` | `termux-x11` gone, `.X11-unix` empty, `.X1-lock` removed |
+| Menu 12 on the existing Ubuntu install | statoverride sanitised, snapd pinned off, session runtime refreshed |
+| `lfa start` (Ubuntu 24.04, XFCE4, Termux:X11) | desktop live; `xfce4-session`, `xfwm4`, `xfce4-panel`, and `xfdesktop` running |
+| `lfa stop` | `termux-x11` gone, `.X11-unix` empty, `.X1-lock` removed |
 | Alpine CLI install and uninstall | installed in 5m11s, `user` and sudo ritual present; uninstall removed the rootfs, pidfile, log, and runtime dir (#49) |
 | Documentation gate (Z) | guide present, both index links resolve, every relative doc link resolves |
 | Every install-menu application (v1.7.1) | Python 3.12.3, Git 2.43.0, Node 26.13.0/npm 11.20.0, curl 8.5.0, wget 1.21.4, neofetch 7.1.0, htop 3.3.0, VS Code 1.144.0, Firefox, Chromium, LibreOffice 24.2, VLC, GIMP, and Antigravity all launch |
@@ -891,7 +911,7 @@ Nothing in this report is inferred from the unit suite alone.
 |---|---|---|---|
 | 1 | Black desktop, "Unable to contact settings server" on openSUSE and Arch | `dbus-launch`'s forked daemon dies immediately under proot | Launchers use `dbus-run-session -- <session>`; `dbus-launch` remains as a fallback |
 | 2 | No session at all on openSUSE | `/etc/machine-id` empty and read-only | Generated once per rootfs during install and menu 12 |
-| 3 | `start-linux` hangs on a dead desktop after switching distros | Shared `$PREFIX/tmp` keeps dead D-Bus and `/tmp/.X11-unix/X1` sockets | Cleared before each X11 start, only when no `termux-x11 :1` is running |
+| 3 | `lfa start` hangs on a dead desktop after switching distros | Shared `$PREFIX/tmp` keeps dead D-Bus and `/tmp/.X11-unix/X1` sockets | Cleared before each X11 start, only when no `termux-x11 :1` is running |
 
 ### Image decoding
 

@@ -6,8 +6,8 @@ limitation; this page explains how to diagnose a failure, what the error
 means inside proot, and how to verify the fix.
 
 Everything here is for the manager (v1.7.x) running in Termux on Android.
-Commands that say *inside the distro* are run in a guest shell opened with
-`start-linux` → 2) Root terminal (or `terminal-linux`). Commands that say
+Commands that say *inside the distro* are run in a guest shell opened by
+choosing Root terminal in `lfa start` (or running `lfa shell --root`). Commands that say
 *in Termux* are run before you enter the distro.
 
 > Before you change anything: run `./install_linux.sh --diagnostics`.
@@ -32,18 +32,18 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | `Cannot establish any listening sockets` | [§3.1](#31-cannot-establish-any-listening-sockets) |
 | `No distributions installed` | [§3.2](#32-no-distributions-installed) |
 | `Multiple distributions found` / `Choose one with -i NAME` | [§3.10](#310-lfa-needs-an-instance-name) |
-| `start-linux opens the start menu` | [§3.11](#311-the-start-linux-change-notice) |
+| `lfa is the command for every Linux-for-Android action` | [§3.11](#311-the-lfa-start-change-notice) |
 | `Termux:X11 is still used by another installed distro` | [§3.9](#39-how-do-i-switch-between-termuxx11-and-vnc) |
 | `Older Android detected` / `Termux:X11` fails on Android 5/6/7 | [§4.0](#40-termuxx11-is-experimental-on-android-567) |
 | Black screen, `Unable to contact settings server` | [§3.3](#33-black-screen-or-unable-to-contact-settings-server) |
 | Desktop dies with `Gtk:ERROR ... Bail out!` | [§3.4](#34-desktop-dies-with-a-gtk-bail-out) |
 | `Non UTF-8 locale` or apps exit with status 8 | [§3.5](#35-non-utf-8-locale) |
 | No panel, no wallpaper, no window borders | [§3.6](#36-panel-wallpaper-or-window-borders-are-missing) |
-| `stop-linux` leaves Termux:X11 open | [§3.7](#37-stop-linux-leaves-termuxx11-open) |
-| `start-linux` starts a second desktop | [§3.8](#38-start-linux-starts-a-second-desktop) |
+| `lfa stop` leaves Termux:X11 open | [§3.7](#37-lfa-stop-leaves-termuxx11-open) |
+| `lfa start` starts a second desktop | [§3.8](#38-lfa-start-starts-a-second-desktop) |
 | Need to switch between Termux:X11 and VNC | [§3.9](#39-how-do-i-switch-between-termuxx11-and-vnc) |
 | `lfa` says no instance, or a command does nothing | [§3.10](#310-lfa-needs-an-instance-name) |
-| `start-linux` shows a notice about `linux` and `lfa` | [§3.11](#311-the-start-linux-change-notice) |
+| `lfa start` shows a notice about the new commands | [§3.11](#311-the-lfa-start-change-notice) |
 | Termux:X11 shows "display :1 not found" | [§4.1](#41-termuxx11-says-display-1-not-found) |
 | Screen is the wrong size or rotated | [§4.2](#42-wrong-resolution-or-rotation) |
 | Touch pointer is offset, keys are missing | [§4.3](#43-touch-pointer-keyboard-and-clipboard) |
@@ -114,7 +114,7 @@ the name from this output in every later command.
 | Log | Path | Written when |
 |---|---|---|
 | Manager debug log | `~/.config/linux-for-android/debug.log` | only with `--debug` |
-| Desktop session | `~/start-linux-session.log` inside the distro | every `start-linux` |
+| Desktop session | `~/start-linux-session.log` inside the distro | every desktop start |
 | VNC server | `$PREFIX/tmp/lfa-vnc-<instance>.log` | VNC installs |
 | VNC session | `~/.vnc/*.log` inside the distro | VNC installs |
 | Guest setup script | printed by `--debug`; kept for inspection | `--debug` |
@@ -271,8 +271,8 @@ with this exact message.
 Why: `dpkg` refuses to run unless uid is 0. The user shell runs as your
 normal uid; proot cannot elevate it.
 
-Fix: use the root terminal (option 2 in `start-linux`), or prefix with
-the sudo shim:
+Fix: use the root terminal (choose Root terminal in `lfa start`, or run
+`lfa shell --root`), or prefix with the sudo shim:
 
 ```bash
 sudo apt install -y <package>
@@ -352,7 +352,7 @@ unpacking.
 
 Symptom: the phone rebooted, Termux was killed, or you pressed Ctrl+C
 during package setup. `proot-distro list` shows the instance but
-`start-linux` fails.
+`lfa start` fails.
 
 Why: the rootfs exists but package configuration did not finish.
 
@@ -364,7 +364,7 @@ Fix, in this order:
    10) Uninstall, 1) Install and 7) Restore.
 3. A backup made before the failure is the safest path; see §8.3.
 
-Verify: `start-linux` reaches the desktop and the session log has no
+Verify: `lfa start --desktop` reaches the desktop and the session log has no
 `dpkg` or `apt` error.
 
 ### 2.10 Package not found after installation
@@ -392,7 +392,7 @@ mirror.
 
 ### 3.1 `Cannot establish any listening sockets`
 
-Symptom: `start-linux` immediately prints *"Cannot establish any listening
+Symptom: `lfa start` immediately prints *"Cannot establish any listening
 sockets - Make sure an X server isn't already running"*.
 
 Why: a display server from an earlier session is still alive, or it died
@@ -402,10 +402,10 @@ clean up.
 Fix:
 
 ```bash
-stop-linux
+lfa stop
 ```
 
-`stop-linux` kills the session, the display server and PulseAudio, then
+`lfa stop` kills the session, the display server and PulseAudio, then
 removes stale sockets. Start again. If it still fails, inspect and remove only
 the stale files:
 
@@ -415,14 +415,14 @@ ls -l "$PREFIX/tmp/.X11-unix" "$PREFIX/tmp/.X1-lock"
 ```
 
 If no matching process is alive, remove `$PREFIX/tmp/.X11-unix/X1` and
-`$PREFIX/tmp/.X1-lock`, then run `start-linux`. Do not remove them while a
+`$PREFIX/tmp/.X1-lock`, then run `lfa start`. Do not remove them while a
 server is running. Two servers on `:1` cannot coexist.
 
 Verify: `xdpyinfo` inside the distro prints dimensions.
 
 ### 3.2 `No distributions installed`
 
-Symptom: `start-linux` prints that no distributions are installed, but the
+Symptom: `lfa start` prints that no distributions are installed, but the
 installer said it finished.
 
 Why: the instance name in the launcher does not match the folder
@@ -438,11 +438,11 @@ ls "$PREFIX/var/lib/proot-distro/installed-rootfs" 2>/dev/null
 ```
 
 Install again if the list is empty. If the name is present, run 12) Apply
-Latest Fixes. It regenerates `start-linux` from the actual instance list.
+Latest Fixes so the runtime and shortcuts are current.
 
 ### 3.3 Black screen or "Unable to contact settings server"
 
-Symptom: Termux:X11 opens, `start-linux` says the desktop started, but you
+Symptom: Termux:X11 opens, `lfa start` says the desktop started, but you
 see only black or an XFCE error. The log contains
 `dbus-update-activation-environment: unable to connect to D-Bus`.
 
@@ -453,8 +453,8 @@ Fix: update to v1.5.6+ and run 12) Apply Latest Fixes. The launcher
 prefers `dbus-run-session` and the installer generates `machine-id`. Then:
 
 ```bash
-stop-linux
-start-linux
+lfa stop
+lfa start
 ```
 
 Verify: `pgrep -af dbus-daemon` inside the distro shows a session bus, and
@@ -492,7 +492,7 @@ Why: the session was started without a UTF-8 locale. Some minimal images
 do not set `LANG`.
 
 Fix: run 12) Apply Latest Fixes (current launchers export
-`LANG=C.UTF-8`), then `stop-linux` and `start-linux`. To verify inside the
+`LANG=C.UTF-8`), then `lfa stop` and `lfa start`. To verify inside the
 distro:
 
 ```bash
@@ -530,18 +530,18 @@ Missing borders specifically mean `xfwm4` is not running; the command above
 fixes that until the next session. If it recurs, reinstall the desktop
 packages through the manager.
 
-### 3.7 `stop-linux` leaves Termux:X11 open
+### 3.7 `lfa stop` leaves Termux:X11 open
 
-Symptom: `stop-linux` finished, but the Termux:X11 app window is still on
+Symptom: `lfa stop` finished, but the Termux:X11 app window is still on
 screen.
 
 Why: Android does not allow one app to close another app's window.
-`stop-linux` stops the Linux servers, not the Android activity.
+`lfa stop` stops the Linux servers, not the Android activity.
 
-Fix: swipe Termux:X11 away from Recents. The next `start-linux` reuses
+Fix: swipe Termux:X11 away from Recents. The next `lfa start` reuses
 the app. This is normal and not a leak.
 
-### 3.8 `start-linux` starts a second desktop
+### 3.8 `lfa start` starts a second desktop
 
 Symptom: windows from two sessions appear, or the screen shows only a cross
 cursor because no window manager won display `:1`.
@@ -554,12 +554,12 @@ Fix: current versions refuse to start a session when one is already running:
 
 ```text
 A desktop for ubuntu is already running on display :1.
-  stop it:    stop-linux -i ubuntu
-  restart it: linux -i ubuntu --restart
+  stop it:    lfa stop -i ubuntu
+  restart it: lfa start --desktop -i ubuntu --restart
 ```
 
 `--restart` stops the old session (including its guest proot wrapper) and
-starts a fresh one. `stop-linux` now kills the desktop session process, not
+starts a fresh one. `lfa stop` now kills the desktop session process, not
 only the X server, so a stale session cannot survive a stop or a backend
 switch.
 
@@ -581,8 +581,8 @@ nothing inside a GUI session. If you upgraded from an older version, run
 
 ### 3.9 How do I switch between Termux:X11 and VNC?
 
-If both backends are installed, `linux` and `start-linux` show a desktop entry
-for each one. Pick the backend you want. After a desktop start, the manager
+If both backends are installed, `lfa start` shows a desktop entry for each
+one. Pick the backend you want. After a desktop start, the manager
 remembers the choice and preselects it next time. Terminal-only sessions do not
 change it.
 
@@ -608,7 +608,7 @@ success.
 
 If a desktop was running when you switch, it is restarted on the new backend.
 Use `--no-start` to leave it stopped, or start it yourself with
-`linux -i <instance>`. A switch no longer leaves an empty display behind, so
+`lfa start --desktop -i <instance>`. A switch no longer leaves an empty display behind, so
 opening Termux:X11 after the switch shows the desktop instead of a lone cross
 cursor.
 
@@ -629,7 +629,7 @@ The access itself works through proot, so the warning is false. Run:
 
 ```bash
 lfa storage fix -i <instance>
-lfa start -i <instance> --restart
+lfa start --desktop -i <instance> --restart
 ```
 
 The fix gives the desktop user gid 1023 as its primary group, recreates the
@@ -697,7 +697,7 @@ lfa list
 
 ### 3.10a Two instances collide on display, VNC, Pulse or SSH ports
 
-Symptom: `start-linux -i <instance>` reports the display or VNC port is
+Symptom: `lfa start -i <instance>` reports the display or VNC port is
 already in use, audio comes from the wrong instance, or a guest SSH listener
 does not answer.
 
@@ -759,21 +759,20 @@ sshd; `--lan` requires it explicitly and binds `0.0.0.0` only for a trusted
 network. Termux's own sshd on `8022` is separate and is never changed. See
 [HEADLESS.md](HEADLESS.md).
 
-### 3.11 The `start-linux` change notice
+### 3.11 The `lfa start` change notice
 
-Symptom: every interactive `start-linux` run prints a short notice about
-`linux`, `lfa`, and the start menu.
+Symptom: every interactive `lfa start` run prints a short notice about the new
+`lfa` commands and the start menu.
 
-Why: `start-linux` keeps its menu (desktop, terminals, stop, manager, quit),
-but the new daily commands are `linux` (desktop) and `lfa` (everything else).
-The notice is shown once per interactive classic run so existing users can
-find them.
+Why: `lfa start` opens the start menu (desktop, terminals, stop, manager,
+quit), and the notice points to `lfa start`, `lfa shell`, `lfa stop`, and
+`lfa menu`. The older separate launcher commands are no longer installed.
 
 Fix: hide it permanently with `lfa notice off`. `lfa notice on` brings it back,
 and `lfa notice status` reports the current value. For one run use
-`start-linux --no-notice`; for scripts and widgets use `LFA_NO_NOTICE=1`.
-`linux`, Termux:Boot, and non-interactive runs never print it. The preference
-is stored in `~/.config/linux-for-android/preferences.conf`.
+`lfa start --no-notice`; for scripts and widgets use `LFA_NO_NOTICE=1`.
+`lfa start --desktop`, Termux:Boot, and non-interactive runs never print it.
+The preference is stored in `~/.config/linux-for-android/preferences.conf`.
 
 ## 4. Display and input
 
@@ -800,7 +799,7 @@ lfa start -i <instance> --vnc
 
 If X11 packages failed to install, `--remove-old` did not delete VNC; the
 instance still has VNC installed and the command above restores its config.
-If a config says `SERVER="x11"`, `start-linux` warns and attempts X11; if the
+If a config says `SERVER="x11"`, `lfa start` warns and attempts X11; if the
 packages cannot be installed it exits with the log path and the same switch
 command.
 
@@ -834,7 +833,7 @@ cached its DPI. See [DISPLAY.md](DISPLAY.md) for the rules and commands.
 
 ### Scratch sessions
 
-Symptom: `start-linux --scratch` refuses to start, a temporary tree remains
+Symptom: `lfa start --scratch` refuses to start, a temporary tree remains
 after a crash, or `/sdcard` and `/storage` are empty inside the session.
 
 Why: scratch sessions are intentionally isolated and temporary. Home mode
@@ -850,12 +849,12 @@ Fix:
 lfa scratch list
 lfa scratch clean
 lfa scratch clean --force     # also stop/remove active sessions
-start-linux --scratch --restart
+lfa start --scratch --restart
 ```
 
 If it reports insufficient space, free space on `/data` or lower the margin
 with `LFA_SCRATCH_MARGIN_KB`; system mode needs room for a full rootfs copy.
-If an active session refuses a new one, stop it with `stop-linux -i NAME` or
+If an active session refuses a new one, stop it with `lfa stop -i NAME` or
 use `--restart`. Use a normal (non-scratch) session when you need Android
 shared storage. See [SCRATCH.md](SCRATCH.md).
 
@@ -879,7 +878,7 @@ recursive permission repair.
 ### 4.1 Termux:X11 says display :1 not found
 
 Symptom: `xdpyinfo` fails with `unable to open display ":1"`, or
-`start-linux` reports that `termux-x11` is missing.
+`lfa start` reports that `termux-x11` is missing.
 
 Why: the Termux:X11 app and the `termux-x11` host package are two
 different things. The app provides the Android display; the package provides
@@ -891,7 +890,7 @@ Fix:
 1. Install Termux:X11 from F-Droid (or the project's releases) on the
    phone.
 2. In Termux: `pkg install x11-repo && pkg install termux-x11-nightly`.
-3. Open the Termux:X11 app once, then run `start-linux`.
+3. Open the Termux:X11 app once, then run `lfa start`.
 
 Verify: `pgrep -af termux-x11` shows the server, and `xdpyinfo` prints
 `dimensions`.
@@ -906,8 +905,8 @@ with a geometry from a different orientation or a previous device.
 Fix: rotate the phone to the orientation you want, then restart:
 
 ```bash
-stop-linux
-start-linux
+lfa stop
+lfa start
 ```
 
 For VNC installs the geometry is fixed at install time. Change it in
@@ -1305,10 +1304,10 @@ xdotool search --name "Visual Studio Code" windowmove 0 0
 
 ### 5.5 App closes with the terminal
 
-Symptom: a GUI app started from a one-off `terminal-linux` shell vanishes
-when that shell exits.
+Symptom: a GUI app started from a one-off `lfa shell` vanishes when that
+shell exits.
 
-Why: the app is a child of that shell's session. `start-linux` owns the
+Why: the app is a child of that shell's session. `lfa start` owns the
 desktop session; a separate login is a different session and may be killed
 when it exits.
 
@@ -1330,7 +1329,7 @@ no audio.
 
 Why: PulseAudio runs in Termux, and the guest reaches it over
 `PULSE_SERVER=127.0.0.1`. If the host daemon died (Android killed it, or a
-previous `stop-linux` left a stale socket), the guest has no server.
+previous `lfa stop` left a stale socket), the guest has no server.
 
 Fix:
 
@@ -1343,7 +1342,7 @@ Fix:
    pulseaudio --start --load="module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1" --exit-idle-time=-1
    ```
 
-3. Restart the desktop (`stop-linux`, `start-linux`) so the session picks up
+3. Restart the desktop (`lfa stop`, `lfa start`) so the session picks up
    `PULSE_SERVER`.
 4. Test with a local file in VLC, not a streaming site, to separate network
    problems from audio problems.
@@ -1486,7 +1485,7 @@ Common causes:
 - **The VirGL server is stopped.** The verdict says
   `GPU not active (server stopped)`. Check with
   `pgrep -af virgl_test_server`, then start the desktop again with
-  `lfa start -i <instance> --restart`. The server starts with the X11 session.
+  `lfa start --desktop -i <instance> --restart`. The server starts with the X11 session.
 - **The instance uses VNC.** VNC renders in software and has no path to the
   phone GPU, so the verdict is `software (VNC cannot use VirGL)`. Switch the
   backend first with `lfa switch x11 -i <instance>`, then run
@@ -1601,7 +1600,8 @@ Why: the sudo shim stores a salted SHA-256 hash captured at install time.
 Changing the Linux account password with `passwd` does not update the shim,
 and a reinstall with a different password replaces it.
 
-Fix: the root terminal (`start-linux` → 2) never asks for a password.
+Fix: the root terminal (`lfa shell --root`, or Root terminal in the `lfa start`
+menu) never asks for a password.
 For the shim, reset its hash from the root terminal. This prompts without
 echoing and does not put the password in your shell history:
 
@@ -1679,7 +1679,7 @@ Fix: use Termux as the bridge.
    termux-setup-storage
    ```
 
-2. Copy files through the shared `/tmp`, which `start-linux` already maps:
+2. Copy files through the shared `/tmp`, which `lfa start` already maps:
 
    ```bash
    # in Termux
@@ -1738,7 +1738,7 @@ release.
 ### 8.4 Uninstalled distro still appears
 
 Symptom: menu 10) Uninstall says the instance was removed, but
-`proot-distro list` (or `start-linux`) still shows it.
+`proot-distro list` (or `lfa start`) still shows it.
 
 Why: an older uninstall could stop half-way when a session was still
 running or the rootfs was already damaged, leaving a ghost container.
@@ -1806,7 +1806,7 @@ If the IP works but names do not, DNS is the problem. In the guest, as root:
 printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf
 ```
 
-Then retry. If `start-linux` resets the file, fix DNS on Android (turn off
+Then retry. If `lfa start` resets the file, fix DNS on Android (turn off
 Private DNS or the VPN) rather than fighting the container. If even the IP
 fails, the problem is the phone's connection, not the distro.
 
@@ -2311,13 +2311,13 @@ Termux being killed use §10.2 and close heavy apps as well. See
 | Upgrade the distro release (e.g. 24.04 → 24.10) | Inside the distro: `sudo do-release-upgrade` (Ubuntu) or the distro's own tool |
 
 `git pull` does not change an installed distro. Menu 12 is the bridge: it
-regenerates `start-linux`, the VNC `xstartup`, the sudo shim support files, the
-wallpaper and the proot-safe wrappers without reinstalling the rootfs.
+refreshes the session runtime, the VNC `xstartup`, the sudo shim support files,
+the wallpaper and the proot-safe guest wrappers without reinstalling the rootfs.
 
 ### 11.2 An update broke the desktop
 
-Run 0) Doctor, then 12) Apply Latest Fixes, then `stop-linux` and
-`start-linux`. Package upgrades can replace a launcher or remove
+Run 0) Doctor, then 12) Apply Latest Fixes, then `lfa stop` and
+`lfa start --desktop`. Package upgrades can replace a guest wrapper or remove
 `glycin-loaders`; menu 12 restores what this project adds. If the desktop is
 still broken, restore the backup you made before the upgrade (§8.3).
 
@@ -2325,15 +2325,15 @@ still broken, restore the backup you made before the upgrade (§8.3).
 
 The per-instance settings live in `/etc/termux-linux-manager.conf` inside the
 rootfs. `--list` shows the real instance names. If you rename the directory by
-hand, the launcher and the conf no longer agree; reinstall or run menu 12 to
-regenerate the launchers from the actual name. Do not edit the conf while the
-desktop is running.
+hand, the instance name and the conf no longer agree; reinstall or run menu 12
+to refresh the runtime and config from the actual name. Do not edit the conf
+while the desktop is running.
 
 ## 12. Recovery ladder
 
 Work down this list; stop as soon as the problem is fixed.
 
-1. Stop everything: `stop-linux`.
+1. Stop everything: `lfa stop`.
 2. Read the last 60 lines of `~/start-linux-session.log` (inside the
    distro) and the VNC log if applicable.
 3. Repair: `./install_linux.sh --doctor` (or menu 0).
@@ -2453,8 +2453,8 @@ vendor-specific serial chip that is not in the UART table is reported as
 `~/.config/linux-for-android/usb.conf`.
 
 **`lfa usb auto on` is set but the session still has no `/dev/ttyUSB0`.**
-Only terminal sessions (`terminal-linux`, `lfa shell`) open the serial tty
-bridge; desktop sessions print the `lfa usb tty` command instead. Check
+Only shell sessions (`lfa shell` and the `Terminal-Linux` shortcut) open the
+serial tty bridge; desktop sessions print the `lfa usb tty` command instead. Check
 `lfa usb auto status`, then start a new terminal (existing sessions are not
 modified). Android must still grant USB access to Termux once per device.
 
@@ -2535,7 +2535,7 @@ rootfs are mounted, and the instance you are inside is skipped on purpose.
 `lfa share list` prints the guest path for every instance.
 
 **A new mount is invisible in a running desktop.** Mounts are fixed when the
-session starts; run `lfa start -i NAME --restart` or open a new terminal.
+session starts; run `lfa start --desktop -i NAME --restart` or open a new terminal.
 
 **Edits in `/distros/<name>` changed the other distro.** That is expected:
 proot has no read-only bind, so the mount is read-write. Use `/shared` for
@@ -2555,9 +2555,10 @@ In Termux (host):
 ./install_linux.sh --list           # instances
 ./install_linux.sh --doctor         # repair the selected instance
 ./install_linux.sh --diagnostics    # redacted support bundle
-start-linux                         # desktop / root / user terminal menu
-terminal-linux                      # shell only, no display
-stop-linux                          # stop session, display and audio
+lfa start                           # desktop / root / user terminal menu
+lfa start --desktop                 # desktop directly, no menu
+lfa shell                           # shell only, no display
+lfa stop                            # stop session, display and audio
 lfa share on                        # /shared + /distros/<name> in every guest
 lfa share list                      # shared folder and instance paths
 pgrep -af 'termux-x11|Xvnc|sshd'   # what is running

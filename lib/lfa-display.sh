@@ -457,7 +457,7 @@ lfa_display_status_out() { # $1=instance, $2=json flag
     echo "  display:    $_display"
 }
 
-lfa_display_startup_hook() { # $1 = instance, called from start-linux
+lfa_display_startup_hook() { # $1 = instance, called from lfa start
     local _inst="${1:-}" _profile _forced _i=0 _display _dnum _vnc
     [ -n "$_inst" ] || return 0
     [ -r "$(lfa_display_state_file "$_inst")" ] || return 0

@@ -74,7 +74,7 @@ body:
       placeholder: |
         1. ./install_linux.sh
         2. choose Ubuntu -> XFCE4 -> VNC
-        3. start-linux
+        3. lfa start --desktop
         4. ...
     validations:
       required: true

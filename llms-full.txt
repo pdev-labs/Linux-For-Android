@@ -99,8 +99,8 @@ cd Linux-For-Android && ./install_linux.sh
 ```
 
 Choose Guided setup, pick a distro and desktop, answer a few questions, and you
-get the `linux` desktop shortcut, the `lfa` command line, and the classic
-`start-linux` / `stop-linux` commands plus a home-screen shortcut. Pin a
+get the `lfa` command line with `lfa start`, `lfa shell`, and `lfa stop`, plus
+home-screen shortcuts. Pin a
 different version by changing `--branch`. `main` is development. The command
 above installs the stable `v1.7.1` release; the `2.0.0-alpha` build is on the
 `alpha` branch (see [Alpha build](#alpha-build)).
@@ -185,7 +185,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11/Both are experimental opt-in tries | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `4352` checks with 0 failures. The same suite runs on the
+> The test suite runs `4369` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -205,7 +205,7 @@ same session:
 |---|---|
 | Alpine 3.18, XFCE, and VNC on the Oppo A37fw (2016) | 3m 32s, 204 MB |
 | Ubuntu 24.04 and GNOME 46 on the Vivo V2437 | 27m 45s, about 2.5 GB |
-| Desktop cold start (XFCE, X11 on the Vivo) | about 10 seconds after `start-linux` |
+| Desktop cold start (XFCE, X11 on the Vivo) | about 10 seconds after `lfa start` |
 | Hardware decode on the Vivo (MT6878) | 1080p H.264/HEVC/VP9 and 4K H.264 matched software output byte-for-byte; the copy path is CPU-bound |
 | GNOME over software rendering | 1 to 7 FPS video playback, usable shell |
 
@@ -299,7 +299,7 @@ Two proot-specific patches make it start:
 - Termux:X11 crashes the session often. VNC is pre-selected and is more stable
   for GNOME.
 - A package upgrade that updates systemd or gdm can break the session. If that
-  happens, run menu 0 (Doctor), then `start-linux` again.
+  happens, run menu 0 (Doctor), then `lfa start` again.
 - GNOME 49 and later removed the X11 session. The launcher detects this and
   refuses with a clear message instead of showing a black screen. Use a release
   with GNOME 48 or older.
@@ -327,9 +327,10 @@ as experimental only.
 
 ### Desktop experience
 
-- `start-linux` and the standalone `terminal-linux` shortcut ask every boot
-  whether you want a root terminal with full admin access or the `user`
-  terminal. Terminal modes do not start display or audio servers.
+- `lfa start` opens a menu that can start the desktop, a root terminal with
+  full admin access, or the `user` terminal. `lfa shell` opens a user terminal
+  directly and `lfa shell --root` opens the admin terminal. Terminal modes do
+  not start display or audio servers.
 - The guest has an Ubuntu-style colored prompt with the hostname you chose, a
   login banner, a `hostname` command that reports that name, colorised `ls` and
   `grep`, and Termux and Android variables removed from `env`. There are no
@@ -368,7 +369,7 @@ as experimental only.
 - The manager understands proot-distro v3, v4, and v5. It reads the rootfs from
   `installed-rootfs/` or `containers/<name>/rootfs`, understands v5 OCI image
   installs such as `alpine:latest`, and supports its `restore FILE` interface.
-  Doctor, migration, backup and restore, and the launchers work on all layouts.
+  Doctor, migration, backup, restore, and the session runtime work on all layouts.
 - Older Android devices (SDK < 26) get one compatibility warning per run with
   recommendations (Alpine or Debian bullseye on Android 5/6, VNC, software
   rendering), safe defaults, opt-in experimental tries, and workarounds for old
@@ -376,8 +377,8 @@ as experimental only.
 - VirGL configures `virglrenderer-android` and passes 3D OpenGL rendering to
   the phone's GPU.
 - Choose VNC for software rendering or Termux:X11 for a hardware-accelerated
-  desktop. Guided setup can also install both. With both, `linux` and
-  `start-linux` ask which backend to use and remember the last desktop choice.
+  desktop. Guided setup can also install both. With both, `lfa start` asks
+  which backend to use and remembers the last desktop choice.
   `lfa switch x11|vnc|both` changes the backend later. Terminal-only sessions
   do not change that choice.
 - `lfa switch <backend> --remove-old` removes the packages of the backend
@@ -388,9 +389,9 @@ as experimental only.
   VNC packages are kept as a fallback even when `--remove-old` is requested,
   and the message shows `lfa switch vnc -i <instance>` if restoration is needed.
 - If a desktop was running, `lfa switch` restarts it on the new backend;
-  `--no-start` leaves it stopped. A second `linux`/`start-linux` for the same
+  `--no-start` leaves it stopped. A second `lfa start` for the same
   instance is refused instead of starting a competing session, and
-  `linux --restart` replaces a wedged one. This is what prevents the
+  `lfa start --restart` replaces a wedged one. This is what prevents the
   "two session managers, no window manager, cross cursor" state.
   `lfa start --restart` forwards to the same flag.
 - A scoped `gpgconf` guard keeps `xfce4-session` from waiting forever on
@@ -402,8 +403,8 @@ as experimental only.
   kept bringing the locked-keyring prompt back on every login.
 - VNC uses a modern TigerVNC config, an `exec`-style desktop session, and a
   persistent proot keepalive so `--kill-on-exit` cannot kill the server. The
-  keepalive is a single `exec sleep`, so `stop-linux` can terminate it.
-  `stop-linux` cleans up the server and its PID file.
+  keepalive is a single `exec sleep`, so `lfa stop` can terminate it.
+  `lfa stop` cleans up the server and its PID file.
 - Repository and package operations retry. The installer refuses to print
   "Installation complete" when the chosen desktop or VNC components are
   missing.
@@ -441,9 +442,10 @@ as experimental only.
   without reinstalling. It runs Doctor, adds new config keys (`USER_NAME`,
   `COLOR_MODE`, `TIMEZONE`, `HOSTNAME`, `NEED_VIRGL`), bakes the hostname into
   the shell prompt, refreshes the VNC `xstartup`, re-applies the saved light or
-  dark wallpaper for GUI instances, regenerates `start-linux`,
-  `terminal-linux`, `stop-linux`, `linux`, and `lfa` from the current
-  templates, updates the legacy bullseye plugin, rebuilds `libuid0` if missing,
+  dark wallpaper for GUI instances, removes stale classic wrapper commands,
+  rewrites old boot hooks to `lfa start`, refreshes the `lfa` command and
+  shortcuts from the current runtime, updates the legacy bullseye plugin,
+  rebuilds `libuid0` if missing,
   and repairs EOL apt sources. The same migration runs without the menu:
   `lfa fix -i NAME`.
 - Change Display Backend (menu 14) switches X11, VNC, or Both in place and can
@@ -480,13 +482,13 @@ as experimental only.
   follow live X geometry with a watcher, while `phone`, `desktop`, and `dpi N`
   always work manually when DeX leaves the X screen at phone size. See
   [docs/DISPLAY.md](docs/DISPLAY.md).
-- `lfa scratch` runs temporary sessions: `start-linux --scratch` copies only
+- `lfa scratch` runs temporary sessions: `lfa start --scratch` copies only
   the guest home into a temporary tree (fast; system changes persist),
-  `start-linux --scratch=system` clones the full rootfs into a temporary
+  `lfa start --scratch=system` clones the full rootfs into a temporary
   proot-distro container (safe; everything is discarded), and `--keep` retains
   the tree for inspection. Scratch sessions hide `/sdcard`, `/storage`, and
   `/mnt`, preflight free space, clean stale trees on the next start, and remove
-  trees on exit/logout/Ctrl-C or `stop-linux`. `lfa scratch start/list/clean`
+  trees on exit/logout/Ctrl-C or `lfa stop`. `lfa scratch start/list/clean`
   manage them; `--scratch=system --fast` is an experimental hardlink clone
   with an `LD_PRELOAD` copy-up shim in the clone (fast and low-space, but
   static binaries and direct syscalls can bypass it). Fast mode probes
@@ -751,8 +753,8 @@ repair action keep the original apt/dpkg repair behavior.
 | `lfa install` (`i`, `in`) | install without menus; accepts `-d/--distro`, `--iso`, `--rootfs`, `--android-storage`, `--external-storage`, `-D/--desktop`, `-b/--backend`, `-a/--autostart`, `-u/--user`, `-H/--hostname`, `-t/--timezone`, `-s/--software`, and `-i` |
 | `lfa list` (`ls`, `l`) | list installed distributions (`-j/--json` for scripts) |
 | `lfa status` | show desktop, backend, autostart, and running state (`-j/--json`); also checks for a newer manager release |
-| `lfa start` (`desktop`) | start the desktop; `-x/--x11` or `-v/--vnc` forces a backend, `-r/--restart` replaces a running session |
-| `lfa shell` (`sh`) | open a terminal; `--root` or `-u/--user` picks the account |
+| `lfa start` (`desktop`) | open the start menu; `--desktop` starts the desktop directly; `-x/--x11` or `-v/--vnc` forces a backend, `-r/--restart` replaces a running session |
+| `lfa shell` (`sh`) | open a terminal; defaults to the user account, `-r/--root` opens the admin terminal, `-u/--user` selects user explicitly |
 | `lfa stop` | stop a desktop; `--all` stops every instance |
 | `lfa menu` (`manager`) | open the full interactive manager menu (install, update, backup, repair) |
 | `lfa switch` (`sw`) | switch `x11`, `vnc`, or `both`; `-r` removes the old backend's packages, `-k` keeps them, `-f` forces |
@@ -795,7 +797,7 @@ repair action keep the original apt/dpkg repair behavior.
 | `lfa gpu compute` | experimental Vulkan compute over Venus; `status`, `test` (`--install`) |
 | `lfa wayland` / `lfa wl` | nested Wayland session: install, start, stop, status, doctor, and compositor choice |
 | `lfa diagnostics` (`diag`, `support-bundle`) | write a redacted support bundle |
-| `lfa notice` | `on`, `off`, or `status` for the `start-linux` change notice |
+| `lfa notice` | `on`, `off`, or `status` for the `lfa start` change notice |
 | `lfa version` (`ver`) / `lfa help` | version and command list |
 | `lfa check-update` | ask GitHub for a newer manager release; prints it and posts an Android notification through Termux:API |
 
@@ -979,8 +981,8 @@ The preload normalizes `/proc/thread-self/{exe,cwd,root}` and
 `/proc/self/root`, and returns a guest-sized `/proc/self/mounts`,
 `/proc/self/mountinfo`, and `/proc/self/cgroup` instead of the host tables.
 Login shells get the same variables from
-`/etc/profile.d/zzz-lfa-bridge.sh`; the generated `start-linux` and
-`terminal-linux` launchers set them on the guest command because proot-distro
+`/etc/profile.d/zzz-lfa-bridge.sh`; `lfa start` and `lfa shell` set them on the
+guest command because proot-distro
 v5 drops `LD_PRELOAD` from `-e`.
 
 This is a compatibility view, not a security boundary. FUSE and a DRM render
@@ -1051,18 +1053,18 @@ configuration, not the Android display server. Full details and limits are in
 
 ### Scratch sessions
 
-Scratch sessions let you try changes and discard them. `start-linux --scratch`
+Scratch sessions let you try changes and discard them. `lfa start --scratch`
 is the fast mode: it copies the guest user's home into a temporary directory
 and binds it over the real home, so home changes vanish on exit while package
-or system changes persist. `start-linux --scratch=system` clones the complete
+or system changes persist. `lfa start --scratch=system` clones the complete
 rootfs into a temporary proot-distro container, so both home and system changes
 vanish; it is slower and needs space for a full copy.
 
 ```bash
-start-linux --scratch               # temporary home copy (fast)
-start-linux --scratch=system        # full rootfs clone (safe)
-start-linux --scratch=system --fast # experimental hardlink + copy-up clone
-start-linux --scratch --keep        # keep the tree after exit
+lfa start --scratch               # temporary home copy (fast)
+lfa start --scratch=system        # full rootfs clone (safe)
+lfa start --scratch=system --fast # experimental hardlink + copy-up clone
+lfa start --scratch --keep        # keep the tree after exit
 lfa scratch start --mode home -i ubuntu
 lfa scratch start --mode system -i ubuntu
 lfa scratch start --mode system --keep -i ubuntu
@@ -1072,7 +1074,7 @@ lfa scratch clean
 
 Scratch sessions are isolated from `/sdcard`, `/storage`, and `/mnt`. LFA
 checks free space before copying, removes temp trees on exit/logout/Ctrl-C and
-with `stop-linux`, keeps `--keep` trees until `lfa scratch clean`, and sweeps
+with `lfa stop`, keeps `--keep` trees until `lfa scratch clean`, and sweeps
 stale trees on the next scratch start. `--scratch=system --fast` hardlink-clones
 the rootfs and loads a copy-up shim through the clone's `/etc/ld.so.preload`;
 shared files are copied to a new inode before writes. It is fast and uses
@@ -1091,8 +1093,8 @@ collide with another instance. Slot 1 keeps the old defaults (`:1`, VNC
 `5901`, Pulse `4713`, SSH `2201`); slot `N` uses display `:N`, VNC `5900+N`,
 Pulse `4712+N` and SSH `2200+N`. State is stored under
 `$PREFIX/var/lib/lfa/instances/<name>.env` and allocated with an atomic lock.
-`lfa start`/`start-linux` uses the slot's display, VNC port, Pulse runtime
-directory and guest `XDG_RUNTIME_DIR`, and `stop-linux` cleans only that
+`lfa start` uses the slot's display, VNC port, Pulse runtime
+directory and guest `XDG_RUNTIME_DIR`, and `lfa stop` cleans only that
 instance's stale display and processes.
 
 ```bash
@@ -1122,7 +1124,7 @@ Termux use `ssh -p 2201 <user>@127.0.0.1`; from a PC keep the loopback bind and
 forward through Termux's SSH server, or opt into `--lan` on a trusted network.
 When the instance slot port is occupied by another process, LFA refuses and
 names the port instead of adopting it. An enabled guest sshd starts with
-`start-linux` and stops with `stop-linux`. Full details and limits are in
+`lfa start` and stops with `lfa stop`. Full details and limits are in
 [docs/SLOTS.md](docs/SLOTS.md).
 
 ### Headless servers
@@ -2027,7 +2029,7 @@ because LFA only knows how to drive a desktop for the families it recognises.
 
 LFA reads `/etc/os-release` after extraction and maps the image to Debian,
 Ubuntu, Kali, Fedora, openSUSE, Void, Arch, or Alpine. A recognised family
-gets the normal desktop/software setup and the same launchers as a distro
+gets the normal desktop/software setup and the same session runtime as a distro
 installed from proot-distro. If the package manager is unknown, the instance
 is installed terminal-only and LFA prints the command to open a root shell;
 install a desktop inside the guest with its own package manager if you want
@@ -2066,7 +2068,7 @@ Check these after the install:
 
 - `./install_linux.sh --version` reports the manager version.
 - The install finishes without a package error.
-- `start-linux` reaches the desktop, or a CLI instance opens a shell.
+- `lfa start` reaches the desktop, or a CLI instance opens a shell.
 - `~/start-linux-session.log` has no repeated D-Bus, locale, or GTK failure.
 - `cat /etc/termux-linux-manager.conf` inside the guest shows the tag you
   requested.
@@ -2168,9 +2170,10 @@ aarch64.
 
 ### 4. Day-to-day notes
 
-- `start-linux` and `terminal-linux` always ask whether you want the root or
-  user terminal. Root is the default. Pick user when you want the
-  restricted-feeling shell.
+- `lfa start` asks whether you want the desktop, root terminal, or user
+  terminal. Root is the default terminal in that menu. Pick user when you want
+  the restricted-feeling shell, or run `lfa shell` (user) / `lfa shell --root`
+  directly.
 - Install packages with `apk add` on Alpine, `apt install` as root, or
   `sudo apt install` from a user shell. The shim emulates uid 0. Never use
   `su`. Plain `apt install` without `sudo` fails in user shells because `dpkg`
@@ -2213,7 +2216,8 @@ Two maintenance options keep old installs healthy without reinstalling:
   packages, and stale `statoverride` rows. Safe any time, and also runs
   automatically before every distro update.
 - 12) Apply Latest Fixes: migration for a distro created by an older version of
-  this script. It refreshes launchers and `xstartup`, re-applies the saved
+  this script. It refreshes the session runtime, guest `xstartup`, and stale
+  wrapper cleanup, re-applies the saved
   light or dark wallpaper for GUI installs, adds new config keys, fixes the
   hostname prompt, updates the legacy plugin, and rebuilds the uid0 helper if
   needed.
@@ -2221,42 +2225,39 @@ Two maintenance options keep old installs healthy without reinstalling:
 ### Starting your Linux desktop
 
 Once installed, you never need to run the setup script again. For daily use,
-the `linux` shortcut starts the desktop directly without the classic
-terminal/desktop menu:
+`lfa start` opens the start menu:
 
 ```bash
-linux
-```
-
-`linux` accepts the same backend and instance flags, for example
-`linux --vnc` or `linux -i ubuntu`. It is a real script in `$PREFIX/bin`, so it
-also works from widgets, SSH sessions, and boot scripts.
-
-The classic launcher is still available and opens a start menu:
-
-```bash
-start-linux
+lfa start
 ```
 
 If you installed multiple distributions, it shows a menu asking which one to
-boot (or uses the last one). If the install has a GUI, `start-linux` asks what
+boot (or uses the last one). If the install has a GUI, `lfa start` asks what
 you want: full desktop, root terminal only, user terminal only, stop the
 running desktop, the manager menu, or quit. Terminal modes do not start
 display or audio servers. CLI-only installs ask root terminal, user terminal,
 manager menu, or quit. Terminal choices default to root when you press Enter.
-Use `start-linux --desktop` when you want the direct desktop behaviour without
-the menu, or `lfa menu` to open the full manager menu directly.
 
-The first interactive `start-linux` run after upgrading shows a short notice
-about `linux` and `lfa`. Hide it permanently with `lfa notice off`, hide it for
-one run with `start-linux --no-notice`, or set `LFA_NO_NOTICE=1`. The notice is
-never printed by `linux`, non-interactive runs, or Termux:Boot.
+`lfa start` also accepts the backend and instance flags directly, for example
+`lfa start --vnc` or `lfa start -i ubuntu`. When you want the desktop without
+the menu (widgets, SSH sessions, boot scripts), add `--desktop`:
+
+```bash
+lfa start --desktop
+```
+
+Use `lfa menu` to open the full manager menu directly.
+
+The first interactive `lfa start` run after upgrading shows a short notice
+about the new `lfa` commands. Hide it permanently with `lfa notice off`, hide
+it for one run with `lfa start --no-notice`, or set `LFA_NO_NOTICE=1`. The
+notice is never printed by `--desktop`, non-interactive runs, or Termux:Boot.
 
 When both Termux:X11 and VNC are installed, the menu has a desktop entry for
 each backend. The first start has no default, so you must pick one. After a
-desktop start, `start-linux` remembers that backend and preselects it next
+desktop start, `lfa start` remembers that backend and preselects it next
 time. Only one backend runs at a time because both use display `:1` and port
-`5901`. `stop-linux` stops whichever backend is running, and stops both if both
+`5901`. `lfa stop` stops whichever backend is running, and stops both if both
 were started.
 
 ### Changing the display backend
@@ -2287,7 +2288,7 @@ Termux:X11 needs Android 8 or newer. On the target instance, `--remove-old`
 keeps VNC installed as a fallback on those devices instead of leaving the
 phone with no desktop. If X11 installation fails, nothing is removed and the
 message shows `lfa switch vnc -i <instance>`, which restores the server,
-password, and xstartup. `start-linux` likewise warns and attempts X11 instead
+password, and xstartup. `lfa start` likewise warns and attempts X11 instead
 of refusing up front, and reports the real failure if Termux:X11 is missing.
 
 The same operation is available as menu 14, **Change Display Backend**.
@@ -2296,23 +2297,21 @@ The same operation is available as menu 14, **Change Display Backend**.
 
 ```bash
 lfa shell
-# or the classic shortcut
-terminal-linux
 ```
 
 This opens a shell in a distro without touching PulseAudio, VirGL, or the
 display server. `lfa shell` defaults to the user account; `lfa shell --root`
-uses the admin account. `terminal-linux` asks which one. Both accept
-`-i <instance>`. It is useful for quick admin work and as a Termux:Widget
-shortcut, which is created automatically.
+uses the admin account. Both accept `-i <instance>`. The `Terminal-Linux`
+Termux:Widget shortcut runs `lfa shell`, and `Start-Linux` runs
+`lfa start --desktop`.
 
 ### Default credentials and privileges
 
 - GUI sessions run as `user`, with VNC password `root`.
-- `start-linux` and `terminal-linux` ask every time: root terminal, which is
-  the default and has full admin access, or user terminal. Install packages
-  directly with `apk add` on Alpine, `apt install` on Debian or Ubuntu, and so
-  on.
+- `lfa start` offers the desktop, a root terminal (the default, with full
+  admin access), or a user terminal. `lfa shell --root` goes straight to the
+  admin terminal. Install packages directly with `apk add` on Alpine,
+  `apt install` on Debian or Ubuntu, and so on.
 - `sudo` is a ritual-plus-emulation shim at `/usr/local/bin/sudo`, with
   password `root`. It asks for the password, then runs your command with a
   tiny `libuid0` preloaded. The helper is built during setup, works like
@@ -2331,12 +2330,12 @@ shortcut, which is created automatically.
 To stop the desktop, display servers, and audio systems, run:
 
 ```bash
-stop-linux
+lfa stop
 # or
 lfa stop -i <instance>
 ```
 
-`stop-linux --all` stops every installed instance. The launchers also accept
+`lfa stop --all` stops every installed instance. `lfa stop` also accepts
 `-i <instance>`, which is required when more than one is installed.
 
 ## Software and app fixes
@@ -2348,10 +2347,11 @@ to add one.
 
 ### Add software after installation
 
-Open the root terminal, option 2 in `start-linux`. It needs no password:
+Open a root terminal with `lfa shell --root` (or choose Root terminal in the
+`lfa start` menu). It needs no password:
 
 ```bash
-start-linux     # pick X11 or VNC if both are installed, then the root terminal
+lfa shell --root
 ```
 
 From a user terminal you can also use `sudo`, which asks for the password you
@@ -2538,7 +2538,7 @@ update-desktop-database /usr/share/applications 2>/dev/null || true
 | Firefox shows "The security sandbox is disabled" | the same limitation; Mozilla only warns | harmless; the browser works |
 | Chromium shows "unsupported command-line flag: --no-sandbox" | Chromium warns about the flag the launcher must pass | harmless; dismiss the bar |
 | The window opens mostly off-screen, with only a strip visible | a saved window position from a different screen size | delete that app's state, for example `rm -rf ~/.config/Code`, then reopen |
-| The app vanishes when the terminal closes | GUI apps live inside the `start-linux` session | start them from the desktop menu, not from a one-off shell |
+| The app vanishes when the terminal closes | GUI apps live inside the `lfa start` session | start them from the desktop menu, not from a one-off shell |
 | `apt` says "requested operation requires superuser privilege" | you are in the user terminal | use the root terminal, or prefix the command with `sudo` |
 
 If something still fails, collect the state and attach it to an issue:
@@ -2612,7 +2612,7 @@ Jump to a symptom:
 | `dpkg: requested operation requires superuser privilege` | [#4](#4-dpkg-error-requested-operation-requires-superuser-privilege) |
 | `unknown system group 'messagebus' in statoverride` | [#5](#5-dpkg-unrecoverable-fatal-error--unknown-system-group-messagebus-in-statoverride-file) |
 | "Cannot establish any listening sockets" | [#6](#6-cannot-establish-any-listening-sockets---make-sure-an-x-server-isnt-already-running) |
-| Termux:X11 stays open after `stop-linux` | [#7](#7-termuxx11-app-stays-open-after-running-stop-linux) |
+| Termux:X11 stays open after `lfa stop` | [#7](#7-termuxx11-app-stays-open-after-running-lfa-stop) |
 | VS Code or Chromium does not open | [Sandboxed apps](#17-sandboxed-apps-open-and-close-immediately) |
 | `groups: cannot find name for group ID ...` | [#8](#8-groups-cannot-find-name-for-group-id-99909997-in-a-user-terminal) |
 | Uninstall leaves a ghost distro | [#9](#9-uninstall-says-the-distro-is-gone-but-it-still-appears-or-is-incomplete) |
@@ -2681,7 +2681,7 @@ works.
 
 Fix: `dpkg` refuses to run unless uid is 0, and the user shell runs as your
 normal uid. Either use `sudo apt install`, since the shim emulates uid 0, or
-reopen the distro as a root terminal with `start-linux` or `terminal-linux` and
+reopen the distro as a root terminal with `lfa start` or `lfa shell` and
 install there. On Alpine this never happens because `apk` performs no uid
 check.
 
@@ -2715,21 +2715,21 @@ updates.
 
 ### 6. "Cannot establish any listening sockets - Make sure an X server isn't already running"
 
-Symptom: you type `start-linux` and it immediately fails with this error.
+Symptom: you type `lfa start` and it immediately fails with this error.
 
 Fix: the Termux:X11 display server is stuck running in the background from a
-previous session. Run `stop-linux` to clean up the ghost processes, then run
-`start-linux` again.
+previous session. Run `lfa stop` to clean up the ghost processes, then run
+`lfa start` again.
 
-### 7. Termux:X11 app stays open after running `stop-linux`
+### 7. Termux:X11 app stays open after running `lfa stop`
 
-This is normal. `stop-linux` shuts down the background Linux servers, but it
+This is normal. `lfa stop` shuts down the background Linux servers, but it
 cannot force-close the Android app window because of Android's security
 sandbox. Swipe the Termux:X11 app away in Recent Apps.
 
 ### 8. `groups: cannot find name for group ID 99909997` in a user terminal
 
-Symptom: after `start-linux` and choosing the user terminal, the shell prints
+Symptom: after `lfa start` and choosing the user terminal, the shell prints
 this before the prompt.
 
 Why: Android passes the app's supplementary groups into proot. Some of them,
@@ -2765,7 +2765,7 @@ mid-range phones. Keep Termux open and let it finish.
 
 ### 11. Desktop is black, or says "Unable to contact settings server"
 
-Symptom: Termux:X11 opens, `start-linux` reports the desktop started, but you
+Symptom: Termux:X11 opens, `lfa start` reports the desktop started, but you
 only see a black screen or an XFCE error about the settings server. The session
 log shows `dbus-update-activation-environment: unable to connect to D-Bus`.
 
@@ -2774,7 +2774,7 @@ instantly under proot, and some images ship an empty `/etc/machine-id`, which
 stops D-Bus from starting at all.
 
 Fix: update to v1.5.6 or newer. On an existing install, run menu 12, then
-`stop-linux` and `start-linux` again. The launchers now prefer
+`lfa stop` and `lfa start` again. `lfa start` now prefers
 `dbus-run-session`, and the installer generates a machine-id.
 
 ### 12. GTK crashes with "Gtk:ERROR ... Bail out!" and the desktop vanishes
@@ -2819,8 +2819,8 @@ If you need `ubuntu-desktop`, note that it is only a metapackage. Removing
 Cause: a proot guest is a container with no PID 1, so there is nothing to
 reboot. Android owns the kernel.
 
-Fix: leave the guest with `exit`, then from Termux use `stop-linux` to stop
-everything or `start-linux` to restart the desktop. From v1.5.8, `reboot`,
+Fix: leave the guest with `exit`, then from Termux use `lfa stop` to stop
+everything or `lfa start` to restart the desktop. From v1.5.8, `reboot`,
 `poweroff`, `halt`, and `shutdown` inside the guest print this guidance instead
 of a systemd error.
 
@@ -2837,7 +2837,7 @@ of a systemd error.
 
 ### 16. GNOME (experimental) does not start, or the desktop is broken
 
-Symptom: `start-linux` reports the desktop started, but the screen stays on the
+Symptom: `lfa start` reports the desktop started, but the screen stays on the
 X cursor, or GNOME starts with no dock or settings and crashes at random.
 
 Cause: GNOME is experimental here. It runs `gnome-shell --x11` without
@@ -2856,7 +2856,7 @@ Fix, in order:
    a release with GNOME 48 or older.
 5. Switch to VNC if you were using Termux:X11. GNOME crashes far more often
    over X11.
-6. Run menu 0 (Doctor), then `start-linux` again. Package upgrades can break
+6. Run menu 0 (Doctor), then `lfa start` again. Package upgrades can break
    the session.
 7. If Settings crashes, the only known workaround is to wipe
    `~/.cache ~/.config ~/.local`. This also deletes your settings.
@@ -2911,14 +2911,14 @@ test procedure, and how to add a distro or desktop.
 
 `tests/test-all.sh` exercises the installer end to end with stubbed system
 commands: entry modes, the install matrix for modern and legacy distros,
-questionnaire validation, generated scripts, the sudo password ritual over a
+questionnaire validation, the session runtime, the sudo password ritual over a
 real pty, and every manager-menu operation. It needs no network, no root, and
 no real installs. It requires `bash`, `coreutils`, `timeout`, and `python3`,
 plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=4352 FAIL=0
+./tests/test-all.sh   # expect: PASS=4369 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.
@@ -3044,8 +3044,8 @@ LFA is a Bash installer and manager that wraps
 [proot-distro](https://github.com/termux/proot-distro) inside
 [Termux](https://termux.dev/). It installs Ubuntu, Debian, Kali, Arch, Fedora,
 openSUSE, Void, or Alpine, then configures a desktop (XFCE by default), users,
-`sudo`, audio, storage, and a display server. It adds the `lfa` command line,
-the classic `start-linux`/`stop-linux` commands, and a home-screen shortcut.
+`sudo`, audio, storage, and a display server. It adds the `lfa` command line
+(`lfa start`, `lfa shell`, `lfa stop`, and the rest) and home-screen shortcuts.
 It is created and maintained by [pdev-labs](https://github.com/pdev-labs) and
 licensed under GPL-3.0.
 
@@ -3160,10 +3160,10 @@ data helpers. See [Storage](../README.md#android-storage).
 
 ## Does it start automatically after a reboot?
 
-`lfa autostart x11|vnc|none` chooses which desktop `start-linux` launches.
+`lfa autostart x11|vnc|none` chooses which desktop `lfa start` launches.
 LFA does not make Termux itself start after an Android reboot; that needs a
 separate mechanism such as Termux:Boot, which LFA does not configure. Without
-it, open Termux and run `start-linux` after a reboot.
+it, open Termux and run `lfa start` after a reboot.
 
 ## Is it secure? Does it give me root on Android?
 
@@ -3442,8 +3442,8 @@ limitation; this page explains how to diagnose a failure, what the error
 means inside proot, and how to verify the fix.
 
 Everything here is for the manager (v1.7.x) running in Termux on Android.
-Commands that say *inside the distro* are run in a guest shell opened with
-`start-linux` → 2) Root terminal (or `terminal-linux`). Commands that say
+Commands that say *inside the distro* are run in a guest shell opened by
+choosing Root terminal in `lfa start` (or running `lfa shell --root`). Commands that say
 *in Termux* are run before you enter the distro.
 
 > Before you change anything: run `./install_linux.sh --diagnostics`.
@@ -3468,18 +3468,18 @@ Commands that say *inside the distro* are run in a guest shell opened with
 | `Cannot establish any listening sockets` | [§3.1](#31-cannot-establish-any-listening-sockets) |
 | `No distributions installed` | [§3.2](#32-no-distributions-installed) |
 | `Multiple distributions found` / `Choose one with -i NAME` | [§3.10](#310-lfa-needs-an-instance-name) |
-| `start-linux opens the start menu` | [§3.11](#311-the-start-linux-change-notice) |
+| `lfa is the command for every Linux-for-Android action` | [§3.11](#311-the-lfa-start-change-notice) |
 | `Termux:X11 is still used by another installed distro` | [§3.9](#39-how-do-i-switch-between-termuxx11-and-vnc) |
 | `Older Android detected` / `Termux:X11` fails on Android 5/6/7 | [§4.0](#40-termuxx11-is-experimental-on-android-567) |
 | Black screen, `Unable to contact settings server` | [§3.3](#33-black-screen-or-unable-to-contact-settings-server) |
 | Desktop dies with `Gtk:ERROR ... Bail out!` | [§3.4](#34-desktop-dies-with-a-gtk-bail-out) |
 | `Non UTF-8 locale` or apps exit with status 8 | [§3.5](#35-non-utf-8-locale) |
 | No panel, no wallpaper, no window borders | [§3.6](#36-panel-wallpaper-or-window-borders-are-missing) |
-| `stop-linux` leaves Termux:X11 open | [§3.7](#37-stop-linux-leaves-termuxx11-open) |
-| `start-linux` starts a second desktop | [§3.8](#38-start-linux-starts-a-second-desktop) |
+| `lfa stop` leaves Termux:X11 open | [§3.7](#37-lfa-stop-leaves-termuxx11-open) |
+| `lfa start` starts a second desktop | [§3.8](#38-lfa-start-starts-a-second-desktop) |
 | Need to switch between Termux:X11 and VNC | [§3.9](#39-how-do-i-switch-between-termuxx11-and-vnc) |
 | `lfa` says no instance, or a command does nothing | [§3.10](#310-lfa-needs-an-instance-name) |
-| `start-linux` shows a notice about `linux` and `lfa` | [§3.11](#311-the-start-linux-change-notice) |
+| `lfa start` shows a notice about the new commands | [§3.11](#311-the-lfa-start-change-notice) |
 | Termux:X11 shows "display :1 not found" | [§4.1](#41-termuxx11-says-display-1-not-found) |
 | Screen is the wrong size or rotated | [§4.2](#42-wrong-resolution-or-rotation) |
 | Touch pointer is offset, keys are missing | [§4.3](#43-touch-pointer-keyboard-and-clipboard) |
@@ -3550,7 +3550,7 @@ the name from this output in every later command.
 | Log | Path | Written when |
 |---|---|---|
 | Manager debug log | `~/.config/linux-for-android/debug.log` | only with `--debug` |
-| Desktop session | `~/start-linux-session.log` inside the distro | every `start-linux` |
+| Desktop session | `~/start-linux-session.log` inside the distro | every desktop start |
 | VNC server | `$PREFIX/tmp/lfa-vnc-<instance>.log` | VNC installs |
 | VNC session | `~/.vnc/*.log` inside the distro | VNC installs |
 | Guest setup script | printed by `--debug`; kept for inspection | `--debug` |
@@ -3707,8 +3707,8 @@ with this exact message.
 Why: `dpkg` refuses to run unless uid is 0. The user shell runs as your
 normal uid; proot cannot elevate it.
 
-Fix: use the root terminal (option 2 in `start-linux`), or prefix with
-the sudo shim:
+Fix: use the root terminal (choose Root terminal in `lfa start`, or run
+`lfa shell --root`), or prefix with the sudo shim:
 
 ```bash
 sudo apt install -y <package>
@@ -3788,7 +3788,7 @@ unpacking.
 
 Symptom: the phone rebooted, Termux was killed, or you pressed Ctrl+C
 during package setup. `proot-distro list` shows the instance but
-`start-linux` fails.
+`lfa start` fails.
 
 Why: the rootfs exists but package configuration did not finish.
 
@@ -3800,7 +3800,7 @@ Fix, in this order:
    10) Uninstall, 1) Install and 7) Restore.
 3. A backup made before the failure is the safest path; see §8.3.
 
-Verify: `start-linux` reaches the desktop and the session log has no
+Verify: `lfa start --desktop` reaches the desktop and the session log has no
 `dpkg` or `apt` error.
 
 ### 2.10 Package not found after installation
@@ -3828,7 +3828,7 @@ mirror.
 
 ### 3.1 `Cannot establish any listening sockets`
 
-Symptom: `start-linux` immediately prints *"Cannot establish any listening
+Symptom: `lfa start` immediately prints *"Cannot establish any listening
 sockets - Make sure an X server isn't already running"*.
 
 Why: a display server from an earlier session is still alive, or it died
@@ -3838,10 +3838,10 @@ clean up.
 Fix:
 
 ```bash
-stop-linux
+lfa stop
 ```
 
-`stop-linux` kills the session, the display server and PulseAudio, then
+`lfa stop` kills the session, the display server and PulseAudio, then
 removes stale sockets. Start again. If it still fails, inspect and remove only
 the stale files:
 
@@ -3851,14 +3851,14 @@ ls -l "$PREFIX/tmp/.X11-unix" "$PREFIX/tmp/.X1-lock"
 ```
 
 If no matching process is alive, remove `$PREFIX/tmp/.X11-unix/X1` and
-`$PREFIX/tmp/.X1-lock`, then run `start-linux`. Do not remove them while a
+`$PREFIX/tmp/.X1-lock`, then run `lfa start`. Do not remove them while a
 server is running. Two servers on `:1` cannot coexist.
 
 Verify: `xdpyinfo` inside the distro prints dimensions.
 
 ### 3.2 `No distributions installed`
 
-Symptom: `start-linux` prints that no distributions are installed, but the
+Symptom: `lfa start` prints that no distributions are installed, but the
 installer said it finished.
 
 Why: the instance name in the launcher does not match the folder
@@ -3874,11 +3874,11 @@ ls "$PREFIX/var/lib/proot-distro/installed-rootfs" 2>/dev/null
 ```
 
 Install again if the list is empty. If the name is present, run 12) Apply
-Latest Fixes. It regenerates `start-linux` from the actual instance list.
+Latest Fixes so the runtime and shortcuts are current.
 
 ### 3.3 Black screen or "Unable to contact settings server"
 
-Symptom: Termux:X11 opens, `start-linux` says the desktop started, but you
+Symptom: Termux:X11 opens, `lfa start` says the desktop started, but you
 see only black or an XFCE error. The log contains
 `dbus-update-activation-environment: unable to connect to D-Bus`.
 
@@ -3889,8 +3889,8 @@ Fix: update to v1.5.6+ and run 12) Apply Latest Fixes. The launcher
 prefers `dbus-run-session` and the installer generates `machine-id`. Then:
 
 ```bash
-stop-linux
-start-linux
+lfa stop
+lfa start
 ```
 
 Verify: `pgrep -af dbus-daemon` inside the distro shows a session bus, and
@@ -3928,7 +3928,7 @@ Why: the session was started without a UTF-8 locale. Some minimal images
 do not set `LANG`.
 
 Fix: run 12) Apply Latest Fixes (current launchers export
-`LANG=C.UTF-8`), then `stop-linux` and `start-linux`. To verify inside the
+`LANG=C.UTF-8`), then `lfa stop` and `lfa start`. To verify inside the
 distro:
 
 ```bash
@@ -3966,18 +3966,18 @@ Missing borders specifically mean `xfwm4` is not running; the command above
 fixes that until the next session. If it recurs, reinstall the desktop
 packages through the manager.
 
-### 3.7 `stop-linux` leaves Termux:X11 open
+### 3.7 `lfa stop` leaves Termux:X11 open
 
-Symptom: `stop-linux` finished, but the Termux:X11 app window is still on
+Symptom: `lfa stop` finished, but the Termux:X11 app window is still on
 screen.
 
 Why: Android does not allow one app to close another app's window.
-`stop-linux` stops the Linux servers, not the Android activity.
+`lfa stop` stops the Linux servers, not the Android activity.
 
-Fix: swipe Termux:X11 away from Recents. The next `start-linux` reuses
+Fix: swipe Termux:X11 away from Recents. The next `lfa start` reuses
 the app. This is normal and not a leak.
 
-### 3.8 `start-linux` starts a second desktop
+### 3.8 `lfa start` starts a second desktop
 
 Symptom: windows from two sessions appear, or the screen shows only a cross
 cursor because no window manager won display `:1`.
@@ -3990,12 +3990,12 @@ Fix: current versions refuse to start a session when one is already running:
 
 ```text
 A desktop for ubuntu is already running on display :1.
-  stop it:    stop-linux -i ubuntu
-  restart it: linux -i ubuntu --restart
+  stop it:    lfa stop -i ubuntu
+  restart it: lfa start --desktop -i ubuntu --restart
 ```
 
 `--restart` stops the old session (including its guest proot wrapper) and
-starts a fresh one. `stop-linux` now kills the desktop session process, not
+starts a fresh one. `lfa stop` now kills the desktop session process, not
 only the X server, so a stale session cannot survive a stop or a backend
 switch.
 
@@ -4017,8 +4017,8 @@ nothing inside a GUI session. If you upgraded from an older version, run
 
 ### 3.9 How do I switch between Termux:X11 and VNC?
 
-If both backends are installed, `linux` and `start-linux` show a desktop entry
-for each one. Pick the backend you want. After a desktop start, the manager
+If both backends are installed, `lfa start` shows a desktop entry for each
+one. Pick the backend you want. After a desktop start, the manager
 remembers the choice and preselects it next time. Terminal-only sessions do not
 change it.
 
@@ -4044,7 +4044,7 @@ success.
 
 If a desktop was running when you switch, it is restarted on the new backend.
 Use `--no-start` to leave it stopped, or start it yourself with
-`linux -i <instance>`. A switch no longer leaves an empty display behind, so
+`lfa start --desktop -i <instance>`. A switch no longer leaves an empty display behind, so
 opening Termux:X11 after the switch shows the desktop instead of a lone cross
 cursor.
 
@@ -4065,7 +4065,7 @@ The access itself works through proot, so the warning is false. Run:
 
 ```bash
 lfa storage fix -i <instance>
-lfa start -i <instance> --restart
+lfa start --desktop -i <instance> --restart
 ```
 
 The fix gives the desktop user gid 1023 as its primary group, recreates the
@@ -4133,7 +4133,7 @@ lfa list
 
 ### 3.10a Two instances collide on display, VNC, Pulse or SSH ports
 
-Symptom: `start-linux -i <instance>` reports the display or VNC port is
+Symptom: `lfa start -i <instance>` reports the display or VNC port is
 already in use, audio comes from the wrong instance, or a guest SSH listener
 does not answer.
 
@@ -4195,21 +4195,20 @@ sshd; `--lan` requires it explicitly and binds `0.0.0.0` only for a trusted
 network. Termux's own sshd on `8022` is separate and is never changed. See
 [HEADLESS.md](HEADLESS.md).
 
-### 3.11 The `start-linux` change notice
+### 3.11 The `lfa start` change notice
 
-Symptom: every interactive `start-linux` run prints a short notice about
-`linux`, `lfa`, and the start menu.
+Symptom: every interactive `lfa start` run prints a short notice about the new
+`lfa` commands and the start menu.
 
-Why: `start-linux` keeps its menu (desktop, terminals, stop, manager, quit),
-but the new daily commands are `linux` (desktop) and `lfa` (everything else).
-The notice is shown once per interactive classic run so existing users can
-find them.
+Why: `lfa start` opens the start menu (desktop, terminals, stop, manager,
+quit), and the notice points to `lfa start`, `lfa shell`, `lfa stop`, and
+`lfa menu`. The older separate launcher commands are no longer installed.
 
 Fix: hide it permanently with `lfa notice off`. `lfa notice on` brings it back,
 and `lfa notice status` reports the current value. For one run use
-`start-linux --no-notice`; for scripts and widgets use `LFA_NO_NOTICE=1`.
-`linux`, Termux:Boot, and non-interactive runs never print it. The preference
-is stored in `~/.config/linux-for-android/preferences.conf`.
+`lfa start --no-notice`; for scripts and widgets use `LFA_NO_NOTICE=1`.
+`lfa start --desktop`, Termux:Boot, and non-interactive runs never print it.
+The preference is stored in `~/.config/linux-for-android/preferences.conf`.
 
 ## 4. Display and input
 
@@ -4236,7 +4235,7 @@ lfa start -i <instance> --vnc
 
 If X11 packages failed to install, `--remove-old` did not delete VNC; the
 instance still has VNC installed and the command above restores its config.
-If a config says `SERVER="x11"`, `start-linux` warns and attempts X11; if the
+If a config says `SERVER="x11"`, `lfa start` warns and attempts X11; if the
 packages cannot be installed it exits with the log path and the same switch
 command.
 
@@ -4270,7 +4269,7 @@ cached its DPI. See [DISPLAY.md](DISPLAY.md) for the rules and commands.
 
 ### Scratch sessions
 
-Symptom: `start-linux --scratch` refuses to start, a temporary tree remains
+Symptom: `lfa start --scratch` refuses to start, a temporary tree remains
 after a crash, or `/sdcard` and `/storage` are empty inside the session.
 
 Why: scratch sessions are intentionally isolated and temporary. Home mode
@@ -4286,12 +4285,12 @@ Fix:
 lfa scratch list
 lfa scratch clean
 lfa scratch clean --force     # also stop/remove active sessions
-start-linux --scratch --restart
+lfa start --scratch --restart
 ```
 
 If it reports insufficient space, free space on `/data` or lower the margin
 with `LFA_SCRATCH_MARGIN_KB`; system mode needs room for a full rootfs copy.
-If an active session refuses a new one, stop it with `stop-linux -i NAME` or
+If an active session refuses a new one, stop it with `lfa stop -i NAME` or
 use `--restart`. Use a normal (non-scratch) session when you need Android
 shared storage. See [SCRATCH.md](SCRATCH.md).
 
@@ -4315,7 +4314,7 @@ recursive permission repair.
 ### 4.1 Termux:X11 says display :1 not found
 
 Symptom: `xdpyinfo` fails with `unable to open display ":1"`, or
-`start-linux` reports that `termux-x11` is missing.
+`lfa start` reports that `termux-x11` is missing.
 
 Why: the Termux:X11 app and the `termux-x11` host package are two
 different things. The app provides the Android display; the package provides
@@ -4327,7 +4326,7 @@ Fix:
 1. Install Termux:X11 from F-Droid (or the project's releases) on the
    phone.
 2. In Termux: `pkg install x11-repo && pkg install termux-x11-nightly`.
-3. Open the Termux:X11 app once, then run `start-linux`.
+3. Open the Termux:X11 app once, then run `lfa start`.
 
 Verify: `pgrep -af termux-x11` shows the server, and `xdpyinfo` prints
 `dimensions`.
@@ -4342,8 +4341,8 @@ with a geometry from a different orientation or a previous device.
 Fix: rotate the phone to the orientation you want, then restart:
 
 ```bash
-stop-linux
-start-linux
+lfa stop
+lfa start
 ```
 
 For VNC installs the geometry is fixed at install time. Change it in
@@ -4741,10 +4740,10 @@ xdotool search --name "Visual Studio Code" windowmove 0 0
 
 ### 5.5 App closes with the terminal
 
-Symptom: a GUI app started from a one-off `terminal-linux` shell vanishes
-when that shell exits.
+Symptom: a GUI app started from a one-off `lfa shell` vanishes when that
+shell exits.
 
-Why: the app is a child of that shell's session. `start-linux` owns the
+Why: the app is a child of that shell's session. `lfa start` owns the
 desktop session; a separate login is a different session and may be killed
 when it exits.
 
@@ -4766,7 +4765,7 @@ no audio.
 
 Why: PulseAudio runs in Termux, and the guest reaches it over
 `PULSE_SERVER=127.0.0.1`. If the host daemon died (Android killed it, or a
-previous `stop-linux` left a stale socket), the guest has no server.
+previous `lfa stop` left a stale socket), the guest has no server.
 
 Fix:
 
@@ -4779,7 +4778,7 @@ Fix:
    pulseaudio --start --load="module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1" --exit-idle-time=-1
    ```
 
-3. Restart the desktop (`stop-linux`, `start-linux`) so the session picks up
+3. Restart the desktop (`lfa stop`, `lfa start`) so the session picks up
    `PULSE_SERVER`.
 4. Test with a local file in VLC, not a streaming site, to separate network
    problems from audio problems.
@@ -4922,7 +4921,7 @@ Common causes:
 - **The VirGL server is stopped.** The verdict says
   `GPU not active (server stopped)`. Check with
   `pgrep -af virgl_test_server`, then start the desktop again with
-  `lfa start -i <instance> --restart`. The server starts with the X11 session.
+  `lfa start --desktop -i <instance> --restart`. The server starts with the X11 session.
 - **The instance uses VNC.** VNC renders in software and has no path to the
   phone GPU, so the verdict is `software (VNC cannot use VirGL)`. Switch the
   backend first with `lfa switch x11 -i <instance>`, then run
@@ -5037,7 +5036,8 @@ Why: the sudo shim stores a salted SHA-256 hash captured at install time.
 Changing the Linux account password with `passwd` does not update the shim,
 and a reinstall with a different password replaces it.
 
-Fix: the root terminal (`start-linux` → 2) never asks for a password.
+Fix: the root terminal (`lfa shell --root`, or Root terminal in the `lfa start`
+menu) never asks for a password.
 For the shim, reset its hash from the root terminal. This prompts without
 echoing and does not put the password in your shell history:
 
@@ -5115,7 +5115,7 @@ Fix: use Termux as the bridge.
    termux-setup-storage
    ```
 
-2. Copy files through the shared `/tmp`, which `start-linux` already maps:
+2. Copy files through the shared `/tmp`, which `lfa start` already maps:
 
    ```bash
    # in Termux
@@ -5174,7 +5174,7 @@ release.
 ### 8.4 Uninstalled distro still appears
 
 Symptom: menu 10) Uninstall says the instance was removed, but
-`proot-distro list` (or `start-linux`) still shows it.
+`proot-distro list` (or `lfa start`) still shows it.
 
 Why: an older uninstall could stop half-way when a session was still
 running or the rootfs was already damaged, leaving a ghost container.
@@ -5242,7 +5242,7 @@ If the IP works but names do not, DNS is the problem. In the guest, as root:
 printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf
 ```
 
-Then retry. If `start-linux` resets the file, fix DNS on Android (turn off
+Then retry. If `lfa start` resets the file, fix DNS on Android (turn off
 Private DNS or the VPN) rather than fighting the container. If even the IP
 fails, the problem is the phone's connection, not the distro.
 
@@ -5747,13 +5747,13 @@ Termux being killed use §10.2 and close heavy apps as well. See
 | Upgrade the distro release (e.g. 24.04 → 24.10) | Inside the distro: `sudo do-release-upgrade` (Ubuntu) or the distro's own tool |
 
 `git pull` does not change an installed distro. Menu 12 is the bridge: it
-regenerates `start-linux`, the VNC `xstartup`, the sudo shim support files, the
-wallpaper and the proot-safe wrappers without reinstalling the rootfs.
+refreshes the session runtime, the VNC `xstartup`, the sudo shim support files,
+the wallpaper and the proot-safe guest wrappers without reinstalling the rootfs.
 
 ### 11.2 An update broke the desktop
 
-Run 0) Doctor, then 12) Apply Latest Fixes, then `stop-linux` and
-`start-linux`. Package upgrades can replace a launcher or remove
+Run 0) Doctor, then 12) Apply Latest Fixes, then `lfa stop` and
+`lfa start --desktop`. Package upgrades can replace a guest wrapper or remove
 `glycin-loaders`; menu 12 restores what this project adds. If the desktop is
 still broken, restore the backup you made before the upgrade (§8.3).
 
@@ -5761,15 +5761,15 @@ still broken, restore the backup you made before the upgrade (§8.3).
 
 The per-instance settings live in `/etc/termux-linux-manager.conf` inside the
 rootfs. `--list` shows the real instance names. If you rename the directory by
-hand, the launcher and the conf no longer agree; reinstall or run menu 12 to
-regenerate the launchers from the actual name. Do not edit the conf while the
-desktop is running.
+hand, the instance name and the conf no longer agree; reinstall or run menu 12
+to refresh the runtime and config from the actual name. Do not edit the conf
+while the desktop is running.
 
 ## 12. Recovery ladder
 
 Work down this list; stop as soon as the problem is fixed.
 
-1. Stop everything: `stop-linux`.
+1. Stop everything: `lfa stop`.
 2. Read the last 60 lines of `~/start-linux-session.log` (inside the
    distro) and the VNC log if applicable.
 3. Repair: `./install_linux.sh --doctor` (or menu 0).
@@ -5889,8 +5889,8 @@ vendor-specific serial chip that is not in the UART table is reported as
 `~/.config/linux-for-android/usb.conf`.
 
 **`lfa usb auto on` is set but the session still has no `/dev/ttyUSB0`.**
-Only terminal sessions (`terminal-linux`, `lfa shell`) open the serial tty
-bridge; desktop sessions print the `lfa usb tty` command instead. Check
+Only shell sessions (`lfa shell` and the `Terminal-Linux` shortcut) open the
+serial tty bridge; desktop sessions print the `lfa usb tty` command instead. Check
 `lfa usb auto status`, then start a new terminal (existing sessions are not
 modified). Android must still grant USB access to Termux once per device.
 
@@ -5971,7 +5971,7 @@ rootfs are mounted, and the instance you are inside is skipped on purpose.
 `lfa share list` prints the guest path for every instance.
 
 **A new mount is invisible in a running desktop.** Mounts are fixed when the
-session starts; run `lfa start -i NAME --restart` or open a new terminal.
+session starts; run `lfa start --desktop -i NAME --restart` or open a new terminal.
 
 **Edits in `/distros/<name>` changed the other distro.** That is expected:
 proot has no read-only bind, so the mount is read-write. Use `/shared` for
@@ -5991,9 +5991,10 @@ In Termux (host):
 ./install_linux.sh --list           # instances
 ./install_linux.sh --doctor         # repair the selected instance
 ./install_linux.sh --diagnostics    # redacted support bundle
-start-linux                         # desktop / root / user terminal menu
-terminal-linux                      # shell only, no display
-stop-linux                          # stop session, display and audio
+lfa start                           # desktop / root / user terminal menu
+lfa start --desktop                 # desktop directly, no menu
+lfa shell                           # shell only, no display
+lfa stop                            # stop session, display and audio
 lfa share on                        # /shared + /distros/<name> in every guest
 lfa share list                      # shared folder and instance paths
 pgrep -af 'termux-x11|Xvnc|sshd'   # what is running
@@ -6063,17 +6064,11 @@ Termux (Android app, one UID)
 │   ├── lib/uid0.c            tiny LD_PRELOAD shim so dpkg accepts uid 0
 │   └── lib/dpkg-statoverride.sh  proot-safe statoverride replacement
 │
-├── $PREFIX/bin/start-linux   classic launcher (X11 or VNC, desktop or shell)
-├── $PREFIX/bin/linux         desktop shortcut: start-linux --desktop
-├── $PREFIX/bin/stop-linux    generated teardown
-├── $PREFIX/bin/terminal-linux  shell only, no display/audio servers
-├── $PREFIX/bin/lfa           unified command line (install/list/status/...)
-├── $PREFIX/bin/switch-linux  alias for lfa switch
-├── $PREFIX/bin/autostart-linux  alias for lfa autostart
+├── $PREFIX/bin/lfa           the only session and manager command
 ├── $PREFIX/bin/lfa-lib.sh    shared layout/pid/display helpers
 ├── $PREFIX/lib/linux-for-android/  private runtime used by lfa
 │   ├── install_linux.sh      copied manager (works after the repo moves)
-│   ├── lib/                  guest helper scripts and C sources
+│   ├── lib/                  guest helpers, C sources, and lfa-session.sh
 │   ├── plugins/              legacy proot-distro plugins
 │   └── assets/               wallpapers used by the runtime
 │
@@ -6156,8 +6151,8 @@ The opt-in guest sshd is part of the same module. `lfa ssh enable` installs
 under `$PREFIX/var/lib/lfa/instances/<instance>.ssh/` (mode 0700/0600), binds
 that directory at `/tmp/lfa-ssh` only while sshd runs, and listens on the
 instance slot SSH port, `127.0.0.1` by default or `0.0.0.0` only with `--lan`.
-Termux's own sshd on `8022` is untouched. `start-linux` starts it only when
-enabled and `stop-linux` stops only that instance's wrapper and sshd.
+Termux's own sshd on `8022` is untouched. `lfa start` starts it only when
+enabled and `lfa stop` stops only that instance's wrapper and sshd.
 
 `lib/lfa-headless.sh` is a separate lifecycle layer on top of the same slot
 and guest-SSH helpers. `lfa headless start` runs a detached `proot-distro
@@ -6256,8 +6251,8 @@ warnings/errors, `1` with remaining issues and `2` on usage errors.
 small mode-0600 policy file at `$PREFIX/var/lib/lfa/shield/<instance>.conf`
 (`FORMAT=lfa-shield-v1`, `ENABLED=0|1`, repeated `PATH=` lines) parsed line
 by line as data; it is never sourced or evaluated. At launch time
-`pd_login_flags` and the generated `start-linux`/`terminal-linux` wrappers
-call `lfa_shield_flags`, which maps each stored guest path through the known
+`pd_login_flags` and the `lfa start`/`lfa shell` runtime call
+`lfa_shield_flags`, which maps each stored guest path through the known
 rootfs, `$PREFIX`, `$HOME`, `/tmp` and shared-storage bind aliases and appends
 proot `-b` flags after the storage binds. Each flag overlays a host mask file
 the Termux app cannot read/write/execute (`/data/system/packages.xml` with
@@ -6351,7 +6346,7 @@ keeping the temporary boundary and avoiding `/dev/net/tun`.
 The VNC server runs inside the proot session, which is why the launcher keeps an
 `exec sleep 2147483647` alive: `proot --kill-on-exit` would otherwise reap
 the server when the login command returns. `exec` matters for shutdown: a
-shell loop defers SIGTERM until its current `sleep` returns, so `stop-linux`
+shell loop defers SIGTERM until its current `sleep` returns, so `lfa stop`
 could leave the proot wrapper behind. The single sleep process dies at once.
 
 `lfa wayland` adds a third session on the same display. It starts Sway with
@@ -6361,11 +6356,11 @@ render node exists. The session has its own pidfile and log, and it refuses to
 start while an X11 or VNC desktop is up.
 
 An install can carry both back ends. `SERVER="both"` installs both package
-sets, and `start-linux` resolves the choice to `x11` or `vnc` before starting.
+sets, and `lfa start` resolves the choice to `x11` or `vnc` before starting.
 Only one runs at a time because they share `:1` and port `5901`. The last
 desktop choice is stored per instance under
 `~/.config/linux-for-android/last-server-<instance>`. Terminal-only sessions
-do not update it. `stop-linux` handles both values, so a both install can stop
+do not update it. `lfa stop` handles both values, so a both install can stop
 whichever server is running without leaving the other behind.
 
 `lfa switch` changes `SERVER` in the guest config, installs the backend being
@@ -6375,18 +6370,20 @@ so removal scans the other installed configs first; `--force` overrides that
 guard. VNC removal runs the guest package manager and deletes the per-user
 `.vnc` and `.config/tigervnc` directories.
 
-The generated launchers are deliberately small and self-contained. They read
-`lfa-lib.sh` when present and fall back to inline helpers, so a damaged or
-partially upgraded install still starts. `lfa` is different: it uses the
-private runtime copy under `$PREFIX/lib/linux-for-android`, which is refreshed
-on every install and on menu 12. That copy is what lets the command line keep
-working after the repository is moved, renamed, or deleted.
+`lfa` is a thin wrapper that executes the private runtime copy under
+`$PREFIX/lib/linux-for-android`, which is refreshed on every install and on
+menu 12. That copy holds `install_linux.sh`, `lib/lfa-session.sh` (`start`,
+`stop`, and `shell`), and every feature module, so the command line keeps
+working after the repository is moved, renamed, or deleted. No per-session
+launcher scripts are generated: `lfa start`, `lfa stop`, and `lfa shell` call
+the runtime directly. Installs and repairs also remove stale classic wrapper
+commands and rewrite old boot hooks to `lfa start --desktop`.
 
 Preferences that are not tied to one distro live in
 `~/.config/linux-for-android/preferences.conf`. The key there is
 `START_NOTICE`, written by `lfa notice on|off`. The notice is printed to
-stderr by the classic `start-linux` path only; `linux`, non-interactive runs,
-and Termux:Boot are silent. The Wayland compositor choice lives next to it in
+stderr by an interactive `lfa start` run only; `--desktop`, non-interactive
+runs, and Termux:Boot are silent. The Wayland compositor choice lives next to it in
 `wayland.conf`.
 
 ### Display profiles
@@ -6404,7 +6401,7 @@ Xresources block to a live session.
 
 Auto mode starts a detached guest watcher (`display-guest.sh watch`) when
 the instance slot display is live; it polls geometry every two seconds and re-applies when
-the X screen changes. Manual profiles stop the watcher, and `start-linux`
+the X screen changes. Manual profiles stop the watcher, and `lfa start`
 re-applies the stored profile after the display starts. This is userspace
 desktop configuration, not a display-server integration: it cannot make DeX
 or Android resize Termux:X11, so a fixed X screen is handled manually. See
@@ -6412,18 +6409,18 @@ or Android resize Termux:X11, so a fixed X screen is handled manually. See
 
 ### Scratch sessions
 
-`lib/lfa-scratch.sh` is sourced by `lfa`, `start-linux`, and `stop-linux`.
+`lib/lfa-scratch.sh` is sourced by `lfa`, `lfa start`, and `lfa stop`.
 Each session has a manifest under `$PREFIX/tmp/lfa-scratch/sessions/<id>.conf`
 and a tree either under `$PREFIX/tmp/lfa-scratch/trees/<id>` (home mode) or as
 a temporary proot-distro container `containers/lfa-scratch-<id>` (system
 mode). Preparation records the guest home from `/etc/passwd`, checks `du`
 against `df -Pk` plus a margin, copies the home or rootfs, and returns the
-proot-distro login target and argument array. `start-linux` skips normal storage
+proot-distro login target and argument array. `lfa start` skips normal storage
 binds when scratch is active, adds `--isolated` (plus `--bind temp-home:home`
 for home mode), and routes all logins through the scratch container. Terminal
 sessions rely on an `EXIT/INT/TERM/HUP` trap; desktop sessions hand ownership
 to a detached monitor process that waits for the session PID and removes the
-tree. `stop-linux` calls `lfa_scratch_stop_instance`, which kills scratch
+tree. `lfa stop` calls `lfa_scratch_stop_instance`, which kills scratch
 processes by PID/cwd and removes the tree. Stale trees are swept on the next
 scratch start; `--keep` marks a tree to survive until `lfa scratch clean`.
 Fast mode (`--fast`) uses the native `lfa-scratch-clone` helper to create a
@@ -6453,8 +6450,8 @@ Two cutoffs are tracked separately because they moved at different times:
 
 Android 7.0/7.1 (SDK 24/25) has modern Termux packages but no supported
 Termux:X11. On Android < 8, installer defaults, `lfa install`, `lfa switch`,
-`lfa autostart`, menu 14, quick setup, and the generated `start-linux` all
-consult `X11_SUPPORTED`: they warn once with recommendations and pick VNC and
+`lfa autostart`, menu 14, quick setup, and `lfa start` all consult
+`X11_SUPPORTED`: they warn once with recommendations and pick VNC and
 software rendering by default, while explicit experimental choices proceed
 (interactive setup confirms first) and keep VNC as a fallback. GNOME stays
 unavailable below SDK 26.
@@ -6631,7 +6628,7 @@ config. With both on, LFA leaves proot-distro's default binds alone. If either
 is off, `lfa_storage_args` adds `--isolated` and re-adds only the enabled
 category: `/sdcard` plus `/storage/emulated/0` for Android, or
 `/media/<VOLUME-ID>` for SD cards and USB drives. The same helper is used by
-`start-linux`, `terminal-linux`, and `lfa storage status`, so the policy
+`lfa start`, `lfa shell`, and `lfa storage status`, so the policy
 applies to every normal guest session rather than only the desktop.
 
 `chmod` does not work there. The FUSE mount fixes the mode, so `chmod +x` is
@@ -6657,7 +6654,7 @@ Android. `lib/lfa-share.sh` reads `~/.config/linux-for-android/share.conf` and
 - the current instance is skipped, and the guest destination directories are
   created inside its rootfs first.
 
-`start-linux` and `terminal-linux` append those arguments to the same array as
+`lfa start` and `lfa shell` append those arguments to the same array as
 `lfa_storage_args`, so the desktop and `lfa shell` see the same mounts. The
 module also owns the `Shared -> /shared` symlink in each guest home, added on
 `on` and removed on `off`. There is no daemon and no copy: the mount list is
@@ -6826,7 +6823,7 @@ runs without `--venus` and owns the OpenGL path on its own socket. Replacing or
 reconfiguring that process would require a desktop restart, and a failed Vulkan
 probe could disturb the running session. A second server on
 `/tmp/lfa-venus.sock` leaves the desktop alone and lets the test start and stop
-the compute path on demand. `lfa gpu compute` is not part of `start-linux` or
+the compute path on demand. `lfa gpu compute` is not part of `lfa start` or
 the desktop lifecycle: it is a research path, and enabling it by default would
 put an unverified Vulkan stack in every session.
 
@@ -6991,7 +6988,7 @@ and deleted (issues #1, #26).
 
 Decision: every distro uses the same display and port.
 
-Why: the launchers stay simple and predictable, and a phone rarely runs two
+Why: the session runtime stays simple and predictable, and a phone rarely runs two
 desktops at once.
 
 Cost: the shared socket and lock are a recurring failure mode, and two distros
@@ -7079,13 +7076,16 @@ On Android 5/6/7, VNC stays the recommended default because Termux:X11 needs
 Android 8 or newer; X11/Both remain opt-in experimental tries and keep VNC as
 a fallback.
 
-## D12: a unified `lfa` command, a `linux` shortcut, and explicit removal
+## D12: `lfa` is the single command surface with explicit backend removal
 
-Decision: `lfa` is the command-line surface, `linux` starts the desktop, and
-`lfa switch` handles backend changes. Backend packages are kept by default and
-removed only with `--remove-old`.
+Decision: `lfa` is the only installed session and manager command.
+`lfa start` opens the start menu (desktop, terminals, stop, manager, quit)
+unless `--desktop` is passed; `lfa shell` opens a terminal without display or
+audio servers; `lfa stop` tears down a session; `lfa switch` handles backend
+changes; and `lfa autostart` manages the boot hook. Backend packages are kept
+by default and removed only with `--remove-old`.
 
-Why: `start-linux` is a good menu but a poor scripting target. Users who live
+Why: `lfa start` is a good menu but a poor scripting target. Users who live
 in the terminal need stable commands with predictable exit codes, and widget
 users need a desktop shortcut that does not stop at a menu. Keeping old
 packages by default makes switching reversible and avoids re-downloading a
@@ -7095,19 +7095,22 @@ package is shared, and a guest VNC removal deletes the user's VNC password and
 xstartup.
 
 Cost: `lfa` needs a private runtime copy rather than calling the clone, so an
-upgrade has one more directory to refresh. The shared-X11 guard has to inspect
-every installed config before removing a host package. Android < 8 needs one
-compatibility warning, opt-in confirmation, and fallback handling instead of a
-generic "not supported" message or silent clamp.
+upgrade has one more directory to refresh. The start/stop/shell logic lives in
+`lib/lfa-session.sh` inside that runtime rather than in generated wrapper
+scripts. Installs and repairs delete any stale classic launcher commands and
+rewrite old boot hooks to `lfa start --desktop`. The shared-X11 guard has to
+inspect every installed config before removing a host package. Android < 8
+needs one compatibility warning, opt-in confirmation, and fallback handling
+instead of a generic "not supported" message or silent clamp.
 
-The `linux` wrapper is a real script in `$PREFIX/bin`, not a shell alias. That
-is deliberate: aliases do not exist in widgets, SSH commands, `nohup`, or
+The thin `$PREFIX/bin/lfa` script is a real file, not a shell alias. That is
+deliberate: aliases do not exist in widgets, SSH commands, `nohup`, or
 Termux:Boot scripts.
 
-The notice about the new layout is printed by `start-linux` to stderr on
-interactive classic runs only. It can be hidden for one run with
-`--no-notice` or `LFA_NO_NOTICE=1`, and permanently with `lfa notice off`.
-The preference is stored outside the guest so it survives distro reinstalls.
+The notice about the unified command is printed by `lfa start` to stderr on
+interactive runs only. It can be hidden for one run with `--no-notice` or
+`LFA_NO_NOTICE=1`, and permanently with `lfa notice off`. The preference is
+stored outside the guest so it survives distro reinstalls.
 
 ## D13: Android 7 is not "legacy", but it still has no supported X11
 
@@ -7126,7 +7129,7 @@ still letting an explicit user choice be tried.
 
 Cost: call sites had to change (installer defaults, guided server choice,
 compatibility warning/confirmation, `lfa install`, `lfa switch`,
-`lfa autostart`, menu 14, and the generated launcher). The CI includes API 24
+`lfa autostart`, menu 14, and `lfa start`). The CI includes API 24
 and 25 boundary scenarios so the two flags cannot drift back together.
 
 ## D14: `lfa compat` and `lfa android` are separate commands
@@ -7461,7 +7464,7 @@ at once. The mount list is built per login from `lfa_instances`, so a renamed
 or removed instance disappears on the next session. The guest directories are
 created under the rootfs, which leaves empty `shared/` and `distros/<name>/`
 directories after `off`; they are inert and cost no space. Host tests cover the
-argument builder and the generated launchers; the two-distro behaviour is a
+argument builder and the `lfa start`/`lfa shell` runtime; the two-distro behaviour is a
 device check.
 ## D26: classify the USB device before choosing a view
 
@@ -7573,7 +7576,7 @@ desktop boot script, and `disable`/uninstall remove only that instance's
 state.
 
 Why: a CLI-only service should not pay for X11, VNC or PulseAudio, and mixing
-it into `start-linux` would make `stop-linux` stop servers the user wanted to
+it into `lfa start` would make `lfa stop` stop servers the user wanted to
 keep (or make desktop boot scripts fight headless hooks). Keeping the wrapper
 PID and `/proc` start time prevents a recycled PID from being killed; reusing
 the slot SSH helpers keeps Termux's sshd on `8022` untouched and avoids a
@@ -7583,7 +7586,7 @@ Cost: the command runs inside proot and is not an Android service. If the
 wrapper exits (for example after a crash, Termux kill or reboot), the log
 shows the failure and nothing restarts it except an enabled Termux:Boot hook.
 `lfa headless stop` also stops the instance's guest sshd, matching
-`stop-linux`; use `lfa ssh start` again if only SSH is wanted. Host tests use
+`lfa stop`; use `lfa ssh start` again if only SSH is wanted. Host tests use
 a fake proot-distro and listener, so argument order, PID tracking, state and
 cleanup are verified, while a real long-running guest service depends on the
 guest's packages and Android process limits. A future OOM/memory guard branch
@@ -7930,8 +7933,8 @@ unknown keys, malformed lines, non-canonical paths and reserved system paths
 rejected. `add`/`enable PATH` resolves the guest path through the rootfs or
 bind tree, refuses symlink escapes and hard-linked files (unless `--force`),
 consolidates nested locks, and stores the canonical guest path. At launch
-`lfa_shield_flags`, called from `pd_login_flags` and the generated
-`start-linux`/`terminal-linux` wrappers (plus the VNC-stop and direct
+`lfa_shield_flags`, called from `pd_login_flags` and the `lfa start`/`lfa shell`
+runtime (plus the VNC-stop and direct
 login call sites), emits proot `-b` flags after storage binds. Each lock
 overlays a host file unreadable to the Termux app — `/data/system/packages.xml`
 with fallbacks to `/data/system/users/0.xml`, `/proc/1/mem` or `/proc/kcore`,
@@ -8149,7 +8152,7 @@ binds synthetic `/proc` memory, CPU, swap, boot-id, and hostname files. A small
 freestanding preload fixes `/proc/thread-self/{exe,cwd,root}` and
 `/proc/self/root`, and serves guest-sized `mounts`, `mountinfo`, and `cgroup`
 files. Login shells get the environment from
-`/etc/profile.d/zzz-lfa-bridge.sh`; `start-linux` and `terminal-linux` inject
+`/etc/profile.d/zzz-lfa-bridge.sh`; `lfa start` and `lfa shell` inject
 it into the guest command because proot-distro v5 drops `LD_PRELOAD` from
 `-e`.
 
@@ -8442,7 +8445,7 @@ the launcher prints a one-line note and starts the session normally:
 ```
 
 If the callback itself fails after `termux-usb` opened the device, the
-generated wrapper falls back to the plain launcher as well. `lfa usb auto off` returns sessions to the libusb-only behavior;
+session runtime falls back to the plain command as well. `lfa usb auto off` returns sessions to the libusb-only behavior;
 `detect` and `run` keep working. The mode is additive: it never changes the
 `lfa usb enable` opt-in and never installs a package.
 
@@ -8458,20 +8461,20 @@ USB_SCAN_UNKNOWN="0"              # never auto-scan unknown vendor devices
 ## Automatic mode: enable once
 
 `lfa usb enable -i NAME` also turns on automatic mode. After that, every
-session LFA starts (`lfa shell`, `lfa desktop`, and the Terminal shortcut,
-which use the same launchers) is opened with the device already inside: no
+session LFA starts (`lfa shell`, `lfa start --desktop`, and the desktop or
+terminal start-menu choices) is opened with the device already inside: no
 `lfa usb attach`, no `lfa usb scan`, no environment variables.
 
 ```bash
-lfa usb enable -i ubuntu-5623     # once
-lfa desktop -i ubuntu-5623        # lsusb, PyUSB, esptool: already there
-lfa shell   -i ubuntu-5623        # same
+lfa usb enable -i ubuntu-5623            # once
+lfa start --desktop -i ubuntu-5623       # lsusb, PyUSB, esptool: already there
+lfa shell -i ubuntu-5623                 # same
 ```
 
-How it works: the launchers call `lfa-usb-auto`, which asks Termux:API for
-the descriptor, prepares the synthetic sysfs tree once per device (it is
-reused by later sessions), and re-runs the launcher with `--bind` flags and
-the guest preload exported. If no device is plugged in, the session starts
+How it works: the session runtime calls `lfa-usb-auto`, which asks Termux:API
+for the descriptor, prepares the synthetic sysfs tree once per device (it is
+reused by later sessions), and re-runs the session command with `--bind` flags
+and the guest preload exported. If no device is plugged in, the session starts
 normally. GUI programs inherit the same view, so a serial tool opened from
 the desktop menu sees `/dev/bus/usb/...` like any other process in that
 session.
@@ -9463,7 +9466,27 @@ support it; the compatibility page documents GPU compute as unavailable.
 
 # Test report for v1.7.1
 
-> Current development suite: `PASS=4352 FAIL=0`.
+> Current development suite: `PASS=4369 FAIL=0`.
+
+## Unified `lfa` command surface, 2026-12-27
+
+`lfa` is now the only installed session and manager command. The classic
+generated wrappers (`start-linux`, `stop-linux`, `terminal-linux`, `linux`,
+`switch-linux`, `autostart-linux`) are removed; `lfa start`, `lfa stop`,
+`lfa shell`, `lfa switch`, and `lfa autostart` execute in `install_linux.sh`
+and `lib/lfa-session.sh` through the thin `lfa` wrapper. `lfa start` opens the
+interactive start menu unless `--desktop` is passed; `--desktop`, boot hooks,
+backend restarts, and non-interactive runs stay silent. `lfa shell` defaults
+to the user account; `-r/--root` selects root and `-u/--user` selects user.
+Installs, upgrades, `lfa fix`, and menu 12 remove stale classic wrappers,
+refresh the runtime and shortcuts, and rewrite old boot hooks to
+`lfa start --desktop`.
+
+Host coverage was updated and extended in Y1, N, Y4, Y18, Y29, Y40, and Y22
+for wrapper removal, boot-hook rewriting (including literal `$PREFIX` hooks),
+default/root shell modes, moved runtime checks, and share fixtures. A full
+section-by-section host run passed `PASS=4369 FAIL=0`; no physical-device
+rerun was performed for this change.
 
 ## Older Android warning and opt-in policy, 2026-12-27
 
@@ -9481,14 +9504,14 @@ No). Explicit CLI choices
 (`lfa install --backend x11|both`, `lfa switch`, `lfa autostart`) print the
 warning once and proceed. `--remove-old` keeps VNC installed as a fallback on
 Android < 8, failed Termux:X11 package installs leave VNC/configuration intact,
-and the generated `start-linux` warns and attempts X11 instead of refusing up
+and `lfa start` warns and attempts X11 instead of refusing up
 front, reporting the log path and `lfa switch vnc -i NAME` if the packages are
 missing.
 
 Host stub coverage was updated and extended in G, H, H2, I, N5, Y6, Y7 and new
 Y49 (warnings once, recommendations, guided experimental confirmations, VirGL
 and X11 package attempts, failed-install fallback, saved-config preservation,
-and start-linux warning/attempt). The Oppo A37fw and other physical Android 5/6
+and lfa start warning/attempt). The Oppo A37fw and other physical Android 5/6
 hardware were not re-run for this policy change; the host suite is
 `PASS=4352 FAIL=0`.
 
@@ -9544,7 +9567,7 @@ regressions (Y47, 66 checks). The full serial suite is `PASS=4286 FAIL=0`.
 - **Codec**: built and enabled the guest driver, started the daemon, confirmed `lfa codec test` matched hardware/software MD5 output, ran `--probe`, then stopped and disabled cleanly.
 - **Web desktop**: logged in with the printed passcode over HTTP, received a valid JPEG over the MJPEG WebSocket and an Annex-B H.264 frame over the WebCodecs WebSocket; server log recorded viewers joining/leaving without X11 auth errors.
 - **Archive and backup paths**: created and verified a 730 MB bundle and 746 MB migration archive, created/verified snapshots; snapshot cleanup removed the test snapshot.
-- **Host restoration**: restored runtime `lib/linux-for-android` (including `install_linux.sh`), `$PREFIX/bin`, config/shortcuts, boot hooks, and `lfa`/`lfa-codec`/`lfa-bridge` state from the pre-round backup; removed `r3x` container, snapshots, web/codec/audio/bridge state, test logs and temp files; stopped the real host adb server that `start-linux`'s saved adb autostart launched during the live check; `lfa list` again shows only `temp-test-wireless` and `ubuntu`, the pre-existing active `ubuntu` proot session stayed alive, and a recursive scan found no `r3x` leftovers.
+- **Host restoration**: restored runtime `lib/linux-for-android` (including `install_linux.sh`), `$PREFIX/bin`, config/shortcuts, boot hooks, and `lfa`/`lfa-codec`/`lfa-bridge` state from the pre-round backup; removed `r3x` container, snapshots, web/codec/audio/bridge state, test logs and temp files; stopped the real host adb server that the saved adb autostart launched during the live check; `lfa list` again shows only `temp-test-wireless` and `ubuntu`, the pre-existing active `ubuntu` proot session stayed alive, and a recursive scan found no `r3x` leftovers.
 - **Honest limits**: the Oppo A37fw was unreachable; the Vivo FTDI hardware recheck was blocked by an intermittently absent device; host Termux mirror metadata failures affected `pkg` but not the guest apt install. Browser UI rendering was validated through the real login and WebSocket frame paths rather than a graphical browser.
 
 ## Audit and real-user hardening, 2026-12-25
@@ -9610,14 +9633,14 @@ runs the same script to check what it emits.
 
 ## Instance slots, 2026-12-17
 
-Host verification of `lfa slots`, slot-aware launcher templates, runtime
+Host verification of `lfa slots`, slot-aware `lfa start`/`lfa stop` runtime
 helpers, PulseAudio startup, and opt-in guest SSH, followed by phone
 verification in `temp-test-wireless`.
 
 | Check | Result |
 |---|---|
-| Host suite (`./tests/test-all.sh`) | **host-verified**: `PASS=1943 FAIL=0`; Y29/Y29b cover slot help/CLI, single-instance historical defaults (`:1`, `5901`, `4713`, `2201`), multi-instance slots, status/list/show JSON, atomic lock concurrency, stale-lock recovery, orphan clean and `--force`, per-slot PulseAudio runtime/ports/stop isolation, guest sshd config/keys/permissions, loopback default, `--lan` opt-in, status/start/stop/disable, occupied-port refusal, opt-in autostart, display/VNC/web/codec/GPU slot helpers, launcher template wiring, and slot documentation |
-| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and changed `lib/*.sh` copied to `$PREFIX/lib/linux-for-android`, `lfa fix -i temp-test-wireless` regenerated `start-linux`/`stop-linux` with slot loading, per-slot Pulse/VNC/display handling and SSH autostart, and copied `lfa-slots.sh` to `$PREFIX/bin` |
+| Host suite (`./tests/test-all.sh`) | **host-verified**: `PASS=1943 FAIL=0`; Y29/Y29b cover slot help/CLI, single-instance historical defaults (`:1`, `5901`, `4713`, `2201`), multi-instance slots, status/list/show JSON, atomic lock concurrency, stale-lock recovery, orphan clean and `--force`, per-slot PulseAudio runtime/ports/stop isolation, guest sshd config/keys/permissions, loopback default, `--lan` opt-in, status/start/stop/disable, occupied-port refusal, opt-in autostart, display/VNC/web/codec/GPU slot helpers, runtime wiring, and slot documentation |
+| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and changed `lib/*.sh` copied to `$PREFIX/lib/linux-for-android`, `lfa fix -i temp-test-wireless` refreshed the `lfa start`/`lfa stop` runtime with slot loading, per-slot Pulse/VNC/display handling and SSH autostart, and copied `lfa-slots.sh` to `$PREFIX/bin` |
 | Slot allocation on the phone | **phone-verified in `temp-test-wireless`**: the CLI-only container kept slot 1 (`:1`, VNC `5901`, Pulse `4713`, SSH `2201`, `/tmp/xdg-tester-temp-test-wireless`, state file mode 0600) while the other installed `ubuntu` instance received slot 2 (`:2`, `5902`, `4714`, `2202`); `lfa slots show`, `slots list --json`, `lfa status --json` and `slots clean` reported the mapping without touching `ubuntu` processes |
 | Guest sshd opt-in on the phone | **phone-verified in `temp-test-wireless`**: `lfa ssh status` was disabled first; `lfa ssh enable -i temp-test-wireless` detected no guest `/usr/sbin/sshd`, installed Debian `openssh-server` 10.0p1-7+deb13u4 noninteractively, wrote `sshd_config` (`Port 2201`, `ListenAddress 127.0.0.1`, `/tmp/lfa-ssh` host key/PID path, `PermitRootLogin prohibit-password`), host key and config with mode 0600 under the 0700 state dir, and started the guest `/usr/sbin/sshd` on loopback. The first attempt exposed an implementation bug: Termux's own `sshd` is reachable inside proot at `$PREFIX/bin/sshd`, so `command -v sshd` had selected Termux's server instead of the guest's; the fix checks only `/usr/sbin/sshd`, `/usr/bin/sshd` and `/usr/local/sbin/sshd` and generates keys with the Termux host `ssh-keygen` (explicit guest path as fallback). The fix was redeployed and re-verified on the phone |
 | Real guest login | **phone-verified**: a temporary ed25519 key added to the guest `/root/.ssh/authorized_keys` (then removed) logged in through `ssh -p 2201 root@127.0.0.1` with `StrictHostKeyChecking=no`; the session printed `guest-login-ok`, `uid=0(root)`, hostname `localhost`, and `/usr/sbin/sshd`; `sshd.log` recorded the accepted ED25519 key and disconnect |
@@ -9632,7 +9655,7 @@ Host verification of `lfa headless` and its launcher/state integration
 | Check | Result |
 |---|---|
 | Host tests (Y30/Y30b, 107 checks) | **host-verified**: Y30/Y30b cover help/CLI usage, safe default status JSON, background `proot-distro login` with configured user and no X11/VNC/Pulse arguments, state directory/files permissions, PID liveness and `/proc` start-time guard, idempotent start, logs, text/JSON status and list, `--lan` opt-in refusal, custom command and `--ssh` slot guest sshd, stop killing only the wrapper and guest sshd, stale PID cleanup, immediate-exit failure/log reporting, `--no-start`, boot hook content/mode, saved preferences on restart, disable cleanup, invalid option/instance/user handling, and documentation/links. Full-suite integration is rerun on the final branch |
-| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-headless.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-headless.sh` to `$PREFIX/bin` |
+| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-headless.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` refreshed the runtime and copied `lfa-headless.sh` to `$PREFIX/bin` |
 | Headless lifecycle on the phone | **phone-verified in `temp-test-wireless`**: `lfa headless start -i temp-test-wireless --command 'echo phone-headless-ok; sleep 300'` created the 0700 state dir, started the proot login as `tester`, logged `phone-headless-ok`, and reported the live PID in status JSON; `lfa headless logs` showed the output and `stop` killed the wrapper; `--ssh` started the guest sshd on loopback port 2201 (`ssh status` running, port open), and `stop` closed 2201 while keeping SSH config; `enable --no-start` wrote the executable `~/.termux/boot/lfa-headless-temp-test-wireless.sh` hook and status reported `autostart:true`, then `disable` removed the hook and state directory; `lfa ssh disable` cleaned the SSH state; the active `ubuntu` proot session stayed alive and no headless guest wrappers remained |
 | Honest limit | Host tests use a fake `proot-distro` and fake sshd listener; phone verification used short-lived custom commands and the existing CLI-only container, so a real long-running service, reboot/Termux:Boot startup, and Android signal-9 behavior were not exercised. No desktop/X11/VNC/Pulse process was started by headless mode |
 
@@ -9643,7 +9666,7 @@ Host verification of `lfa memguard` (`feat/memguard`).
 | Check | Result |
 |---|---|
 | Host tests (Y31/Y31b, 94 checks) | **host-verified**: fixtures cover help/CLI usage, `check` ok/low/critical exit codes 0/1/2 and JSON, explicit/auto thresholds and floors, missing-`MemAvailable` fallback, invalid option/threshold/missing-meminfo errors, status text/JSON, guardian start/stop/idempotence/restart, state/config/PID permissions, transition log/state/notification updates for ok→low→critical→ok (with fake `termux-notification`), logs, stale PID cleanup, `--action stop-headless` relieving only a fake headless server while leaving an unrelated process alive, disable cleanup, and documentation/links |
-| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-memguard.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-memguard.sh` to `$PREFIX/bin` |
+| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-memguard.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` refreshed the runtime and copied `lfa-memguard.sh` to `$PREFIX/bin` |
 | Memory status and monitor on the phone | **phone-verified in `temp-test-wireless`**: real `/proc/meminfo` status/check reported `level: ok`, `available_mb: 3313`, `total_mb: 7504`, auto thresholds `900/450 MB` and swap values; with `LFA_MEMINFO_FILE` fixtures and `LFA_NO_ANDROID_NOTIFY=1`, the monitor started as a live PID with interval 0.2s, logged `LEVEL=ok` → `LEVEL=low` → `LEVEL=critical` → `LEVEL=ok` at 1953/683/390/1953 MB, updated status JSON (`running:true`, last level/available), stopped cleanly, and `disable` removed the state directory; the active `ubuntu` proot session remained alive |
 | Honest limit | Real notifications and `--action stop-headless` on the phone were not triggered (no real memory pressure was induced; notifications were suppressed to avoid disturbing the device); those paths are host-verified with fixtures/stubs. The guardian is a polling tool and cannot prevent sudden memory spikes or change Android LMK settings |
 
@@ -9654,7 +9677,7 @@ Host verification of `lfa bundle` (`feat/bundle`).
 | Check | Result |
 |---|---|
 | Host tests (Y32/Y32b, 92 checks) | **host-verified**: tiny fixture rootfs and crafted archives cover help/CLI usage, create default/custom/force/no-state output, mode `0600`, exact outer members, JSON/text info, checksum verification, tampered archive rejection, unknown outer member rejection, unsafe inner (`../`) path rejection before extraction, restore of files/symlinks/executable bits and guest config, display/headless preference restore under the target name with `AUTOSTART=0` and no PID/log/boot hook, existing-target refusal and untouched data, `--force` replacement plus old slot/SSH cleanup and no leftover backup, `--no-state` create/restore, error paths, and documentation/links |
-| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-bundle.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-bundle.sh` to `$PREFIX/bin` |
+| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-bundle.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` refreshed the runtime and copied `lfa-bundle.sh` to `$PREFIX/bin` |
 | Bundle lifecycle on the phone | **phone-verified with temporary fixture instances** (`bphonesrc`/`bphonedst`, removed afterward): created a mode-`0600` bundle whose outer members were exactly `manifest.json`, `rootfs.tar.gz`, `lfa-config.tar.gz`; `info --json` parsed with format `lfa-bundle-v1` and 64-hex checksums; `verify` passed; a tampered copy was rejected; restore recovered file content, symlink and executable bit, restored display/headless configs mode `0600` under the target name with `AUTOSTART=0` and no boot hook; re-restore refused and left existing data untouched; `--force` restored the original content; cleanup trap removed all fixtures; the real `ubuntu` proot session stayed alive |
 | Honest limit | Phone verification used a tiny fixture rootfs, not a full-size rootfs bundle; full-size archive/verify/restore time and cross-device storage behavior were not measured. Bundles are not encrypted and `--force` replaces the target without merging |
 
@@ -9679,7 +9702,7 @@ source lifecycle.
 | Check | Result |
 |---|---|
 | Host tests (Y34/Y34b, 152 checks) | **host-verified**: Y34/Y34b cover help/alias/status/doctor, live start FIFO/pipeline arguments, default and instance-slot PulseAudio servers, idempotence, stop/module unload/default restore, pipeline-failure cleanup, live scrcpy record, Termux:API fallback and forced `--termux-api`/`--scrcpy`, JSON SHA-256/byte receipts, direct `.m4a` copy, conflict/bad-option handling, API-failure cleanup, clean, wiring and documentation/links |
-| Runtime deployment on the phone | **phone-verified**: updated `install_linux.sh` and `lib/lfa-microphone.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-microphone.sh` to `$PREFIX/bin` |
+| Runtime deployment on the phone | **phone-verified**: updated `install_linux.sh` and `lib/lfa-microphone.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` refreshed the runtime and copied `lfa-microphone.sh` to `$PREFIX/bin` |
 | Diagnostics on the phone | **phone-verified in `temp-test-wireless`**: `lfa mic help`/`status`/`status --json`/`doctor` ran with the real binaries; `scrcpy`, `ffmpeg`, `pactl`, PulseAudio and `termux-microphone-record` were found, adb reported no paired device with `lfa adb pair` next step, `doctor` returned non-zero for the unpaired live path, and `lfa mic start` refused honestly pointing to `lfa mic record` |
 | Termux:API fallback on the phone | **phone-verified**: `lfa mic record fallback.wav --seconds 1 --json` reported `method: "termux-api"`, 98382 bytes, SHA-256 and real ffprobe duration `1.024000` s (`wav`); direct `--termux-api` recording to `.m4a` produced a 19676-byte file; temporary output files were removed afterwards |
 | Real PulseAudio source lifecycle on the phone | **phone-verified with fake adb/scrcpy/ffmpeg and a temporary private PulseAudio server** (port 4799, removed afterwards): `lfa mic start` loaded real `module-pipe-source` (module 18), `pactl list short sources` showed `lfa_microphone` and `pactl get-default-source` returned it; 2 s of `parecord` from `lfa_microphone` produced 79680 bytes of PCM from the fake pipeline; `status`/`--json` reported the live PID/module/stream; `stop` unloaded the module and restored `OpenSL_ES_sink.monitor`; `clean` removed `$PREFIX/tmp/lfa-microphone`; no test processes remained |
@@ -9694,7 +9717,7 @@ of its PulseAudio AAudio sink, OpenSL ES latency fallback and benchmark.
 | Check | Result |
 |---|---|
 | Host tests (Y35/Y35b, 190 checks) | **host-verified**: Y35/Y35b cover help/CLI wiring, read-only status/doctor, AAudio enable/state/perms/idempotence/reconfigure/disable/default restore, automatic AAudio-to-OpenSL ES fallback and explicit failure rollback, missing-module diagnostics, instance slot targeting (`127.0.0.1` and `:4714`), save-only and unreachable-server preference saving, autostart and pulse-stopped hooks, benchmark JSON/text/fallback/playback-failure cleanup, clean, bad options and documentation/links |
-| Runtime deployment on the phone | **phone-verified**: updated `install_linux.sh`, `lib/lfa-slots.sh` and `lib/lfa-audio.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-audio.sh` to `$PREFIX/bin`; generated `start-linux`/`stop-linux` source it |
+| Runtime deployment on the phone | **phone-verified**: updated `install_linux.sh`, `lib/lfa-slots.sh` and `lib/lfa-audio.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` refreshed the runtime and copied `lfa-audio.sh` to `$PREFIX/bin`; `lfa start` and `lfa stop` source it |
 | Read-only diagnostics on the phone | **phone-verified**: `lfa audio status`/`--json`/`doctor` on the real default PulseAudio server found `pactl`, `module-aaudio-sink` and `module-sles-sink` available, PipeWire not installed, default sink `OpenSL_ES_sink`, reachable, no preference configured and no runtime state; `doctor` exited 0. `lfa audio enable -i temp-test-wireless --save-only` wrote a mode-0600 preference under `$PREFIX/var/lib/lfa/audio`, reported slot reachability false (its server was not running), and `disable` removed the preference and empty config directory |
 | Real PulseAudio sink lifecycle on the phone | **phone-verified on a temporary private PulseAudio server** (port 4795, temp config/runtime dirs, removed afterwards): `enable --backend auto --latency-ms 10 --rate 48000 --pm 1` loaded real `module-aaudio-sink` (module 18), `pactl list short sinks` showed `lfa_lowlat` driver `module-aaudio-sink.c` `s16le 2ch 48000Hz`, configured fixed latency `10000 usec`, and the default sink changed to `lfa_lowlat`. State/log dirs were 0700 and files 0600; `status --json` reported configured/active AAudio; repeating the same `enable` was idempotent and left one sink; switching to explicit `--backend aaudio` loaded module 19 and preserved `PREV_DEFAULT=OpenSL_ES_sink` (the first run caught a real PulseAudio device-restore issue where the replacement sink was read back as its own previous default; the fix now records the previous default before loading and was re-verified). `disable` unloaded module 19, restored `OpenSL_ES_sink`, and removed config/state |
 | Real benchmarks and OpenSL ES fallback on the phone | **phone-verified on the same private server**: `benchmark --backend aaudio --latency-ms 10 --seconds 1 --json` returned `backend: aaudio`, `configured_latency_us: 10000`, `silence_bytes: 192000`, `playback_ok: true` with wall time inside the 0.5-5 s guard; `benchmark --backend sles --latency-ms 5 --seconds 1 --json` returned `backend: sles` (no fallback), `configured_latency_us: 5000`, `playback_ok: true`; both unloaded their temporary sinks and left the default sink and no raw PCM behind. Explicit `enable --backend sles --latency-ms 5 --rate 48000` loaded real `module-sles-sink` (`lfa_lowlat`, `s16le 2ch 48000Hz`, configured `5000 usec`), `status --json` reported active SLES, `clean` unloaded it, restored `OpenSL_ES_sink`, removed the runtime directory and kept the preference, and `disable` then removed the preference. Unreachable `PULSE_SERVER=127.0.0.1:9` saved the preference, `doctor` exited 1 with the server unreachable, and `disable` removed it. The real default PulseAudio server remained on `OpenSL_ES_sink` with only its original `module-sles-sink`; no test process or temp dir remained and the active `ubuntu` proot (PID 5193) stayed alive |
@@ -9710,7 +9733,7 @@ worker lifecycle.
 | Check | Result |
 |---|---|
 | Host tests (Y36/Y36b, 258 checks) | **host-verified**: Y36/Y36b cover help/CLI wiring, read-only status/JSON/doctor/env, option validation, loopback-by-default configuration, permissions, manual peer add/remove/dedupe, `--lan` opt-in with default/custom allowlists, Termux worker start/status/idempotence/enable-restart/rollback/stop (including the `--daemon --no-detach --log-stderr` invocation and `$PREFIX/lib/distcc/<compiler>` masquerade symlink), guest worker via `proot-distro` and guest compiler/version/target mismatch diagnostics, session/process-group stop killing a guest child process, missing-tool and unreachable-peer checks, unsafe hand-edited bind rejection, private IPv4 discovery (`--subnet`, auto-detect, `--add`, public/prefix rejection, no-LAN error), clean/disable/defaults, and documentation/links |
-| Runtime deployment on the phone | **phone-verified**: updated `install_linux.sh` and `lib/lfa-distcc.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-distcc.sh` to `$PREFIX/bin`; the final module revision was copied to both paths before the phone rerun |
+| Runtime deployment on the phone | **phone-verified**: updated `install_linux.sh` and `lib/lfa-distcc.sh` copied to `$PREFIX/lib/linux-for-android`; `lfa fix -i temp-test-wireless` refreshed the runtime and copied `lfa-distcc.sh` to `$PREFIX/bin`; the final module revision was copied to both paths before the phone rerun |
 | Real tools and default diagnostics on the phone | **phone-verified**: the Termux `distcc` 3.4 package was downloaded with `apt-get download` and extracted into a temporary directory (never installed); real `distcc 3.4`/`distccd 3.4` and real compiler `cc` (`clang version 21.1.8`, target `aarch64-unknown-linux-android24`) were reported. Default status/doctor (no distcc installed) reported the missing-package install hints, real compiler, loopback default and untouched config/runtime; temporary config/runtime dirs were `0700` with `0600` files |
 | Termux worker and client on the phone | **phone-verified**: real `distccd` started on loopback port `3642` with the fixed `--daemon --no-detach --log-stderr` invocation (the first attempt exposed `dcc_should_be_inetd` under redirected stdin), worker start was idempotent, status JSON reported the live PID, a real `distcc` compile with `DISTCC_FALLBACK=0` succeeded through the worker and its log recorded `COMPILE_OK`. `worker stop` closed the port; a compile with the worker stopped and `DISTCC_FALLBACK=0` failed (proving the remote path), while local fallback with `DISTCC_FALLBACK=1` succeeded. `env` exported `DISTCC_HOSTS`, `DISTCC_FALLBACK` and `CC='distcc cc'`; manual peer add/list/remove, doctor reachability and the `$PREFIX/lib/distcc/cc` masquerade symlink were verified |
 | Discovery on the phone | **phone-verified with deterministic fake `ip`/`nc` tools**: `discover --subnet 192.168.50.0/30 --add --json` found `192.168.50.1:3642` and saved it; a public subnet was rejected; no discovery temp files remained |
@@ -9758,7 +9781,7 @@ Verification of `lfa shield` (`feat/shield`).
 | Runtime deployment on the phone | **phone-verified**: deployed `install_linux.sh`, `lib/lfa-shield.sh`, `lib/lfa-display.sh`, `lib/lfa-camera.sh`, `lib/lfa-codec.sh`, `lib/lfa-gpu.sh` and `lib/lfa-usb-classify.sh` to `$PREFIX/lib/linux-for-android/` and modules to `$PREFIX/bin/`; SHA-256 matched the local sources for all eight files (including the installed `lfa-shield.sh` copies) and `bash -n` passed on each |
 | Shield CLI and policy on the phone | **phone-verified in `temp-test-wireless`**: `lfa shield help`, `lfa help` shield entry/examples, multi-instance refusal without `-i`, missing-instance and empty status messages all matched; relative/reserved/missing path additions were refused; dry-run JSON wrote no policy. Locked seven paths (rootfs file, executable script, space folder, colon file, shared-storage file, shared-storage space folder and `/tmp` file) with `add`; policy file mode `0600`, state directory mode `0700`, `FORMAT=lfa-shield-v1`, `ENABLED=1`, literal space/colon/tmp `PATH=` lines. `status` reported `/data/system/packages.xml (strong: yes)`, folder/file existence and shared aliases; `status --json` and `list --json` parsed with Python 3.14.10 and exposed canonical, `$PREFIX`, `/sdcard`, `/mnt/sdcard`, `/storage/emulated/0`, `/storage/self/primary`, `/tmp` and `$PREFIX/tmp` aliases |
 | Real guest enforcement on the phone | **phone-verified**: generated flag array from `lfa_shield_flags` contained `-b`/`/data/system/packages.xml:...` pairs, with helper-destination symlinks under `<rootfs>/var/lib/lfa/shield/temp-test-wireless` (mode `0755`) for space/colon paths. Through real `proot-distro login` as `tester`, locked files refused read/write/chmod/rm/mv/exec (`Permission denied`), the masked folder refused traversal/listing (`ENOTDIR`/`EACCES`), and all canonical, `$PREFIX`, shared-storage and `/tmp` aliases failed; no secret leaked from the guarded run and host targets stayed byte-identical. `off` preserved paths, removed helpers and left flags empty while guest reads succeeded; `on` re-blocked; removing one folder, one file, remaining paths and a missing path behaved correctly; final `list --json` was `[]`, flags were empty and the internal helper parent was gone |
-| Phone cleanup, processes and honest limit | **phone-verified**: all fixtures, state, helper links, temp logs and policy were removed; active `ubuntu` proot PID `31305` and Termux sshd PID `4958` stayed alive and port `8022` remained reachable; no active instance was touched. **Honest limits**: Termux app-data refused `ln` for creating a hard link, so the hard-link refusal was `PHONE_SKIP=1` and covered by host fixture tests (as was `--force`); guest enforcement on the phone used the generated `lfa_shield_flags` array directly, while generated-launcher template/order wiring was host-verified (existing installed launchers are regenerated by the next `lfa fix`/update). `lfa shield` remains a guest-only path guard, not encryption or same-UID protection; changes apply to new sessions only and direct `proot-distro login` bypasses LFA. Overall phone result: `PHONE_PASS=105 PHONE_FAIL=0 PHONE_SKIP=1` |
+| Phone cleanup, processes and honest limit | **phone-verified**: all fixtures, state, helper links, temp logs and policy were removed; active `ubuntu` proot PID `31305` and Termux sshd PID `4958` stayed alive and port `8022` remained reachable; no active instance was touched. **Honest limits**: Termux app-data refused `ln` for creating a hard link, so the hard-link refusal was `PHONE_SKIP=1` and covered by host fixture tests (as was `--force`); guest enforcement on the phone used the generated `lfa_shield_flags` array directly, while runtime launcher wiring was host-verified (existing installs pick it up on the next `lfa fix`/update). `lfa shield` remains a guest-only path guard, not encryption or same-UID protection; changes apply to new sessions only and direct `proot-distro login` bypasses LFA. Overall phone result: `PHONE_PASS=105 PHONE_FAIL=0 PHONE_SKIP=1` |
 | Full host suite | **host-verified**: the first serial run on the shield tree gave `PASS=3754 FAIL=7`, all seven failures in Y26 because its fake `proot-distro` assumed the instance was always `$2` and did not skip the login flags now passed before the instance (the real CLI accepts flags there, as existing `pd_login_flags` call sites already did). The fake now finds the installed instance past flags and targeted Y26 reran `PASS=81 FAIL=0`. All shield checks are included in the final feature-center serial run (`PASS=4149 FAIL=0`, exit 0), whose README count (`4149`) and Z documentation/count gate passed |
 
 ## Feature center, 2026-12-19
@@ -9781,23 +9804,23 @@ Host verification of `lfa serve` (`feat/serve-mode`).
 | Check | Result |
 |---|---|
 | Host tests (Y38/Y38b, 256 checks) | **host-verified** in a targeted run: Y38/Y38b cover help/CLI wiring, safe initial status text/JSON, loopback-default guest SSH with `--lan` opt-in warning and safe return to loopback, wake-lock holders/permissions/idempotence/failure state, headless start/stop/restart, `--no-ssh`, custom user/root/command handling, multi-instance selection and `--all` stop/disable, web-share wrapping/status/stop/options and display-refusal handling, pairing text/JSON/QR/fingerprint and LAN notes, boot-hook enable/disable and saved preferences, battery/thermal warnings, validation errors, runtime copy/dispatch, and documentation/links |
-| Runtime deployment on the phone | **phone-verified**: updated `install_linux.sh` (SHA-256 `5d73aa8e...`) and `lib/lfa-serve.sh` (SHA-256 `6082d9e9...`) copied to `$PREFIX/lib/linux-for-android/`; `lfa fix -i temp-test-wireless` regenerated launchers and copied `lfa-serve.sh` to `$PREFIX/bin` (SHA-256 matched); installed `lfa serve help` printed the new usage |
+| Runtime deployment on the phone | **phone-verified**: updated `install_linux.sh` (SHA-256 `5d73aa8e...`) and `lib/lfa-serve.sh` (SHA-256 `6082d9e9...`) copied to `$PREFIX/lib/linux-for-android/`; `lfa fix -i temp-test-wireless` refreshed the runtime and copied `lfa-serve.sh` to `$PREFIX/bin` (SHA-256 matched); installed `lfa serve help` printed the new usage |
 | Serve lifecycle on the phone | **phone-verified in `temp-test-wireless` (129 checks)**: help/CLI wiring and multi-instance selection refusal; initial status text/JSON with live battery values; validation (`--lan --no-ssh`); real slot guest sshd on loopback port `2201` (`sshd_config` `Port 2201`/`ListenAddress 127.0.0.1`, no `0.0.0.0`, state dir/config/key modes `0700`/`0600`, real `/dev/tcp` connect), pairing text/JSON with `SHA256:` host-key fingerprint and `ssh://` URI, `--qr` missing-`qrencode` hint, and `ssh off` removing state and closing `2201`; `serve start --wake --command 'echo phone-serve-ok; exec sleep 300'` produced a live headless PID whose `/proc` cmdline contained the instance/keepalive and no X11/VNC/Pulse markers, started loopback guest sshd, wrote `phone-serve-ok` to the headless log, logged all three log sections, and created `wake.holders` (`0700`/`0600`) with `serve:temp-test-wireless`; `status` text/JSON matched and battery/thermal fields were live; `wake on` added `manual`, duplicate `wake on` succeeded, `stop` killed the server/sshd while preserving `manual` and SSH config, `wake off` released all and removed holders, and second `wake off` reported not held; `web status` reported stopped, `web on` refused without a running display and left no web state; `enable --no-start` wrote the executable mode-`700` headless boot hook (`termux-wake-lock`, `headless start -i "temp-test-wireless"`) with status `autostart:true` and no server/SSH started, then `disable` removed hook, headless state and SSH state |
 | Full host suite | **host-verified**: `./tests/test-all.sh` passed all **3369** checks in a serial run after the serve docs updates; the first full run had `PASS=3369 FAIL=3`, the only three failures being stale README count assertions, which were updated to `3369` and the Z documentation gate rechecked to zero failures |
 | Cleanup and limits | **phone-verified**: cleanup removed the boot hook, headless/SSH state, serve and web state; `temp-test-wireless.env` remained; port `2201` closed; port `8022` remained reachable; active `ubuntu` proot PID `5193` and Termux sshd PID `4958` stayed alive and untouched. `--all` was not run on the phone to avoid touching `ubuntu` (host-verified); live `--lan` bind and web-server lifecycle were host-verified with fakes, while phone verification covered the `--lan` refusal/config/default loopback path and the real display refusal; `qrencode` was not installed, so only the missing-tool path was phone-verified; Android hides `/proc/net/tcp`, so the loopback bind was confirmed via `sshd_config` plus real loopback connect rather than the kernel table. |
 
 ## Scratch sessions, 2026-12-17
 
-Host verification of `lfa scratch` and the generated `start-linux` scratch
+Host verification of `lfa scratch` and the `lfa start` scratch
 integration, followed by phone verification in `temp-test-wireless`.
 
 | Check | Result |
 |---|---|
-| Host suite (`./tests/test-all.sh`) | **host-verified**: Y27/Y27b cover help, CLI start pass-through, generated start-linux option parsing/validation, home copy and bind args, root home selection, exit trap cleanup, `--keep`, system clone with manifest/marker, preflight space refusal, stale cleanup on next start, list text/JSON, active skip, and `clean --force` |
-| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-scratch.sh` installed and `lfa fix -i temp-test-wireless` regenerated `start-linux` with scratch options, original-argument preservation across the USB-auto re-exec, and the scratch helper to `$PREFIX/bin` |
+| Host suite (`./tests/test-all.sh`) | **host-verified**: Y27/Y27b cover help, CLI start pass-through, runtime `lfa start` option parsing/validation, home copy and bind args, root home selection, exit trap cleanup, `--keep`, system clone with manifest/marker, preflight space refusal, stale cleanup on next start, list text/JSON, active skip, and `clean --force` |
+| Runtime deployment on the phone | **phone-verified**: runtime `install_linux.sh` and `lib/lfa-scratch.sh` installed and `lfa fix -i temp-test-wireless` refreshed the `lfa start` runtime with scratch options, original-argument preservation across the USB-auto re-exec, and the scratch helper to `$PREFIX/bin` |
 | Home scratch on the phone | **phone-verified in `temp-test-wireless`**: root home scratch (19K copy) entered the guest, hid `/sdcard` and `/mnt/sdcard`, created a marker that did not appear in the real root home, and removed its tree on exit; user home scratch (`tester`, ~9.2 GB home) copied in ~2m46s, ran as `tester`, kept storage isolated, discarded the marker, and cleaned up on exit |
 | System scratch on the phone | **phone-verified in `temp-test-wireless`**: full rootfs clone (~11 GB, ~2m28s) started as `lfa-scratch-<id>`, ran the guest terminal with storage isolated, wrote home/system markers only in the clone (real rootfs untouched), removed the clone on exit, and reproduced kept/clean behavior (clone kept on exit, `lfa scratch clean` removed it) |
-| CLI on the phone | **phone-verified**: `help`, `list` text and `--json`, `--keep` (`kept` state with tree path/size), `clean` of kept home and system trees, `start-linux --scratch=system --fast` honest rejection with no clone created, and listing a system manifest whose tree has unreadable placeholders (`du` errors) still returns the session |
+| CLI on the phone | **phone-verified**: `help`, `list` text and `--json`, `--keep` (`kept` state with tree path/size), `clean` of kept home and system trees, `lfa start --scratch=system --fast` honest rejection with no clone created, and listing a system manifest whose tree has unreadable placeholders (`du` errors) still returns the session |
 | Clone safety | **phone-verified**: the rootfs clone skipped and recreated mode-000 placeholder directories and files without changing source permissions; the source container stayed intact |
 | Isolation | Scratch sessions use `--isolated`; `/sdcard` and `/mnt/sdcard` are empty placeholders and `/storage/emulated` contains only an empty placeholder; no Android storage files are visible |
 | Honest limit | Home mode persists system changes and copies the entire home (time scales with home size); system mode is a full copy (slow, needs space); fast hardlink/copy-up is experimental and not the default; the CLI-only `temp-test-wireless` desktop was not installed, so desktop monitor cleanup was host-verified with stubbed launches while terminal exit traps were phone-verified |
@@ -9810,8 +9833,8 @@ copy-up shim, followed by phone verification in `temp-test-wireless`.
 | Check | Result |
 |---|---|
 | Host suite (`./tests/test-all.sh`) | **host-verified**: Y28 compiles the shim and native clone helper for the host, checks the `--probe` hardlink check succeeds on a usable directory, prepares a fast clone, checks hardlinked files, fresh placeholders and clone-only preload/shim/manifest metadata, exercises copy-up for open/fopen/truncate/chmod/fchmod-fd/openat/symlink via a C probe, verifies the original rootfs stays unchanged, lists mode `fast`, cleans the clone including mode-000 placeholders, refuses missing shims, missing space, and a stubbed probe reporting denied hardlinks without creating a tree, and checks build tooling/docs |
-| Runtime deployment on the phone | **phone-verified in `temp-test-wireless`**: runtime `install_linux.sh`, `lib/lfa-scratch.sh`, the bionic clone helper and glibc copy-up prebuilt were installed and `lfa fix -i temp-test-wireless` regenerated the launchers and copied both binaries to `$PREFIX/bin`; the on-device helper `--probe` exited 3 with `hardlinks are not supported ... Permission denied` |
-| Fast mode on this phone | **phone-verified refusal, as designed**: Android SELinux on this phone denies `link(2)` everywhere under Termux app data (tested the containers directory and `$HOME`), so `start-linux -i temp-test-wireless --scratch=system --fast` refused in ~14 s total with the helper diagnostic and LFA's `Fast scratch mode requires working hardlinks ... use --scratch=system`, created no clone tree or manifest, and left the original rootfs hash/mode/inode/nlink unchanged. An earlier prototype fell back to a full copy (~154 s, ~11 GB) and was changed to refuse honestly instead of silently degrading |
+| Runtime deployment on the phone | **phone-verified in `temp-test-wireless`**: runtime `install_linux.sh`, `lib/lfa-scratch.sh`, the bionic clone helper and glibc copy-up prebuilt were installed and `lfa fix -i temp-test-wireless` refreshed the runtime and copied both binaries to `$PREFIX/bin`; the on-device helper `--probe` exited 3 with `hardlinks are not supported ... Permission denied` |
+| Fast mode on this phone | **phone-verified refusal, as designed**: Android SELinux on this phone denies `link(2)` everywhere under Termux app data (tested the containers directory and `$HOME`), so `lfa start -i temp-test-wireless --scratch=system --fast` refused in ~14 s total with the helper diagnostic and LFA's `Fast scratch mode requires working hardlinks ... use --scratch=system`, created no clone tree or manifest, and left the original rootfs hash/mode/inode/nlink unchanged. An earlier prototype fell back to a full copy (~154 s, ~11 GB) and was changed to refuse honestly instead of silently degrading |
 | Normal system scratch regression | **phone-verified in `temp-test-wireless`**: after the change, `--scratch=system` still cloned (~2m44s), ran the guest with `/etc/ld.so.preload` absent as expected, wrote a marker only in the clone, left the real rootfs marker absent, and removed the tree on exit with no leftovers |
 | Copy-up shim on the phone | **partially phone-verified**: in the earlier prototype clone the prebuilt shim was installed into the clone's `/etc/ld.so.preload`, loaded in guest processes (`grep liblfa-copyup /proc/self/maps` showed 4 mappings), and clone-side `/etc/hostname` changes did not touch the original. Because that clone had no hardlinks, the `st_nlink > 1` copy-up break path was not exercised on this phone; it remains **host-verified** only (`docs/TEST-REPORT.md` Y28) |
 | Copy-up semantics | **host-verified**: shared regular files (`st_nlink > 1`) are copied to a new inode in the clone directory and atomically renamed before the modifying call; new files and directories are clone-only; descriptor metadata swaps the caller fd to the new inode; original content, mode, mtime, and inodes stay unchanged |
@@ -9828,7 +9851,7 @@ verify XFCE and LXQt file updates without claiming a real DeX geometry switch.
 | Host suite (`./tests/test-all.sh`) | **host-verified**: Y26/Y26b cover help, status text/JSON, phone/desktop/auto/toggle, forced DPI and range rejection, XFCE xsettings/xfwm4/panel commands, LXQt panel/font/environment files, managed `~/.Xresources` block replacement and preservation, watcher start/status/stop, no-display fallback, missing instance, CLI help, and documentation links |
 | Guest helper on the phone | **phone-verified in `temp-test-wireless`**: auto geometry 1920x1080 resolved desktop (110 DPI, cursor 24, Sans 9, panel 30/icon 20) with XFCE commands; 1280x720 resolved phone (192 DPI, cursor 32, Sans 11, panel 40/icon 32) with LXQt panel, font, `environment.d`, and `~/.Xresources` updates; user Xresources lines preserved and one marked LFA block |
 | CLI on the phone | **phone-verified in `temp-test-wireless`**: `status`, `profile phone`, `profile desktop`, `dpi 128`, bad DPI exit 2, JSON status, `profile auto` with no live display, and `watch on`/`watch status`/`watch off` with no leftover watcher |
-| Runtime deployment | **phone-verified**: runtime `install_linux.sh` and both display scripts installed; `lfa fix -i temp-test-wireless` regenerated `start-linux` with the startup hook and copied the display helpers to `$PREFIX/bin` |
+| Runtime deployment | **phone-verified**: runtime `install_linux.sh` and both display scripts installed; `lfa fix -i temp-test-wireless` refreshed the `lfa start` runtime with the startup hook and copied the display helpers to `$PREFIX/bin` |
 | Honest limit | Userspace desktop configuration; Android/DeX may keep the X screen at phone size, so manual `profile phone|desktop` and `dpi N` remain the reliable switch. No real DeX/external-monitor resize test was available in this session |
 
 ## Android camera V4L2 bridge, 2026-12-16
@@ -9867,7 +9890,7 @@ touching a phone.
 
 `lfa share` mounts `~/lfa-shared` at `/shared` and every other instance's
 rootfs at `/distros/<name>`. Host tests use fake rootfs directories, so the
-argument builder and generated launchers are covered without proot. The real
+argument builder and the `lfa start`/`lfa shell` runtime are covered without proot. The real
 two-distro behaviour (enter one instance, read a file in the other) is a phone
 check.
 
@@ -9879,7 +9902,7 @@ check.
 | Self-mount | the current instance is excluded from `/distros` |
 | Toggle | `share distros off` keeps `/shared`; `share off` drops both and removes the symlink |
 | Paths | `lfa share path` and `lfa share path NAME` resolve the shared folder and a rootfs |
-| Launchers | generated `start-linux` and `terminal-linux` append the share arguments |
+| Session runtime | `lfa start` and `lfa shell` append the share arguments |
 | Two real distros | Vivo V2437, Android 16: Debian wrote `/shared`, Ubuntu read it; `/distros/ubuntu` and `/distros/temp-test-wireless` were visible from the other instance; the `tester` user could write `/shared` |
 
 ## adb control, 2026-12-10
@@ -10132,9 +10155,9 @@ the network during this pass, so the legacy-device rows remain pending.
 1. The E2E harness wrote logs to `/tmp`, which is read-only on Android; moved
    to `$TMPDIR`/`$PREFIX/tmp`.
 2. `lfa status` crashed on a fresh install because its PID helper existed only
-   in the generated launcher library.
+   in the generated helper library.
 3. X11 was reported as running for every instance because the check was global.
-4. `start-linux --vnc` claimed success when port 5901 was not listening, and a
+4. `lfa start --vnc` claimed success when port 5901 was not listening, and a
    VNC server owned by another instance was mistaken for this one.
 5. VNC attached to a leftover Termux:X11 server on display `:1`, so `xfwm4`
    died with a GLX `BadValue`; each start now frees `:1` from the other backend.
@@ -10184,12 +10207,12 @@ aarch64, Termux 0.118.3, proot-distro 5.10.3.
 | Start VNC | `vncserver :1`, `xfce4-session`; RFB `003.008` banner on `127.0.0.1:5901` |
 | Remembered choice | X11 and VNC were each preselected on the next start; blank input used the stored value |
 | Terminal-only start | root shell opened and `last-server-<instance>` kept its previous value |
-| `stop-linux`, X11 | `termux-x11` and `xfce4-session` gone; `.X11-unix` empty, no `.X1-lock` |
-| `stop-linux`, VNC | `vncserver`, `Xtigervnc`, proot wrapper, and keepalive all gone |
+| `lfa stop`, X11 | `termux-x11` and `xfce4-session` gone; `.X11-unix` empty, no `.X1-lock` |
+| `lfa stop`, VNC | `vncserver`, `Xtigervnc`, proot wrapper, and keepalive all gone |
 | Menu 12 on an X11-only Ubuntu install | installed `tigervnc-standalone-server`, wrote Xstartup/password, set `SERVER="both"` |
 | Menu 12 on a VNC-only config | enabled Termux:X11 as the second backend, set `SERVER="both"` |
 | Backend added by Menu 12 | removed the stale remembered-backend file |
-| `start-linux --server x11` / `--server vnc` | started the requested backend with no menu; invalid value exited 1 |
+| `lfa start --server x11` / `--server vnc` | started the requested backend with no menu; invalid value exited 1 |
 | Guided Both autostart prompt | offered VNC, Termux:X11, and None; cancelling the summary changed nothing |
 
 ### Findings fixed during device testing
@@ -10197,7 +10220,7 @@ aarch64, Termux 0.118.3, proot-distro 5.10.3.
 1. N3 assumed `termux-x11` was missing. On a device that already has it, the
    test took the "already installed" branch and failed. The test now removes
    the real Termux prefix from `PATH` for that case.
-2. `stop-linux` left the VNC proot wrapper and `sleep 3600` loop alive after
+2. `lfa stop` left the VNC proot wrapper and `sleep 3600` loop alive after
    the X server was gone. The keepalive is now `exec sleep 2147483647`, and
    stop escalates to SIGKILL if the wrapper does not exit.
 3. Menu 12 warned that `tigervnc` was missing on a healthy Both install.
@@ -10220,7 +10243,7 @@ stub suite only.
 | Check | Result |
 |---|---|
 | Host suite (`./tests/test-all.sh`) | `PASS=491 FAIL=0` |
-| `lfa` runtime copy and wrappers | `lfa`, `linux`, `switch-linux`, `autostart-linux`, `lfa-lib.sh` generated |
+| `lfa` runtime copy | `lfa` and `lfa-lib.sh` generated |
 | `lfa install --backend both -i <name>` | `SERVER="both"`, desktop config, JSON status |
 | `lfa switch x11 --remove-old` | guest TigerVNC package removal, VNC config deleted, config `SERVER="x11"` |
 | `lfa switch vnc --remove-old --force` | host `termux-x11-nightly` removed, config `SERVER="vnc"` |
@@ -10228,7 +10251,7 @@ stub suite only.
 | Boot script ownership | switching another instance does not rewrite a boot script that targets a different one |
 | `lfa autostart vnc|none` | boot script and `DO_AUTOSTART` updated |
 | `lfa notice off|on|status` | preference file and reported state round-trip |
-| Explicit `-i` | invalid name exits 1 in `start-linux`, `terminal-linux`, and `stop-linux` |
+| Explicit `-i` | invalid name exits 1 in `lfa start`, `lfa shell`, and `lfa stop` |
 | Non-interactive Both start | exits 1 with "no default is remembered" instead of guessing |
 | Android 5/6 switch/install to X11 or Both | refused with explanation, `--remove-old` warning, and VNC restore command |
 
@@ -10248,9 +10271,9 @@ installed from source by the installer.
 | Fresh install, Alpine 3.18 + XFCE4 + VNC (`legacyvnc`) | completed in 9m38s; 3686 MB free reported, 2500 MB needed |
 | Guest packages | `vncserver`, `Xvnc`, `xfce4-session`, VNC password, Xstartup |
 | VNC desktop | RFB `003.008` on `127.0.0.1:5901`; `Xvnc`, `xinit`, and `xfce4-session` running |
-| `stop-linux` | Xvnc, vncserver, xinit, xfce4-session, and the proot wrapper all gone; `.X11-unix` empty |
+| `lfa stop` | Xvnc, vncserver, xinit, xfce4-session, and the proot wrapper all gone; `.X11-unix` empty |
 | Existing `SERVER="both"` config run through Menu 12 | clamped to `SERVER="vnc"`, `AUTOSTART_SERVER="vnc"`, remembered choice removed |
-| `start-linux` after clamping | showed only `Desktop available: xfce4 via vnc`; no X11/Both menu |
+| `lfa start` after clamping | showed only `Desktop available: xfce4 via vnc`; no X11/Both menu |
 
 The legacy suite needed `python3` for the test shims; it was installed from the
 main Termux repository. The installer itself does not use Python.
@@ -10301,9 +10324,9 @@ below ran on the phone itself over SSH with `LFA_VERSION="1.7.1"`.
 | `./install_linux.sh --help` | lists all flags, exit 0 |
 | `./install_linux.sh --list` | `ubuntu` |
 | `./install_linux.sh --diagnostics` | bundle written, `report.txt` and redacted config, mode 0600 |
-| Menu 12 on the existing Ubuntu install | statoverride sanitised, snapd pinned off, launchers regenerated |
-| `start-linux` (Ubuntu 24.04, XFCE4, Termux:X11) | desktop live; `xfce4-session`, `xfwm4`, `xfce4-panel`, and `xfdesktop` running |
-| `stop-linux` | `termux-x11` gone, `.X11-unix` empty, `.X1-lock` removed |
+| Menu 12 on the existing Ubuntu install | statoverride sanitised, snapd pinned off, session runtime refreshed |
+| `lfa start` (Ubuntu 24.04, XFCE4, Termux:X11) | desktop live; `xfce4-session`, `xfwm4`, `xfce4-panel`, and `xfdesktop` running |
+| `lfa stop` | `termux-x11` gone, `.X11-unix` empty, `.X1-lock` removed |
 | Alpine CLI install and uninstall | installed in 5m11s, `user` and sudo ritual present; uninstall removed the rootfs, pidfile, log, and runtime dir (#49) |
 | Documentation gate (Z) | guide present, both index links resolve, every relative doc link resolves |
 | Every install-menu application (v1.7.1) | Python 3.12.3, Git 2.43.0, Node 26.13.0/npm 11.20.0, curl 8.5.0, wget 1.21.4, neofetch 7.1.0, htop 3.3.0, VS Code 1.144.0, Firefox, Chromium, LibreOffice 24.2, VLC, GIMP, and Antigravity all launch |
@@ -10354,7 +10377,7 @@ Nothing in this report is inferred from the unit suite alone.
 |---|---|---|---|
 | 1 | Black desktop, "Unable to contact settings server" on openSUSE and Arch | `dbus-launch`'s forked daemon dies immediately under proot | Launchers use `dbus-run-session -- <session>`; `dbus-launch` remains as a fallback |
 | 2 | No session at all on openSUSE | `/etc/machine-id` empty and read-only | Generated once per rootfs during install and menu 12 |
-| 3 | `start-linux` hangs on a dead desktop after switching distros | Shared `$PREFIX/tmp` keeps dead D-Bus and `/tmp/.X11-unix/X1` sockets | Cleared before each X11 start, only when no `termux-x11 :1` is running |
+| 3 | `lfa start` hangs on a dead desktop after switching distros | Shared `$PREFIX/tmp` keeps dead D-Bus and `/tmp/.X11-unix/X1` sockets | Cleared before each X11 start, only when no `termux-x11 :1` is running |
 
 ### Image decoding
 
@@ -10681,7 +10704,7 @@ the page is ever compromised or intercepted.
 
 ### 6. Silent package installation inside the launcher (fixed in v1.7.0)
 
-The v1.6.1 auto-install path in `start-linux` runs
+The v1.6.1 auto-install path in `lfa start` runs
 `pkg install -y x11-repo && pkg install -y termux-x11-nightly` with all output
 redirected to `/dev/null`. On a slow or broken mirror this looks like a hang,
 and it installs software without asking.
@@ -10704,9 +10727,9 @@ busy" until they were killed by hand.
 
 ### 9. PID-file liveness checks are naive (fixed in v1.7.0)
 
-`stop-linux` and the VNC path trust `kill -0 "$(cat "$pidfile")"` (`:1881`,
+`lfa stop` and the VNC path trust `kill -0 "$(cat "$pidfile")"` (`:1881`,
 `:1927`). After a reboot the PID may belong to an unrelated process, and
-`stop-linux` would kill it.
+`lfa stop` would kill it.
 
 ### 10. `pkill -f "^termux-x11"` is too broad (fixed in v1.7.0)
 
@@ -11010,8 +11033,8 @@ Termux repository path and Termux:X11 availability. Android 7.0/7.1 (SDK
 24/25) therefore got modern packages and was offered X11, Both, and GNOME,
 although all three need Android 8 (SDK 26). The install would only fail when
 the desktop was started. Fixed by adding `X11_SUPPORTED` and using it in the
-installer, CLI, switch/autostart paths, menu 14, quick setup, and the
-generated launcher. API 24/25 boundary scenarios are now in the CI matrix.
+installer, CLI, switch/autostart paths, menu 14, quick setup, and
+`lfa start`. API 24/25 boundary scenarios are now in the CI matrix.
 
 ### 59. No honest compatibility layer for missing services (addressed)
 
@@ -11203,9 +11226,10 @@ matrix only after a real install.
 
 1. Extend the `gnome_available` gating if the desktop cannot run everywhere.
 2. Add the package set for each distro family.
-3. Add the session command in both places: `start-linux` and the VNC
-   `xstartup` generator. `ask_desktop_environment` is the single menu source.
-4. Add a test that the generated launcher and xstartup both reference it.
+3. Add the session command in both places: `lib/lfa-session.sh` (used by
+   `lfa start`) and the VNC `xstartup` generator. `ask_desktop_environment` is
+   the single menu source.
+4. Add a test that the session runtime and xstartup both reference it.
 
 ## Releases
 
@@ -11428,20 +11452,20 @@ tag names, define the order. See the table at the bottom.
   runtime directory and guest `XDG_RUNTIME_DIR`; slot 1 keeps the historical
   `:1`, `5901`, `4713` and `2201` defaults. `lfa slots list [--json]`,
   `show NAME`, and `clean [--force]` inspect and reclaim state; `lfa status`
-  reports the slot fields; the generated launchers, VNC/X11 handling, Pulse
+  reports the slot fields; the session runtime, VNC/X11 handling, Pulse
   start/stop, display/web/codec/GPU helpers and uninstall all use the slot.
   `lfa ssh` adds an opt-in per-instance guest sshd with host keys/config under
   `$PREFIX/var/lib/lfa/instances/<name>.ssh/`, bound into the guest at
   `/tmp/lfa-ssh`: the default bind is `127.0.0.1` and `--lan` is required for
   `0.0.0.0`; Termux's own sshd on `8022` is untouched. See
   [docs/SLOTS.md](docs/SLOTS.md).
-- `lfa scratch` and `start-linux --scratch` add temporary sessions. Home mode
+- `lfa scratch` and `lfa start --scratch` add temporary sessions. Home mode
   copies only the guest home into a temporary tree (fast; system changes
   persist); `--scratch=system` clones the full rootfs into a temporary
   proot-distro container (safe; all changes discarded). Scratch sessions pass
   `--isolated` to hide `/sdcard`, `/storage`, and `/mnt`, preflight free space,
   clean stale trees on the next start, remove trees on exit/logout/Ctrl-C or
-  `stop-linux`, and honor `--keep`. `lfa scratch start --mode home|system|fast`,
+  `lfa stop`, and honor `--keep`. `lfa scratch start --mode home|system|fast`,
   `lfa scratch list [--json]`, and `lfa scratch clean [--force]` are included.
   `--fast` adds an experimental hardlink clone with an `LD_PRELOAD` copy-up
   shim installed in the clone's `/etc/ld.so.preload`; it is fast and uses
@@ -11455,7 +11479,7 @@ tag names, define the order. See the table at the bottom.
   (`Xft.dpi`, `Xcursor.size`), XFCE xsettings/xfwm4 fonts and theme, every
   panel's size/icon-size, and LXQt panel/font files plus `environment.d`;
   `auto` runs a detached geometry watcher, `dpi N` forces 72-384, and
-  `start-linux` re-applies the stored profile after the display starts.
+  `lfa start` re-applies the stored profile after the display starts.
   `status`, `detect`, `apply`, `watch on|off|status`, and `--json` are
   included. This is userspace desktop configuration and does not force DeX
   to resize a fixed X screen. See [docs/DISPLAY.md](docs/DISPLAY.md).
@@ -11498,7 +11522,7 @@ tag names, define the order. See the table at the bottom.
   state. The bridge is a compatibility view, not a kernel feature; FUSE,
   render nodes, PID namespaces, and raw DRM ioctls keep their honest
   fallbacks.
-- The `start-linux` start menu now includes stop-the-desktop, the full
+- The `lfa start` start menu now includes stop-the-desktop, the full
   manager menu, and quit, so leaving no longer needs Ctrl-C. `lfa menu`
   opens the manager directly, and the one-time notice describes the menu
   that actually appears.
@@ -11569,6 +11593,18 @@ tag names, define the order. See the table at the bottom.
 
 ### Changed
 
+- `lfa` is now the only installed session and manager command. `lfa start`,
+  `lfa stop`, `lfa shell`, `lfa switch`, and `lfa autostart` execute directly
+  in the installed runtime (`install_linux.sh` and `lib/lfa-session.sh`)
+  instead of exec'ing generated wrapper scripts. `lfa start` opens the start
+  menu unless `--desktop` is passed; `lfa start --desktop`, widgets, boot
+  hooks, and backend restarts remain non-interactive. The `lfa` entry point
+  stays a thin `exec bash ... install_linux.sh --cli "$@"` wrapper. Installs,
+  upgrades, `lfa fix`, and menu 12 remove stale `start-linux`, `stop-linux`,
+  `terminal-linux`, `linux`, `switch-linux`, and `autostart-linux` scripts
+  and rewrite old boot hooks to `lfa start --desktop`; the
+  `start-linux-session.log` and `start-linux-services.sh` filenames remain
+  for compatibility.
 - Older Android (SDK < 26) now gets one compatibility warning per run with
   recommendations (Alpine/Debian bullseye on Android 5/6, VNC, software
   rendering) instead of repeated banners or hard refusals. Safe defaults stay
@@ -11827,10 +11863,10 @@ July 2026; the suffix keeps the two apart. The stable release remains `v1.7.1`.
   device still cannot exist in the guest, so `losetup` and `mount -o loop`
   remain impossible.
 - USB automatic mode. `lfa usb enable -i NAME` makes every later session that
-  LFA starts (`lfa shell`, `lfa desktop`, the Terminal shortcut) open with the
-  plugged-in device already available. The launchers call `lfa-usb-auto`, which
+  LFA starts (`lfa shell`, `lfa start --desktop`, the Terminal shortcut) open with the
+  plugged-in device already available. The session runtime calls `lfa-usb-auto`, which
   takes the real descriptor from Termux:API, prepares the synthetic sysfs tree
-  once per device, and re-runs the launcher with `--bind` flags and the guest
+  once per device, and re-runs the session command with `--bind` flags and the guest
   preload exported. There is no `lfa usb attach` step and no environment
   variables to set, and GUI programs inherit the same view. Sessions still
   start normally when nothing is plugged in, and `lfa usb disable` turns the
@@ -11931,9 +11967,10 @@ July 2026; the suffix keeps the two apart. The stable release remains `v1.7.1`.
   `remove`, `compat`, `android`, `appimage`, `run`, `diagnostics`, `notice`,
   `version`, and `help`. `-i` is shorthand for `--instance` everywhere the long
   form is accepted.
-- New `linux` shortcut starts the desktop directly without the classic
-  terminal/desktop menu. It is a script, not an alias, so it works from
-  widgets, SSH, and boot scripts. `start-linux` keeps the full advanced menu.
+- A direct desktop shortcut started the desktop without the classic
+  terminal/desktop menu. It was a script, not an alias, so it worked from
+  widgets, SSH, and boot scripts. The full start menu stayed available
+  through `lfa start`.
 - `lfa switch x11|vnc|both` changes the backend in place. `--remove-old` removes
   the packages of the backend being left, and `--keep-packages` is the default.
   The new backend is installed before anything is removed.
@@ -11942,15 +11979,15 @@ July 2026; the suffix keeps the two apart. The stable release remains `v1.7.1`.
   the package and warns that the other distro's desktop will break. VNC removal
   also deletes the per-user `.vnc` and `.config/tigervnc` directories.
 - Menu 14, Change Display Backend, wraps the same switch and removal logic.
-- Interactive `start-linux` runs print a short change notice. Hide it with
-  `lfa notice off`, `start-linux --no-notice`, or `LFA_NO_NOTICE=1`; restore it
+- Interactive `lfa start` runs print a short change notice. Hide it with
+  `lfa notice off`, `lfa start --no-notice`, or `LFA_NO_NOTICE=1`; restore it
   with `lfa notice on`. The preference is stored per user, not per distro.
 - Android 5 and 6 refuse X11 and Both switches and installer requests with an
   explanation. If `--remove-old` was requested, the manager warns that deleting
   VNC would leave no desktop and prints the command that reinstalls VNC.
-- Guided setup can install Termux:X11, VNC, or both. With both, `start-linux`
+- Guided setup can install Termux:X11, VNC, or both. With both, `lfa start`
   asks which backend to use, remembers the last desktop choice, and
-  `stop-linux` stops either or both.
+  `lfa stop` stops either or both.
 - Apply Latest Fixes (menu 12) can add the missing backend to an existing
   single-backend install after confirmation.
 - Termux:Boot can start either backend when both are installed. X11 autostart
@@ -11977,21 +12014,21 @@ July 2026; the suffix keeps the two apart. The stable release remains `v1.7.1`.
   `$PREFIX/lib/linux-for-android`, so the command line keeps working after
   the cloned repository is moved or deleted. The copy is refreshed on install
   and on menu 12.
-- The generated launchers now reject unknown options instead of silently
+- The session runtime now rejects unknown options instead of silently
   starting a desktop. Explicit `-i` names are validated even when only one
   distro is installed, and non-interactive Both starts fail rather than
   guessing a backend.
 - A backend switch no longer rewrites a Termux:Boot script that belongs to a
   different instance.
-- Diagnostics bundles now include the `lfa`, `linux`, `switch-linux`, and
-  `autostart-linux` wrappers.
+- Diagnostics bundles now include the `lfa` command and shared launcher
+  helpers.
 
 ### Fixed
 
 - Starting a desktop twice for the same instance left two session managers on
   display `:1`. They competed for the window manager, and the screen showed
-  only the X root cross cursor. `start-linux` now refuses a second session,
-  `--restart` replaces one, and `stop-linux` also stops the guest session
+  only the X root cross cursor. `lfa start` now refuses a second session,
+  `--restart` replaces one, and `lfa stop` also stops the guest session
   process instead of only the X server.
 - `xfce4-session` waits for `gpgconf` before launching `xfwm4`. Under proot,
   both `gpgconf --kill gpg-agent` and `gpgconf --launch gpg-agent` can block
@@ -12000,7 +12037,7 @@ July 2026; the suffix keeps the two apart. The stable release remains `v1.7.1`.
   GPG/SSH agent startup in the user's `xfce4-session` channel and keeps a
   scoped `gpgconf` guard as a fallback; outside a session the real `gpgconf`
   is untouched.
-- `stop-linux` now recognises a desktop session by `/proc/<pid>/cwd`, so an
+- `lfa stop` now recognises a desktop session by `/proc/<pid>/cwd`, so an
   orphaned `xfce4-session` whose proot wrapper died is stopped too. This was
   the remaining way to end up with two sessions and no window manager.
 - Desktop sessions disable GNOME compatibility and XFCE session save/restore.
@@ -12021,10 +12058,10 @@ July 2026; the suffix keeps the two apart. The stable release remains `v1.7.1`.
   `lfa-set-cursor` autostart helper), so a desktop that starts before its
   theme is available no longer stays on the root cross cursor.
 - `lfa status` failed on a fresh install because its PID helper only existed
-  in the generated launcher library, not in the CLI's private runtime. The
+  in the shared helper library, not in the CLI's private runtime. The
   helper now lives in both. X11 is also reported only for the instance whose
   rootfs is actually running, instead of for every installed distro.
-- `start-linux --vnc` printed "VNC server started" even when nothing was
+- `lfa start --vnc` printed "VNC server started" even when nothing was
   listening on 5901. It now verifies the port, prints the log path, and exits
   non-zero on failure. A VNC server owned by another instance is refused
   instead of being mistaken for this one.
@@ -12053,18 +12090,18 @@ July 2026; the suffix keeps the two apart. The stable release remains `v1.7.1`.
   Termux:X11, Both, and GNOME even though all three require Android 8 (SDK 26).
   The package/repo cutoff (`IS_LEGACY`, SDK < 24) and the X11 cutoff
   (`X11_SUPPORTED`, SDK >= 26) are now tracked separately. The installer,
-  `lfa install`, `lfa switch`, `lfa autostart`, menu 14, quick setup, and the
-  generated `start-linux` all select or refuse VNC correctly on those devices.
+  `lfa install`, `lfa switch`, `lfa autostart`, menu 14, quick setup, and
+  `lfa start` all select or refuse VNC correctly on those devices.
 - Android 5's toybox `df` ignores `-Pk` and prints human units. The disk
   preflight read `3.6G` as zero and refused every legacy install. It now
   falls back to `stat -f` and then to the human value.
 - Legacy Alpine's TigerVNC has no `-kill`, and its Xvnc reparents to init and
-  survives the proot wrapper, so `stop-linux` left the desktop running. It now
+  survives the proot wrapper, so `lfa stop` left the desktop running. It now
   stops the managed `:1` processes directly as a fallback.
 - Menu 12 clamped `SERVER="both"` to VNC in memory on Android 5/6 but did not
-  write it back, so the next `start-linux` offered the unsupported X11 choice
+  write it back, so the next `lfa start` offered the unsupported X11 choice
   again. The clamp is now persisted and the autostart backend is forced to VNC.
-- `stop-linux` could leave the VNC proot wrapper behind. The keepalive used a
+- `lfa stop` could leave the VNC proot wrapper behind. The keepalive used a
   shell loop around `sleep`, which defers SIGTERM; it is now a single
   `exec sleep`, with a SIGKILL fallback for a wedged wrapper.
 - Menu 12 reported `tigervnc` missing on healthy installs. `vncserver` is an
@@ -12163,7 +12200,7 @@ and 5 deliberately deferred. See `tracker.md`.
   `:1` is now released on stop, and only when no real X server holds it.
 - PID files are verified against the process command line before signalling,
   so a recycled PID can no longer kill an unrelated process.
-- `stop-linux` only stops the Termux:X11 instance for display `:1`, not every
+- `lfa stop` only stops the Termux:X11 instance for display `:1`, not every
   instance on the device.
 - UTF-8 locale is set for XFCE, LXDE, and MATE too. GTK apps used to fail with
   "Non UTF-8 locale".

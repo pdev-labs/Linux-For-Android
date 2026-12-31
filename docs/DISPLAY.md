@@ -25,8 +25,8 @@ lfa display watch on|off|status -i ubuntu    # geometry watcher for auto mode
 `-i NAME` is optional when only one distribution is installed. `--json` is
 accepted on `status`, `detect`, `profile`, and `apply`. A profile survives
 restarts: the saved host state is under
-`~/.config/linux-for-android/display/<instance>.conf`, and `start-linux`
-applies it once the guest display is up.
+`~/.config/linux-for-android/display/<instance>.conf`, and `lfa start --desktop`
+(or a desktop chosen from the start menu) applies it once the guest display is up.
 
 ## Geometry rules
 
@@ -122,8 +122,8 @@ display` does not install packages or change the X server.
   `geometry=none` means the guest helper could not query `:1`. Check that the
   desktop is running and that `xdpyinfo` works inside the guest.
 - `Display watcher not started: display :1 is not running` is expected before
-  `start-linux`. Run `lfa display watch on -i NAME` after the desktop starts,
-  or simply start the desktop: `start-linux` applies the stored profile
+  a desktop starts. Run `lfa display watch on -i NAME` after the desktop starts,
+  or simply start the desktop: `lfa start --desktop` applies the stored profile
   automatically.
 - `lfa display dpi` refuses values outside 72-384. Use a value in that range.
 - On DeX with a fixed X resolution, use a manual `phone`/`desktop` profile or

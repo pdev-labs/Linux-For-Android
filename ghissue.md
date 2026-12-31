@@ -72,7 +72,7 @@ maintained by hand; see `tracker.md` for code work.
 |---|---|---|---|---|
 | G36 | Add a 60-second quickstart with at most three code blocks, above the deep explanation. | 4 | 15 min | done: Quick start |
 | G37 | Add screenshots inside the troubleshooting section for a black screen and a missing panel. | 3 | 20 min | open |
-| G38 | Make naming consistent: repo `Linux-For-Android`, product "Linux for Android Manager", command `start-linux`. Pick one story. | 2 | 30 min | partial: naming explained in CONTRIBUTING |
+| G38 | Make naming consistent: repo `Linux-For-Android`, product "Linux for Android Manager", command `lfa start`. Pick one story. | 2 | 30 min | partial: naming explained in CONTRIBUTING |
 | G39 | Add a logo or icon file to the repo. The banner is inline HTML only. | 3 | 20 min | open |
 | G40 | Add a known-issues banner at the top, linking `issues.md`. | 3 | 10 min | done: banner above the fold |
 

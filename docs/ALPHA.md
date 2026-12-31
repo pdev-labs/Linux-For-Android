@@ -141,7 +141,7 @@ binds synthetic `/proc` memory, CPU, swap, boot-id, and hostname files. A small
 freestanding preload fixes `/proc/thread-self/{exe,cwd,root}` and
 `/proc/self/root`, and serves guest-sized `mounts`, `mountinfo`, and `cgroup`
 files. Login shells get the environment from
-`/etc/profile.d/zzz-lfa-bridge.sh`; `start-linux` and `terminal-linux` inject
+`/etc/profile.d/zzz-lfa-bridge.sh`; `lfa start` and `lfa shell` inject
 it into the guest command because proot-distro v5 drops `LD_PRELOAD` from
 `-e`.
 

@@ -76,7 +76,7 @@ keys, malformed lines and invalid values are rejected.
 ## How enforcement works
 
 At the next launch of an instance, `lfa_shield_flags` (called by
-`pd_login_flags` and by the generated `terminal-linux`/`start-linux` wrappers)
+`pd_login_flags` and by the `lfa shell`/`lfa start` runtime)
 adds proot `-b` bindings after the normal rootfs and storage binds. Each lock
 overlays a host file that the Termux app cannot read, write or execute on top
 of the locked guest path. On Android, `/data/system/packages.xml` is used as

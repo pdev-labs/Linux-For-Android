@@ -55,7 +55,7 @@ and deleted (issues #1, #26).
 
 Decision: every distro uses the same display and port.
 
-Why: the launchers stay simple and predictable, and a phone rarely runs two
+Why: the session runtime stays simple and predictable, and a phone rarely runs two
 desktops at once.
 
 Cost: the shared socket and lock are a recurring failure mode, and two distros
@@ -143,13 +143,16 @@ On Android 5/6/7, VNC stays the recommended default because Termux:X11 needs
 Android 8 or newer; X11/Both remain opt-in experimental tries and keep VNC as
 a fallback.
 
-## D12: a unified `lfa` command, a `linux` shortcut, and explicit removal
+## D12: `lfa` is the single command surface with explicit backend removal
 
-Decision: `lfa` is the command-line surface, `linux` starts the desktop, and
-`lfa switch` handles backend changes. Backend packages are kept by default and
-removed only with `--remove-old`.
+Decision: `lfa` is the only installed session and manager command.
+`lfa start` opens the start menu (desktop, terminals, stop, manager, quit)
+unless `--desktop` is passed; `lfa shell` opens a terminal without display or
+audio servers; `lfa stop` tears down a session; `lfa switch` handles backend
+changes; and `lfa autostart` manages the boot hook. Backend packages are kept
+by default and removed only with `--remove-old`.
 
-Why: `start-linux` is a good menu but a poor scripting target. Users who live
+Why: `lfa start` is a good menu but a poor scripting target. Users who live
 in the terminal need stable commands with predictable exit codes, and widget
 users need a desktop shortcut that does not stop at a menu. Keeping old
 packages by default makes switching reversible and avoids re-downloading a
@@ -159,19 +162,22 @@ package is shared, and a guest VNC removal deletes the user's VNC password and
 xstartup.
 
 Cost: `lfa` needs a private runtime copy rather than calling the clone, so an
-upgrade has one more directory to refresh. The shared-X11 guard has to inspect
-every installed config before removing a host package. Android < 8 needs one
-compatibility warning, opt-in confirmation, and fallback handling instead of a
-generic "not supported" message or silent clamp.
+upgrade has one more directory to refresh. The start/stop/shell logic lives in
+`lib/lfa-session.sh` inside that runtime rather than in generated wrapper
+scripts. Installs and repairs delete any stale classic launcher commands and
+rewrite old boot hooks to `lfa start --desktop`. The shared-X11 guard has to
+inspect every installed config before removing a host package. Android < 8
+needs one compatibility warning, opt-in confirmation, and fallback handling
+instead of a generic "not supported" message or silent clamp.
 
-The `linux` wrapper is a real script in `$PREFIX/bin`, not a shell alias. That
-is deliberate: aliases do not exist in widgets, SSH commands, `nohup`, or
+The thin `$PREFIX/bin/lfa` script is a real file, not a shell alias. That is
+deliberate: aliases do not exist in widgets, SSH commands, `nohup`, or
 Termux:Boot scripts.
 
-The notice about the new layout is printed by `start-linux` to stderr on
-interactive classic runs only. It can be hidden for one run with
-`--no-notice` or `LFA_NO_NOTICE=1`, and permanently with `lfa notice off`.
-The preference is stored outside the guest so it survives distro reinstalls.
+The notice about the unified command is printed by `lfa start` to stderr on
+interactive runs only. It can be hidden for one run with `--no-notice` or
+`LFA_NO_NOTICE=1`, and permanently with `lfa notice off`. The preference is
+stored outside the guest so it survives distro reinstalls.
 
 ## D13: Android 7 is not "legacy", but it still has no supported X11
 
@@ -190,7 +196,7 @@ still letting an explicit user choice be tried.
 
 Cost: call sites had to change (installer defaults, guided server choice,
 compatibility warning/confirmation, `lfa install`, `lfa switch`,
-`lfa autostart`, menu 14, and the generated launcher). The CI includes API 24
+`lfa autostart`, menu 14, and `lfa start`). The CI includes API 24
 and 25 boundary scenarios so the two flags cannot drift back together.
 
 ## D14: `lfa compat` and `lfa android` are separate commands
@@ -525,7 +531,7 @@ at once. The mount list is built per login from `lfa_instances`, so a renamed
 or removed instance disappears on the next session. The guest directories are
 created under the rootfs, which leaves empty `shared/` and `distros/<name>/`
 directories after `off`; they are inert and cost no space. Host tests cover the
-argument builder and the generated launchers; the two-distro behaviour is a
+argument builder and the `lfa start`/`lfa shell` runtime; the two-distro behaviour is a
 device check.
 ## D26: classify the USB device before choosing a view
 
@@ -637,7 +643,7 @@ desktop boot script, and `disable`/uninstall remove only that instance's
 state.
 
 Why: a CLI-only service should not pay for X11, VNC or PulseAudio, and mixing
-it into `start-linux` would make `stop-linux` stop servers the user wanted to
+it into `lfa start` would make `lfa stop` stop servers the user wanted to
 keep (or make desktop boot scripts fight headless hooks). Keeping the wrapper
 PID and `/proc` start time prevents a recycled PID from being killed; reusing
 the slot SSH helpers keeps Termux's sshd on `8022` untouched and avoids a
@@ -647,7 +653,7 @@ Cost: the command runs inside proot and is not an Android service. If the
 wrapper exits (for example after a crash, Termux kill or reboot), the log
 shows the failure and nothing restarts it except an enabled Termux:Boot hook.
 `lfa headless stop` also stops the instance's guest sshd, matching
-`stop-linux`; use `lfa ssh start` again if only SSH is wanted. Host tests use
+`lfa stop`; use `lfa ssh start` again if only SSH is wanted. Host tests use
 a fake proot-distro and listener, so argument order, PID tracking, state and
 cleanup are verified, while a real long-running guest service depends on the
 guest's packages and Android process limits. A future OOM/memory guard branch
@@ -994,8 +1000,8 @@ unknown keys, malformed lines, non-canonical paths and reserved system paths
 rejected. `add`/`enable PATH` resolves the guest path through the rootfs or
 bind tree, refuses symlink escapes and hard-linked files (unless `--force`),
 consolidates nested locks, and stores the canonical guest path. At launch
-`lfa_shield_flags`, called from `pd_login_flags` and the generated
-`start-linux`/`terminal-linux` wrappers (plus the VNC-stop and direct
+`lfa_shield_flags`, called from `pd_login_flags` and the `lfa start`/`lfa shell`
+runtime (plus the VNC-stop and direct
 login call sites), emits proot `-b` flags after storage binds. Each lock
 overlays a host file unreadable to the Termux app — `/data/system/packages.xml`
 with fallbacks to `/data/system/users/0.xml`, `/proc/1/mem` or `/proc/kcore`,

@@ -1,7 +1,7 @@
 #!/bin/bash
 # lfa web: share the running X display with browsers on the LAN.
 #
-# This file is sourced by install_linux.sh (CLI) and by stop-linux. It must
+# This file is sourced by install_linux.sh (CLI and lfa stop). It must
 # not run anything at load time. The passcode is generated here, printed
 # once, and passed to the Python server on stdin so it never appears in
 # argv, the environment, the log, or the state file.
@@ -91,7 +91,7 @@ lfa_web_log_file() {
 }
 
 # Instances come from proot-distro's v4 and legacy layouts. install_linux.sh
-# already has pd_instances; stop-linux loads lfa-lib.sh; the fallback keeps
+# already has pd_instances; lfa stop runs inside install_linux.sh; the fallback keeps
 # this file usable on its own in tests.
 lfa_web_instances() {
     if declare -F pd_instances >/dev/null 2>&1; then

@@ -9,7 +9,7 @@ installs and maintains Ubuntu, Debian, Kali Linux, Arch Linux, Fedora,
 openSUSE, Void Linux, or Alpine Linux inside Termux. It configures users,
 `sudo`, audio, storage, a desktop (XFCE by default, with LXDE, MATE, and
 experimental GNOME), and either Termux:X11 or VNC. It adds the `lfa` command
-line, `start-linux`/`stop-linux`, and a home-screen shortcut.
+line (`lfa start`, `lfa shell`, `lfa stop`, and more) and home-screen shortcuts.
 
 LFA is a userspace compatibility layer, not a virtual machine, container,
 chroot, or security boundary. It shares the Android kernel and has no

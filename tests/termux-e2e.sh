@@ -194,7 +194,7 @@ test_cli_surface() {
     [ -n "$_backend" ] || _backend="$BACKEND"
     check_contains "lfa status reports the backend" "\"backend\":\"$_backend\"" $WORK/lfa-e2e-status.log
     "${LFA[@]}" notice status >$WORK/lfa-e2e-notice.log 2>&1
-    check_contains "lfa notice status" "start-linux notice:" $WORK/lfa-e2e-notice.log
+    check_contains "lfa notice status" "lfa start notice:" $WORK/lfa-e2e-notice.log
     "${LFA[@]}" compat list >$WORK/lfa-e2e-compat.log 2>&1
     check_contains "compat list names docker" "docker" $WORK/lfa-e2e-compat.log
     "${LFA[@]}" compat explain docker >$WORK/lfa-e2e-explain.log 2>&1

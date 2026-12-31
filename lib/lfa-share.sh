@@ -176,7 +176,7 @@ lfa_share_on() {
     fi
     echo "    Open a new terminal, or restart the desktop, to apply:"
     echo "      lfa shell"
-    echo "      lfa start -i <name> --restart"
+    echo "      lfa start --desktop -i <name> --restart"
 }
 
 lfa_share_off() {

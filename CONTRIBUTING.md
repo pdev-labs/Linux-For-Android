@@ -75,9 +75,10 @@ matrix only after a real install.
 
 1. Extend the `gnome_available` gating if the desktop cannot run everywhere.
 2. Add the package set for each distro family.
-3. Add the session command in both places: `start-linux` and the VNC
-   `xstartup` generator. `ask_desktop_environment` is the single menu source.
-4. Add a test that the generated launcher and xstartup both reference it.
+3. Add the session command in both places: `lib/lfa-session.sh` (used by
+   `lfa start`) and the VNC `xstartup` generator. `ask_desktop_environment` is
+   the single menu source.
+4. Add a test that the session runtime and xstartup both reference it.
 
 ## Releases
 

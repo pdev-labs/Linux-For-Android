@@ -195,7 +195,7 @@ the launcher prints a one-line note and starts the session normally:
 ```
 
 If the callback itself fails after `termux-usb` opened the device, the
-generated wrapper falls back to the plain launcher as well. `lfa usb auto off` returns sessions to the libusb-only behavior;
+session runtime falls back to the plain command as well. `lfa usb auto off` returns sessions to the libusb-only behavior;
 `detect` and `run` keep working. The mode is additive: it never changes the
 `lfa usb enable` opt-in and never installs a package.
 
@@ -211,20 +211,20 @@ USB_SCAN_UNKNOWN="0"              # never auto-scan unknown vendor devices
 ## Automatic mode: enable once
 
 `lfa usb enable -i NAME` also turns on automatic mode. After that, every
-session LFA starts (`lfa shell`, `lfa desktop`, and the Terminal shortcut,
-which use the same launchers) is opened with the device already inside: no
+session LFA starts (`lfa shell`, `lfa start --desktop`, and the desktop or
+terminal start-menu choices) is opened with the device already inside: no
 `lfa usb attach`, no `lfa usb scan`, no environment variables.
 
 ```bash
-lfa usb enable -i ubuntu-5623     # once
-lfa desktop -i ubuntu-5623        # lsusb, PyUSB, esptool: already there
-lfa shell   -i ubuntu-5623        # same
+lfa usb enable -i ubuntu-5623            # once
+lfa start --desktop -i ubuntu-5623       # lsusb, PyUSB, esptool: already there
+lfa shell -i ubuntu-5623                 # same
 ```
 
-How it works: the launchers call `lfa-usb-auto`, which asks Termux:API for
-the descriptor, prepares the synthetic sysfs tree once per device (it is
-reused by later sessions), and re-runs the launcher with `--bind` flags and
-the guest preload exported. If no device is plugged in, the session starts
+How it works: the session runtime calls `lfa-usb-auto`, which asks Termux:API
+for the descriptor, prepares the synthetic sysfs tree once per device (it is
+reused by later sessions), and re-runs the session command with `--bind` flags
+and the guest preload exported. If no device is plugged in, the session starts
 normally. GUI programs inherit the same view, so a serial tool opened from
 the desktop menu sees `/dev/bus/usb/...` like any other process in that
 session.

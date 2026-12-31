@@ -6,8 +6,8 @@
 # distro `adb` inside the guest can both drive the device. Nothing here
 # wraps or filters adb; the point is that plain adb keeps working.
 #
-# Sourced by install_linux.sh and copied to $PREFIX/bin/lfa-adb.sh for the
-# generated start-linux. It must stay safe to source: no work at load time.
+# Sourced by install_linux.sh and copied to $PREFIX/bin/lfa-adb.sh for
+# lfa start. It must stay safe to source: no work at load time.
 
 LFA_ADB_DEFAULT_PORT=5037
 LFA_ADB_GUEST_HOOK="/etc/profile.d/zzz-lfa-adb.sh"
@@ -1295,7 +1295,7 @@ Usage: lfa adb COMMAND
   otg setup [--install]     check, or install termux-adb after a typed yes
   otg doctor [--fix]        wired diagnostics (same as doctor, USB detail)
   port [PORT]               move the adb server off a busy 5037, persisted
-  autostart on|off          start/connect adb with start-linux
+  autostart on|off          start/connect adb with lfa start
   menu                      interactive adb menu
 
 Plain `adb` is the real thing: in Termux after setup, and inside the guest

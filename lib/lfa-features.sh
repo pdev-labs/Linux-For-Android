@@ -28,7 +28,7 @@ audio|Low-latency audio|services|instance|audio enable %I|audio disable %I|audio
 mic|Android microphone|services|instance|microphone start %I|microphone stop %I|microphone status %I|Android microphone live source or recording fallback.
 camera|Android camera bridge|services|instance|camera enable %I|camera disable %I|camera status %I|Android camera V4L2 bridge for guests.
 usb_auto|USB session auto-detect|services|instance|usb auto on %I|usb auto off %I|usb auto status %I|Classify attached USB devices at session start.
-adb|ADB integration|services|device|adb autostart on|adb autostart off|adb status|Wireless and wired ADB integration with start-linux autostart.
+adb|ADB integration|services|device|adb autostart on|adb autostart off|adb status|Wireless and wired ADB integration with lfa start autostart.
 android|Termux:API bridge|services|device|-|-|android status|Termux:API bridge for battery, location, clipboard and notifications.
 compat|Compatibility shims|services|instance|-|-|compat status %I|Compatibility shims for system tools (systemctl, bwrap, Vulkan, OpenCL).
 storage|Android shared storage|services|instance|storage android enable %I|storage android disable %I|storage status %I|Expose Android shared storage in the guest.
@@ -36,7 +36,7 @@ display_watch|Display geometry watcher|services|instance|display watch on %I|dis
 memguard|Memory guardian|services|device|memguard start|memguard disable|memguard status|Sample free RAM and warn or relieve critical memory pressure.
 tailscale|Tailscale (experimental)|services|device|tailscale start|tailscale stop|tailscale status|Temporary userspace Tailscale spike and serve helper.
 distcc|Distributed builds|services|device|distcc enable|distcc disable|distcc status|Distributed builds with Termux and guest workers.
-notice|Startup notice|services|device|notice on|notice off|notice status|Startup notice shown by start-linux.
+notice|Startup notice|services|device|notice on|notice off|notice status|Startup notice shown by lfa start.
 backend|Desktop backend|instance|instance|-|-|status %I|Desktop backend recorded for this instance (x11, vnc, both or none).
 autostart|Desktop autostart|instance|instance|autostart %B %I|autostart none %I|status %I|Start this instance desktop automatically through Termux:Boot.
 switch|Switch desktop backend|instance|instance|-|-|status %I|Change the desktop backend between X11, VNC or both.

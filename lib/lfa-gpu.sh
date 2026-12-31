@@ -93,7 +93,7 @@ lfa_gpu_virgl_available() {
 }
 
 lfa_gpu_server_running() {
-    # start-linux launches the bare binary name. Do not match arbitrary paths:
+    # lfa start launches the bare binary name. Do not match arbitrary paths:
     # a pgrep/pkill -f pattern can otherwise hit an editor or a test script.
     pgrep -f '^virgl_test_server' >/dev/null 2>&1
 }
@@ -287,7 +287,7 @@ lfa_gpu_restart_targets() {  # $1 = ask|yes|no, rest = instances
     [ ${#_running[@]} -gt 0 ] || return 0
     if [ "$_mode" = "no" ]; then
         for _n in "${_running[@]}"; do
-            printf '  Change saved. Apply later with: lfa start -i %s --restart\n' "$_n"
+            printf '  Change saved. Apply later with: lfa start --desktop -i %s --restart\n' "$_n"
         done
         return 0
     fi
@@ -300,28 +300,28 @@ lfa_gpu_restart_targets() {  # $1 = ask|yes|no, rest = instances
                 y|Y|yes|YES) ;;
                 *)
                     for _n in "${_running[@]}"; do
-                        printf '  Change saved. Apply later with: lfa start -i %s --restart\n' "$_n"
+                        printf '  Change saved. Apply later with: lfa start --desktop -i %s --restart\n' "$_n"
                     done
                     return 0 ;;
             esac
         else
             for _n in "${_running[@]}"; do
-                printf '  Change saved. Apply later with: lfa start -i %s --restart\n' "$_n"
+                printf '  Change saved. Apply later with: lfa start --desktop -i %s --restart\n' "$_n"
             done
             return 0
         fi
     fi
     for _n in "${_running[@]}"; do
-        if [ -x "$PREFIX/bin/start-linux" ]; then
+        if [ -x "$PREFIX/bin/lfa" ]; then
             echo "  Restarting $_n..."
-            if "$PREFIX/bin/start-linux" -i "$_n" --desktop --restart --no-notice >/dev/null 2>&1; then
+            if "$PREFIX/bin/lfa" start -i "$_n" --desktop --restart --no-notice >/dev/null 2>&1; then
                 LFA_GPU_RESTARTED=1
             else
-                echo "[!] Restart failed for $_n. Run: lfa start -i $_n --restart" >&2
+                echo "[!] Restart failed for $_n. Run: lfa start --desktop -i $_n --restart" >&2
                 _rc=1
             fi
         else
-            echo "[!] $PREFIX/bin/start-linux is missing; restart $_n manually." >&2
+            echo "[!] $PREFIX/bin/lfa is missing; restart $_n manually." >&2
             _rc=1
         fi
     done
@@ -609,7 +609,7 @@ lfa_gpu_test() {
             continue
         }
         if ! lfa_gpu_desktop_running "$_name"; then
-            echo "[!] Desktop is not running. Start it: lfa start -i $_name" >&2
+            echo "[!] Desktop is not running. Start it: lfa start --desktop -i $_name" >&2
             _rc=1
             continue
         fi

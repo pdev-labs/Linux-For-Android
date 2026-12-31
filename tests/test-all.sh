@@ -279,18 +279,18 @@ check_absent "C placeholders" '__SPASS_B64__' "$S"
 check_absent "C placeholders" '__SPASS_HASH__' "$S"
 check_absent "C placeholders" '__SPASS_SALT__' "$S"
 check_absent "C placeholders" '__TZ__' "$S"
-check "C start user" '--user "$X11_USER"' "$T/prefix/bin/start-linux"
-check_absent "C start placeholders" '__LUSER__' "$T/prefix/bin/start-linux"
+check "C start user" '--user "$X11_USER"' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check_absent "C start placeholders" '__LUSER__' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
 check "C conf user" 'USER_NAME="dev"' "$T/prefix/var/lib/proot-distro/installed-rootfs/debian/etc/termux-linux-manager.conf"
 check "C polish call" 'Applying Linux polish' "$S"
 check "C real-feel staged" 'lfa-real-feel.sh' "$S"
-check_absent "C apt note removed" 'shim emulates uid 0' "$T/prefix/bin/terminal-linux"
-check_absent "C sudo caveat removed" 'sudo does not work inside proot' "$T/prefix/bin/start-linux"
+check_absent "C apt note removed" 'shim emulates uid 0' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check_absent "C sudo caveat removed" 'sudo does not work inside proot' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
 [ -f "$T/prefix/tmp/lfa-real-feel.sh" ] && sh -n "$T/prefix/tmp/lfa-real-feel.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: C real-feel script missing/invalid"; }
 check "C hosts" '127.0.1.1 oppo-test' "$S"
 check "C boot script" 'termux-wake-lock' "$T/home/.termux/boot/start-linux-services.sh"
 bash -n "$S" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: C setup syntax"; }
-bash -n "$T/prefix/bin/start-linux" && bash -n "$T/prefix/bin/stop-linux" && bash -n "$T/prefix/bin/terminal-linux" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: C launcher syntax"; }
+bash -n "$T/prefix/lib/linux-for-android/lib/lfa-session.sh" && bash -n "$T/prefix/lib/linux-for-android/install_linux.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: C runtime syntax"; }
 [ "$(grep '^SETUP_ROOT_B64=' "$T/home/.config/linux-for-android/setup.conf" | cut -d'"' -f2 | base64 -d 2>/dev/null)" = "s3cret" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: C pw roundtrip"; }
 # CLI-only installs must not get a wallpaper or autostart entry.
 [ ! -e "$T/prefix/var/lib/proot-distro/installed-rootfs/debian/usr/share/backgrounds/lfa-default.jpg" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: C CLI got a wallpaper"; }
@@ -303,16 +303,16 @@ printf '%s\n' 2 1 1 1 1 2 '2 12 14' '' '' '' '' '' '' 1 'n' '' 'n' 'n' '' '' '13
 S=$(setup_sh_of)
 check "D apt mapping" 'apt-get install -y' "$S"
 check "D vscode repo" 'packages.microsoft.com' "$S"
-check "D x11 branch" 'startxfce4' "$T/prefix/bin/start-linux"
-check "D x11 dbus fallback" 'command -v dbus-launch' "$T/prefix/bin/start-linux"
-check "D x11 dbus run session" 'dbus-run-session -- startxfce4' "$T/prefix/bin/start-linux"
+check "D x11 branch" 'startxfce4' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "D x11 dbus fallback" 'command -v dbus-launch' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "D x11 dbus run session" 'dbus-run-session -- startxfce4' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
 check_absent "D virgl skipped" 'virglrenderer-android' "$T/d.log"
 check "D x11 pkg" 'x11-repo' "$T/d.log"
-check "D x11 auto-install" 'pkg install -y termux-x11-nightly' "$T/prefix/bin/start-linux"
-check "D x11 manual hint" 'pkg install x11-repo && pkg install termux-x11-nightly' "$T/prefix/bin/start-linux"
-check "D x11 user fallback" 'X11_USER="${USER_NAME:-${LINUX_USER:-user}}"' "$T/prefix/bin/start-linux"
-check "D x11 private runtime" 'export XDG_RUNTIME_DIR=$_slot_xdg' "$T/prefix/bin/start-linux"
-check "D x11 detached" 'nohup termux-x11 "$_slot_display"' "$T/prefix/bin/start-linux"
+check "D x11 auto-install" 'pkg install -y termux-x11-nightly' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "D x11 manual hint" 'pkg install x11-repo && pkg install termux-x11-nightly' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "D x11 user fallback" 'X11_USER="${USER_NAME:-${LINUX_USER:-user}}"' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "D x11 private runtime" 'export XDG_RUNTIME_DIR=$_slot_xdg' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "D x11 detached" 'nohup termux-x11 "$_slot_display"' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
 check "D light mode saved" 'COLOR_MODE="light"' "$T/home/.config/linux-for-android/setup.conf"
 check "D light mode conf" 'COLOR_MODE="light"' "$T/prefix/var/lib/proot-distro/installed-rootfs/ubuntu/etc/termux-linux-manager.conf"
 DROOT="$T/prefix/var/lib/proot-distro/installed-rootfs/ubuntu"
@@ -336,17 +336,17 @@ check "D5 both conf" 'SERVER="both"' "$T/prefix/var/lib/proot-distro/installed-r
 check "D5 autostart key" 'AUTOSTART_SERVER="none"' "$T/prefix/var/lib/proot-distro/installed-rootfs/ubuntu/etc/termux-linux-manager.conf"
 check "D5 vnc package" 'tigervnc-standalone-server' "$S"
 check "D5 x11 packages" 'termux-x11-nightly' "$T/d5.log"
-check "D5 start menu x11" 'Full desktop with Termux:X11' "$T/prefix/bin/start-linux"
-check "D5 start menu vnc" 'Full desktop with VNC' "$T/prefix/bin/start-linux"
-check "D5 last server file" 'last-server-$INSTANCE_NAME' "$T/prefix/bin/start-linux"
-check "D5 stop both x11" '[ "$SERVER" = "x11" ] || [ "$SERVER" = "both" ]' "$T/prefix/bin/stop-linux"
-check "D5 stop both vnc" '[ "$SERVER" = "vnc" ] || [ "$SERVER" = "both" ]' "$T/prefix/bin/stop-linux"
-bash -n "$T/prefix/bin/start-linux" && bash -n "$T/prefix/bin/stop-linux" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: D5 launcher syntax"; }
+check "D5 start menu x11" 'Full desktop with Termux:X11' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "D5 start menu vnc" 'Full desktop with VNC' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "D5 last server file" 'last-server-$INSTANCE_NAME' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "D5 stop both x11" '[ "$SERVER" = "x11" ] || [ "$SERVER" = "both" ]' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "D5 stop both vnc" '[ "$SERVER" = "vnc" ] || [ "$SERVER" = "both" ]' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+bash -n "$T/prefix/lib/linux-for-android/lib/lfa-session.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: D5 runtime syntax"; }
 D5LAST="$T/home/.config/linux-for-android/last-server-ubuntu"
-printf '2\n' | timeout 15 "$T/prefix/bin/start-linux" > "$T/d5start.log" 2>&1 || true
+printf '2\n' | timeout 15 "$T/prefix/bin/lfa" start > "$T/d5start.log" 2>&1 || true
 [ "$(cat "$D5LAST" 2>/dev/null)" = "vnc" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: D5 remember VNC choice"; }
 rm -f "$D5LAST"
-printf '\n' | timeout 15 "$T/prefix/bin/start-linux" > "$T/d5nodefault.log" 2>&1 || true
+printf '\n' | timeout 15 "$T/prefix/bin/lfa" start > "$T/d5nodefault.log" 2>&1 || true
 check "D5 no default on first both start" 'Invalid selection.' "$T/d5nodefault.log"
 [ ! -e "$D5LAST" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: D5 wrote a default before a choice"; }
 
@@ -355,7 +355,7 @@ fresh_env
 printf '%s\n' 2 1 1 1 3 1 1 '' '' '' '' '' UTC '' 1 y 2 4 n n y 13 \
 | bash "$REPO/install_linux.sh" > "$T/d6.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: run d6 exit $rc"; }
 check "D6 autostart x11 saved" 'AUTOSTART_SERVER="x11"' "$T/home/.config/linux-for-android/setup.conf"
-check "D6 boot starts launcher" 'start-linux" --instance "ubuntu" --server "x11"' "$T/home/.termux/boot/start-linux-services.sh"
+check "D6 boot starts launcher" 'lfa" start --instance "ubuntu" --backend "x11" --desktop' "$T/home/.termux/boot/start-linux-services.sh"
 bash -n "$T/home/.termux/boot/start-linux-services.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: D6 boot syntax"; }
 
 echo "===== D7: GNOME with both backends keeps the warning ====="
@@ -379,7 +379,7 @@ check "D2 dconf pkg" 'dconf-cli' "$S"
 check "D2 vnc default" 'SERVER="vnc"' "$T/home/.config/linux-for-android/setup.conf"
 check "D2 de saved" 'DE="gnome"' "$T/home/.config/linux-for-android/setup.conf"
 check "D2 de conf" 'DE="gnome"' "$T/prefix/var/lib/proot-distro/installed-rootfs/ubuntu/etc/termux-linux-manager.conf"
-check "D2 launcher wrapper" 'start-gnome-session' "$T/prefix/bin/start-linux"
+check "D2 launcher wrapper" 'start-gnome-session' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
 check "D2 vnc xstartup session" '/usr/local/bin/start-gnome-session' "$(setup_sh_of)"
 check "D2 guest gets DE" 'LFA_DE="gnome"' "$(setup_sh_of)"
 
@@ -405,7 +405,7 @@ printf '%s\n' 2 4 3 2 1 1 '' '' '' '' '' '' '' 1 'n' '' 'n' 'n' '' '' '13' \
 S=$(setup_sh_of)
 check "E dnf" 'dnf install' "$S"
 check "E mate" 'mate-desktop' "$S"
-check "E mate template" 'mate-session' "$T/prefix/bin/start-linux"
+check "E mate template" 'mate-session' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
 check "E glycin loaders" 'glycin-loaders' "$(setup_sh_of)"
 check "E dark mode saved" 'COLOR_MODE="dark"' "$T/home/.config/linux-for-android/setup.conf"
 EROOT="$T/prefix/var/lib/proot-distro/installed-rootfs/fedora"
@@ -687,7 +687,7 @@ LFA_ROOT="$GLROOT" LFA_USER=guser sh "$REPO/lib/real-feel.sh" >/dev/null 2>&1
 [ -x "$GLROOT/usr/local/bin/bwrap" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: M2 bwrap shim missing"; }
 check "M2 shim message" 'No permissions to create a new namespace' "$GLROOT/usr/local/bin/bwrap"
 [ -x "$GLROOT/usr/local/bin/reboot" ] && [ -x "$GLROOT/usr/local/bin/shutdown" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: M2 reboot/shutdown shim missing"; }
-check "M2 reboot shim guidance" 'start-linux' "$GLROOT/usr/local/bin/reboot"
+check "M2 reboot shim guidance" 'lfa start' "$GLROOT/usr/local/bin/reboot"
 [ -s "$GLROOT/etc/machine-id" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: M2 machine-id missing"; }
 { [ -e "$GLROOT/var/lib/dbus/machine-id" ] || [ -L "$GLROOT/var/lib/dbus/machine-id" ]; } && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: M2 dbus machine-id link missing"; }
 
@@ -885,7 +885,24 @@ cat > "$NROOT/home/user/.bashrc" <<'EOF'
 PS1='\u@\h:\w\$ '
 EOF
 printf 'root messagebus 4754 /usr/lib/dbus-1.0/dbus-daemon-launch-helper\n' > "$NROOT/var/lib/dpkg/statoverride"
+# Simulate an older install with classic wrappers and an old boot hook.
+mkdir -p "$T/prefix/bin" "$T/home/.termux/boot"
+for _old in start-linux stop-linux terminal-linux linux switch-linux autostart-linux; do
+    printf '#!/bin/bash\n# stale\n' > "$T/prefix/bin/$_old"
+    chmod +x "$T/prefix/bin/$_old"
+done
+printf '#!/bin/bash\ntermux-wake-lock 2>/dev/null || true\nnohup "$PREFIX/bin/start-linux" --instance "oldinst" --server "vnc" >/dev/null 2>&1 &\n' \
+    > "$T/home/.termux/boot/start-linux-services.sh"
 printf '%s\n' 3 12 '' 13 | bash "$REPO/install_linux.sh" > "$T/n.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: run n exit $rc"; }
+check "N upgrade refreshes runtime" 'Command and runtime refreshed' "$T/n.log"
+for _old in start-linux stop-linux terminal-linux linux switch-linux autostart-linux; do
+    [ ! -e "$T/prefix/bin/$_old" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: N upgrade kept classic wrapper $_old"; }
+done
+[ -x "$T/prefix/bin/lfa" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: N upgrade did not write lfa"; }
+check "N upgrade rewrites boot hook" 'lfa" start --desktop --instance "oldinst" --server "vnc"' "$T/home/.termux/boot/start-linux-services.sh"
+check_absent "N upgrade boot hook no old path" "$PREFIX/bin/start-linux" "$T/home/.termux/boot/start-linux-services.sh"
+bash -n "$T/home/.termux/boot/start-linux-services.sh" && pass=$((pass+1)) \
+    || { fail=$((fail+1)); echo "FAIL: N rewritten boot hook syntax"; }
 check "N completes" 'Latest fixes applied!' "$T/n.log"
 check "N adds user key" 'USER_NAME="user"' "$NROOT/etc/termux-linux-manager.conf"
 check "N adds color key" 'COLOR_MODE="light"' "$NROOT/etc/termux-linux-manager.conf"
@@ -918,7 +935,7 @@ check "N gpgconf guard is versioned" "lfa-gpgconf-v3" "$NROOT/usr/local/bin/gpgc
 NX="$NROOT/home/user/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml"
 check "N session disables gpg-agent" 'name="gpg-agent"' "$NX"
 check "N session disables agents" 'value="false"' "$NX"
-check "N stop finds orphaned session" 'readlink "$_dir/cwd"' "$T/prefix/bin/stop-linux"
+check "N stop finds orphaned session" 'readlink "$_dir/cwd"' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
 check "N keyring autostart hidden" 'Hidden=true' "$NROOT/home/user/.config/autostart/gnome-keyring-secrets.desktop"
 check "N GNOME compat disabled" 'name="LaunchGNOME"' "$NX"
 check "N session save disabled" 'name="SaveOnExit"' "$NX"
@@ -939,7 +956,7 @@ LFA_ROOT="$NROOT" LFA_USER=user LFA_TERMUX_HOME="$T/th" sh "$REPO/lib/real-feel.
 [ -L "$NROOT/home/user/storage/shared" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: N storage symlink missing"; }
 [ ! -e "$NROOT/home/user/.cache/sessions/stale-session" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: N stale session not cleared"; }
 [ -f "$NROOT/etc/xdg/autostart/lfa-cursor.desktop" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: N cursor autostart missing"; }
-check "N launcher updated" 'command -v dbus-launch' "$T/prefix/bin/start-linux"
+check "N launcher updated" 'command -v dbus-launch' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
 check "N xstartup updated" 'startxfce4' "$NROOT/home/user/.vnc/xstartup"
 [ -s "$NROOT/usr/share/backgrounds/lfa-default.jpg" ] && cmp -s "$NROOT/usr/share/backgrounds/lfa-default.jpg" "$REPO/assets/wallpapers/debian.jpg" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: N upgrade wallpaper not staged"; }
 check "N wallpaper autostart" 'lfa-set-wallpaper --autostart' "$NROOT/home/user/.config/autostart/lfa-wallpaper.desktop"
@@ -1014,7 +1031,7 @@ printf '%s\n' 3 12 '' 13 | bash "$REPO/install_linux.sh" > "$T/o2.log" 2>&1; rc=
 check "O migrate v4" 'Latest fixes applied!' "$T/o2.log"
 check "O conf in real rootfs" 'USER_NAME="user"' "$CROOT/etc/termux-linux-manager.conf"
 check "O launcher lib written" 'lfa_conf' "$T/prefix/bin/lfa-lib.sh"
-check "O launcher bootstraps lib" 'lfa-lib.sh' "$T/prefix/bin/start-linux"
+check "O session helper supports containers" 'containers' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
 check "O launcher lists containers" 'containers' "$T/prefix/bin/lfa-lib.sh"
 
 echo "===== P: uninstall cleanup (broken/ghost) ====="
@@ -1153,23 +1170,23 @@ check "V exec desktop" 'exec dbus-run-session -- startlxde' "$VS"
 check "V clean PATH" 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' "$VS"
 check "V password gate" 'vnc-password' "$VS"
 check "V noninteractive vncpasswd" 'vncpasswd -f' "$VS"
-check "V keepalive launcher" 'exec sleep 2147483647' "$T/prefix/bin/start-linux"
-check "V stop escalates stuck wrapper" 'pkill -9 -P "$_vp"' "$T/prefix/bin/stop-linux"
-check "V legacy Xvnc kill fallback" 'pkill -f "^/usr/bin/Xvnc $_slot_display( |\$)"' "$T/prefix/bin/stop-linux"
-check "V vnc config geometry" '.config/tigervnc/config' "$T/prefix/bin/start-linux"
-check "V xvnc fallback" 'Xvnc $_slot_display -geometry' "$T/prefix/bin/start-linux"
-check "V vnc session var" 'VNC_SES="startxfce4"' "$T/prefix/bin/start-linux"
-check "V clears stale runtime" 'rm -rf "$PREFIX/tmp/xdg-$X11_USER-$DISTRO"' "$T/prefix/bin/start-linux"
-check "V clears dbus sockets" 'rm -f "$PREFIX"/tmp/dbus-*' "$T/prefix/bin/start-linux"
-check "V clears stale X1 socket" 'rm -f "$PREFIX/tmp/.X11-unix/X${_d}"' "$T/prefix/bin/start-linux"
-check_absent "V no legacy vncserver flags" 'vncserver -geometry' "$T/prefix/bin/start-linux"
-check "V stop pidfile" 'lfa-vnc-$DISTRO.pid' "$T/prefix/bin/stop-linux"
-check "V start uses bash login" '/bin/bash -l' "$T/prefix/bin/start-linux"
-check "V terminal uses bash login" '/bin/bash -l' "$T/prefix/bin/terminal-linux"
-check "V terminal reads conf user" 'TERM_USER="${USER_NAME:-${LINUX_USER:-user}}"' "$T/prefix/bin/terminal-linux"
-check_absent "V no baked terminal user" '--user __LUSER__' "$T/prefix/bin/terminal-linux"
-check "V start user dynamic" '--user "$X11_USER"' "$T/prefix/bin/start-linux"
-check "V stop user dynamic" '--user "$VNC_USER"' "$T/prefix/bin/stop-linux"
+check "V keepalive launcher" 'exec sleep 2147483647' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "V stop escalates stuck wrapper" 'pkill -9 -P "$_vp"' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "V legacy Xvnc kill fallback" 'pkill -f "^/usr/bin/Xvnc $_slot_display( |\$)"' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "V vnc config geometry" '.config/tigervnc/config' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "V xvnc fallback" 'Xvnc $_slot_display -geometry' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "V vnc session var" 'VNC_SES="startxfce4"' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "V clears stale runtime" 'rm -rf "$PREFIX/tmp/xdg-$X11_USER-$DISTRO"' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "V clears dbus sockets" 'rm -f "$PREFIX"/tmp/dbus-*' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "V clears stale X1 socket" 'rm -f "$PREFIX/tmp/.X11-unix/X$_dnum"' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check_absent "V no legacy vncserver flags" 'vncserver -geometry' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "V stop pidfile" 'lfa-vnc-$DISTRO.pid' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "V start uses bash login" '/bin/bash -l' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "V shell uses bash login" '/bin/bash -l' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "V shell reads conf user" 'TERM_USER="${USER_NAME:-${LINUX_USER:-user}}"' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check_absent "V no baked terminal user" '--user __LUSER__' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "V start user dynamic" '--user "$X11_USER"' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "V stop user dynamic" '--user "$VNC_USER"' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
 VROOT="$T/prefix/var/lib/proot-distro/installed-rootfs/vnctest"
 [ -s "$VROOT/usr/share/backgrounds/lfa-default.jpg" ] && cmp -s "$VROOT/usr/share/backgrounds/lfa-default.jpg" "$REPO/assets/wallpapers/debian-dark.jpg" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: V debian dark wallpaper not staged"; }
 check "V lxde wallpaper" 'wallpaper=/usr/share/backgrounds/lfa-default.jpg' "$VROOT/home/vncuser/.config/pcmanfm/LXDE/pcmanfm.conf"
@@ -1214,12 +1231,16 @@ echo "===== Y1: lfa CLI surface, runtime copy, notice preference ====="
 fresh_env
 printf '%s\n' 1 '' 13 | bash "$REPO/install_linux.sh" > "$T/y1-base.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: run y1 base exit $rc"; }
 LFA="$T/prefix/bin/lfa"
-for _b in lfa linux switch-linux autostart-linux lfa-lib.sh; do
+for _b in lfa lfa-lib.sh; do
     [ -x "$T/prefix/bin/$_b" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y1 missing $PREFIX/bin/$_b"; }
+done
+for _b in start-linux stop-linux terminal-linux linux switch-linux autostart-linux; do
+    [ ! -e "$T/prefix/bin/$_b" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y1 legacy command still installed: $PREFIX/bin/$_b"; }
 done
 [ -f "$T/prefix/lib/linux-for-android/install_linux.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y1 runtime copy missing"; }
 [ -f "$T/prefix/bin/lfa-adb.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y1 adb module copy missing"; }
-check "Y1 adb autostart" 'lfa_adb_autostart' "$T/prefix/bin/start-linux"
+[ -f "$T/prefix/lib/linux-for-android/lib/lfa-session.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y1 session module copy missing"; }
+check "Y1 adb autostart" 'lfa_adb_autostart' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
 "$LFA" version > "$T/y1-version.log" 2>&1
 check "Y1 version" "Linux for Android Manager $LFA_EXPECTED_VERSION" "$T/y1-version.log"
 "$LFA" help > "$T/y1-help.log" 2>&1
@@ -1381,18 +1402,18 @@ check "Y1 update check failed" 'Could not check' "$T/y1-update-fail.log"
 # The opt-out must silence both paths.
 PATH="$T/updatebin:$PATH" LFA_NO_ANDROID_NOTIFY=0 LFA_NO_UPDATE_CHECK=1 "$LFA" check-update > "$T/y1-update-off.log" 2>&1
 check_absent "Y1 update check opt-out" 'newer release' "$T/y1-update-off.log"
-check "Y1 notice text generated" 'start-linux opens the start menu' "$T/prefix/bin/start-linux"
-check "Y1 start menu stop" 'Stop the running desktop' "$T/prefix/bin/start-linux"
-check "Y1 start menu quit" 'Quit' "$T/prefix/bin/start-linux"
-check "Y1 start menu manager" 'Manager menu (install, update, backup)' "$T/prefix/bin/start-linux"
+check "Y1 notice text generated" 'lfa is the command for every Linux-for-Android action' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "Y1 start menu stop" 'Stop the running desktop' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "Y1 start menu quit" 'Quit' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "Y1 start menu manager" 'Manager menu (install, update, backup)' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
 check "Y1 menu command" 'show_menu' "$T/prefix/lib/linux-for-android/install_linux.sh"
 check "Y1 menu dispatch" '--menu' "$T/prefix/lib/linux-for-android/install_linux.sh"
-check "Y1 notice bypass env" 'LFA_NO_NOTICE' "$T/prefix/bin/start-linux"
-check "Y1 linux wrapper desktop" '--desktop' "$T/prefix/bin/linux"
-check "Y1 restart option" '--restart' "$T/prefix/bin/start-linux"
-check "Y1 duplicate session guard" 'is already running on display $_slot_display' "$T/prefix/bin/start-linux"
-check "Y1 stop kills guest session" 'lfa_kill_guest_session' "$T/prefix/bin/stop-linux"
-check "Y1 cursor env in session" 'XCURSOR_THEME=Adwaita' "$T/prefix/bin/start-linux"
+check "Y1 notice bypass env" 'LFA_NO_NOTICE' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "Y1 lfa wrapper runs install script" 'exec bash "$LFA_HOME/install_linux.sh" --cli "$@"' "$T/prefix/bin/lfa"
+check "Y1 restart option" '--restart' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "Y1 duplicate session guard" 'is already running on display $_slot_display' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "Y1 stop kills guest session" 'lfa_kill_guest_session' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "Y1 cursor env in session" 'XCURSOR_THEME=Adwaita' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
 check "Y1 switch restarts desktop" 'Restarting the desktop on' "$T/prefix/lib/linux-for-android/install_linux.sh"
 
 echo "===== Y2: lfa install + backend switch + package removal ====="
@@ -1408,7 +1429,7 @@ check "Y2 status json" '"backend":"both"' "$T/y2-status.log"
 # A boot script that belongs to another distro must not be hijacked by a
 # backend switch on this one.
 mkdir -p "$T/home/.termux/boot"
-printf '#!/bin/bash\ntermux-wake-lock 2>/dev/null || true\nnohup "$PREFIX/bin/start-linux" --instance "otherinst" --server "vnc" >/dev/null 2>&1 &\n' > "$T/home/.termux/boot/start-linux-services.sh"
+printf '#!/bin/bash\ntermux-wake-lock 2>/dev/null || true\nnohup "$PREFIX/bin/lfa" start --instance "otherinst" --backend "vnc" --desktop >/dev/null 2>&1 &\n' > "$T/home/.termux/boot/start-linux-services.sh"
 # The VNC xstartup is written by the guest setup script at install time;
 # in the test harness the guest is a stub, so it is checked after `switch`.
 
@@ -1456,20 +1477,20 @@ check "Y3 force removed" 'uninstall -y termux-x11-nightly' "$T/y3-force.log"
 check "Y3 force conf" 'SERVER="vnc"' "$Y2ROOT/etc/termux-linux-manager.conf"
 
 echo "===== Y4: explicit -i is validated and bad options are refused ====="
-"$T/prefix/bin/terminal-linux" -i nope > "$T/y4-term.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 terminal -i exit $rc"; }
+"$T/prefix/bin/lfa" shell -i nope > "$T/y4-term.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 terminal -i exit $rc"; }
 check "Y4 terminal -i" "No installed distribution named 'nope'." "$T/y4-term.log"
-"$T/prefix/bin/stop-linux" -i nope > "$T/y4-stop.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 stop -i exit $rc"; }
+"$T/prefix/bin/lfa" stop -i nope > "$T/y4-stop.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 stop -i exit $rc"; }
 check "Y4 stop -i" "No installed distribution named 'nope'." "$T/y4-stop.log"
-"$T/prefix/bin/start-linux" --desktop -i nope > "$T/y4-start.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 start -i exit $rc"; }
+"$T/prefix/bin/lfa" start --desktop -i nope > "$T/y4-start.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 start -i exit $rc"; }
 check "Y4 start -i" "No installed distribution named 'nope'." "$T/y4-start.log"
-"$T/prefix/bin/start-linux" --bogus > "$T/y4-bad.log" 2>&1; rc=$?; [ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 start bad exit $rc"; }
+"$T/prefix/bin/lfa" start --bogus > "$T/y4-bad.log" 2>&1; rc=$?; [ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 start bad exit $rc"; }
 check "Y4 start unknown" 'Unknown option: --bogus' "$T/y4-bad.log"
-"$T/prefix/bin/start-linux" --desktop -i debian --backend both > "$T/y4-both.log" 2>&1; rc=$?; [ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 start backend both exit $rc"; }
+"$T/prefix/bin/lfa" start --desktop -i debian --backend both > "$T/y4-both.log" 2>&1; rc=$?; [ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 start backend both exit $rc"; }
 check "Y4 backend both rejected" 'Backend must be x11 or vnc' "$T/y4-both.log"
-"$T/prefix/bin/linux" --help > "$T/y4-linux-help.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 linux help exit $rc"; }
-check "Y4 linux help" 'Usage: start-linux' "$T/y4-linux-help.log"
-"$T/prefix/bin/terminal-linux" --bogus > "$T/y4-term-bad.log" 2>&1; rc=$?; [ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 terminal bad exit $rc"; }
-"$T/prefix/bin/stop-linux" --bogus > "$T/y4-stop-bad.log" 2>&1; rc=$?; [ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 stop bad exit $rc"; }
+"$T/prefix/bin/lfa" start --help > "$T/y4-linux-help.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 linux help exit $rc"; }
+check "Y4 lfa start help" 'Usage: lfa start' "$T/y4-linux-help.log"
+"$T/prefix/bin/lfa" shell --bogus > "$T/y4-term-bad.log" 2>&1; rc=$?; [ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 terminal bad exit $rc"; }
+"$T/prefix/bin/lfa" stop --bogus > "$T/y4-stop-bad.log" 2>&1; rc=$?; [ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 stop bad exit $rc"; }
 "$LFA" switch vnc > "$T/y4-switch.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 switch no -i exit $rc"; }
 check "Y4 switch needs -i" 'Choose one with -i NAME' "$T/y4-switch.log"
 "$LFA" shell -i debian --root > "$T/y4-shell.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 shell exit $rc"; }
@@ -1477,14 +1498,18 @@ check "Y4 switch needs -i" 'Choose one with -i NAME' "$T/y4-switch.log"
 # instance and separator instead of the exact tail.
 grep -q 'debian --shared-tmp -- .*/bin/bash -l' "$T/home/pd-calls.log" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 shell lost -i with --root"; }
 check "Y4 shell remembers instance" 'debian' "$T/home/.config/linux-for-android/last-instance"
+"$LFA" shell -i debian > "$T/y4-shell-user.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 default shell exit $rc"; }
+grep -q 'debian --user user --shared-tmp -- .*/bin/bash -l' "$T/home/pd-calls.log" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 default shell is not user mode"; }
+"$LFA" shell -i debian -r > "$T/y4-shell-root-short.log" 2>&1; rc=$?; [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 shell -r exit $rc"; }
+grep -q 'debian --shared-tmp -- .*/bin/bash -l' "$T/home/pd-calls.log" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y4 shell -r lost root mode"; }
 
 echo "===== Y5: a both install never starts a guessed backend non-interactively ====="
 "$LFA" switch both -i cliboth > "$T/y5-reset.log" 2>&1
 rm -f "$T/home/.config/linux-for-android/last-server-cliboth"
-"$T/prefix/bin/start-linux" --desktop -i cliboth < /dev/null > "$T/y5-start.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y5 no-default exit $rc"; }
+"$T/prefix/bin/lfa" start --desktop -i cliboth < /dev/null > "$T/y5-start.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y5 no-default exit $rc"; }
 check "Y5 no guessed backend" 'no default is remembered' "$T/y5-start.log"
 "$LFA" switch x11 -i cliboth > "$T/y5-x11.log" 2>&1
-"$T/prefix/bin/start-linux" --desktop -i cliboth --server vnc < /dev/null > "$T/y5-wrong.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y5 wrong backend exit $rc"; }
+"$T/prefix/bin/lfa" start --desktop -i cliboth --server vnc < /dev/null > "$T/y5-wrong.log" 2>&1; rc=$?; [ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y5 wrong backend exit $rc"; }
 check "Y5 wrong backend refused" "Requested backend 'vnc' is not installed" "$T/y5-wrong.log"
 
 echo "===== Y6: Android 5/6 warns once, recommends VNC/Alpine, and allows trying X11 ====="
@@ -1527,9 +1552,9 @@ check "Y6 legacy install warning" 'Older Android detected (SDK 22, Android 5/6)'
 [ "$(grep -cF '[!] Older Android detected' "$T/y6-install.log")" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y6 install warning appeared more than once"; }
 grep -q '^STUB-PD-INSTALL-OK:.*legacynew' "$T/y6-install.log" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y6 legacy install did not run"; }
 check "Y6 legacy install both saved" 'SERVER="both"' "$T/prefix/var/lib/proot-distro/installed-rootfs/legacynew/etc/termux-linux-manager.conf"
-# start-linux warns and attempts Termux:X11 instead of rejecting it up front.
-"$T/prefix/bin/start-linux" --desktop -i legacynew --server x11 --no-notice < /dev/null > "$T/y6-start.log" 2>&1; rc=$?
-[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y6 start-linux exit $rc"; }
+# lfa start warns and attempts Termux:X11 instead of rejecting it up front.
+"$T/prefix/bin/lfa" start --desktop -i legacynew --server x11 --no-notice < /dev/null > "$T/y6-start.log" 2>&1; rc=$?
+[ "$rc" = "1" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y6 lfa start exit $rc"; }
 check "Y6 start warns old Android" 'Older Android detected (SDK 22)' "$T/y6-start.log"
 check "Y6 start tries X11" 'Termux:X11 is not installed yet - installing it now' "$T/y6-start.log"
 check "Y6 start recommends VNC" 'lfa switch vnc -i legacynew' "$T/y6-start.log"
@@ -2260,10 +2285,10 @@ check "Y11 auto dev bind" 'dev/bus/usb:/dev/bus/usb' "$T/y11-auto.log"
 # keeps that number; a real session re-dups to a free fd first.
 check "Y11 auto map" 'map=001/002=9' "$T/y11-auto.log"
 check "Y11 auto preload" 'preload=/usr/local/lib/lfa-usb-node.so' "$T/y11-auto.log"
-check "Y11 auto terminal hook" 'lfa-usb-auto' "$T/prefix/bin/terminal-linux"
-check "Y11 auto terminal binds" 'USB_BIND+=(--bind "$LFA_USB_BIND")' "$T/prefix/bin/terminal-linux"
-check "Y11 auto desktop helper" 'pd_login() {' "$T/prefix/bin/start-linux"
-check "Y11 auto desktop wrap" '${USB_WRAP}mkdir' "$T/prefix/bin/start-linux"
+check "Y11 auto shell hook" 'lfa-usb-auto' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "Y11 auto shell binds" 'USB_BIND+=(--bind "$LFA_USB_BIND")' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "Y11 auto desktop helper" 'pd_login() {' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "Y11 auto desktop wrap" '${USB_WRAP}mkdir' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
 # Storage cards Android exposes to apps: list, probe, bind into sessions.
 mkdir -p "$T/storage/CABC-1701/DCIM" "$T/storage/emulated/0/Download"
 printf 'x' > "$T/storage/CABC-1701/DCIM/photo.jpg"
@@ -2282,8 +2307,8 @@ check "Y11 storage bind media" "$T/storage/CABC-1701:/media/CABC-1701" "$T/y11-s
 check "Y11 storage bind alias" "$T/storage/CABC-1701:/mnt/card" "$T/y11-storage-bind.log"
 check_absent "Y11 storage no internal bind" "$T/storage/emulated/0:/sdcard" "$T/y11-storage-bind.log"
 check_absent "Y11 storage no sdcard collision" ":/mnt/sdcard" "$T/y11-storage-bind.log"
-check "Y11 storage launcher binds" 'lfa_storage_args' "$T/prefix/bin/terminal-linux"
-check "Y11 storage desktop binds" 'lfa_storage_args' "$T/prefix/bin/start-linux"
+check "Y11 storage shell binds" 'lfa_storage_args' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "Y11 storage desktop binds" 'lfa_storage_args' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
 [ -d "$UROOT/mnt/card" ] && pass=$((pass+1)) \
     || { fail=$((fail+1)); echo "FAIL: Y11 storage did not create /mnt/card"; }
 [ -d "$UROOT/media/CABC-1701" ] && pass=$((pass+1)) \
@@ -2624,8 +2649,8 @@ timeout 90 bash "$REPO/install_linux.sh" --cli install --distro debian \
 CCONF="$T/prefix/var/lib/proot-distro/installed-rootfs/stgcli/etc/termux-linux-manager.conf"
 check "Y13c CLI android off" 'STORAGE_ANDROID="0"' "$CCONF"
 check "Y13c CLI external on" 'STORAGE_EXTERNAL="1"' "$CCONF"
-check "Y13c start launcher uses policy" 'lfa_storage_args' "$T/prefix/bin/start-linux"
-check "Y13c terminal launcher uses policy" 'lfa_storage_args' "$T/prefix/bin/terminal-linux"
+check "Y13c lfa start uses policy" 'lfa_storage_args' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "Y13c lfa shell uses policy" 'lfa_storage_args' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
 check "Y13c lib knows isolation" '--isolated' "$T/prefix/bin/lfa-lib.sh"
 check "Y13c web helper installed" 'lfa_cli_web' "$T/prefix/bin/lfa-web.sh"
 [ -f "$T/prefix/lib/linux-for-android/web/server.py" ] && pass=$((pass+1)) \
@@ -2955,20 +2980,12 @@ check "Y15 driver vendor" 'LFA MediaCodec VA-API driver' "$REPO/codec/vaapi/src/
 check "Y15 env driver" 'LFA_CODEC_DRIVER_NAME="lfa_codec"' "$CODECLIB"
 check "Y15 env endpoint" 'DMD_ENDPOINT=unix:/tmp/termux-va/termux-va.sock' "$CODECLIB"
 check "Y15 runtime copy" 'for _d in lib plugins assets web codec' "$REPO/install_linux.sh"
-check "Y15 start hook" 'lfa_codec_autostart' "$REPO/install_linux.sh"
-check "Y15 stop hook" 'lfa_codec_stop' "$REPO/install_linux.sh"
+check "Y15 start hook" 'lfa_codec_autostart' "$REPO/lib/lfa-session.sh"
+check "Y15 stop hook" 'lfa_codec_stop' "$REPO/lib/lfa-session.sh"
 check "Y15 daemon license" 'GNU GENERAL PUBLIC LICENSE' "$REPO/codec/daemon/LICENSE"
 check "Y15 driver license" 'Apache License' "$REPO/codec/vaapi/LICENSE"
 
-mkdir -p "$T/prefix/bin"
-printf '#!/bin/bash\nusage() { :; }\n' > "$T/prefix/bin/start-linux"
-printf '#!/bin/bash\necho stop\n' > "$T/prefix/bin/stop-linux"
-bash -c 'PREFIX="$1"; . "$2"; lfa_codec_patch_launchers' _ "$T/prefix" "$CODECLIB"
-check "Y15 patch start hook" 'lfa_codec_autostart' "$T/prefix/bin/start-linux"
-check "Y15 patch stop hook" 'lfa_codec_stop' "$T/prefix/bin/stop-linux"
-bash -c 'PREFIX="$1"; . "$2"; lfa_codec_patch_launchers' _ "$T/prefix" "$CODECLIB"
-[ "$(grep -c 'lfa_codec_autostart' "$T/prefix/bin/start-linux")" = "1" ] && pass=$((pass+1)) \
-    || { fail=$((fail+1)); echo "FAIL: Y15 launcher patch is not idempotent"; }
+check_absent "Y15 old launcher patch removed" 'lfa_codec_patch_launchers' "$CODECLIB"
 
 echo "===== Y16: lfa gpu (VirGL acceleration) ====="
 fresh_env
@@ -3171,9 +3188,9 @@ check "Y18 preload thread-self" '/proc/thread-self/exe' "$REPO/lib/lfa-bridge-no
 check "Y18 preload mountinfo" 'mountinfo' "$REPO/lib/lfa-bridge-node.c"
 check "Y18 build script" 'lfa-bridge-node' "$REPO/lib/build-bridge-shim.sh"
 check "Y18 login hook" 'lfa_bridge_flags "$_inst" "$_rootfs"' "$REPO/install_linux.sh"
-check "Y18 start launcher" 'BRIDGE_BIND' "$REPO/install_linux.sh"
-check "Y18 terminal launcher" 'BRIDGE_ENV' "$REPO/install_linux.sh"
-check "Y18 stop cleanup" 'lfa_bridge_cleanup' "$REPO/install_linux.sh"
+check "Y18 start launcher" 'BRIDGE_BIND' "$REPO/lib/lfa-session.sh"
+check "Y18 terminal launcher" 'BRIDGE_ENV' "$REPO/lib/lfa-session.sh"
+check "Y18 stop cleanup" 'lfa_bridge_cleanup' "$REPO/lib/lfa-session.sh"
 
 # Build a host-architecture shim for the staging and smoke tests. The
 # repository may only carry an aarch64 prebuilt on an x86_64 CI host.
@@ -3977,11 +3994,11 @@ check "Y23 help auto" 'auto | au on|off|status' "$T/y23-help.log"
 A23="$T/prefix/var/lib/proot-distro/installed-rootfs/ubuntu"
 mkdir -p "$A23/home/user" "$A23/etc"
 printf 'DISTRO="ubuntu"\nUSER_NAME="user"\n' > "$A23/etc/termux-linux-manager.conf"
-printf '#!/bin/bash\necho FAKE-SESSION-OK\n' > "$T/fakebin/terminal-linux"
-chmod +x "$T/fakebin/terminal-linux"
-USB23 auto -- -- "$T/fakebin/terminal-linux" --user > "$T/y23-auto-tty.log" 2>&1; rc=$?
+printf '#!/bin/bash\necho FAKE-SESSION-OK\n' > "$T/fakebin/lfa"
+chmod +x "$T/fakebin/lfa"
+USB23 auto -- -- "$T/fakebin/lfa" shell --user > "$T/y23-auto-tty.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 auto tty exit $rc"; }
-check "Y23 auto tty recognises terminal" 'serial in this session' "$T/y23-auto-tty.log"
+check "Y23 auto tty recognises shell" 'serial in this session' "$T/y23-auto-tty.log"
 check_absent "Y23 auto tty is not desktop" 'desktop sessions need' "$T/y23-auto-tty.log"
 check "Y23 auto tty script" '--cli usb tty -i ubuntu' "$HOME/y23-auto-tty.sh"
 check "Y23 auto tty reuses fd" 'LFA_USB_TTY_FD="$TERMUX_USB_FD"' "$HOME/y23-auto-tty.sh"
@@ -3995,18 +4012,18 @@ A23T="$T/prefix/var/lib/proot-distro/installed-rootfs/temp"
 mkdir -p "$A23T/home/tester" "$A23T/etc"
 printf 'DISTRO="temp"\nUSER_NAME="tester"\n' > "$A23T/etc/termux-linux-manager.conf"
 sed -i 's/^USB_INSTANCE=.*/USB_INSTANCE="temp"/' "$HOME/.config/linux-for-android/usb.conf"
-USB23 auto -- -- "$T/fakebin/terminal-linux" --user -i ubuntu > "$T/y23-auto-inst.log" 2>&1
+USB23 auto -- -- "$T/fakebin/lfa" shell --user -i ubuntu > "$T/y23-auto-inst.log" 2>&1
 check "Y23 auto launcher instance wins" '--cli usb tty -i ubuntu -u user' "$HOME/y23-auto-tty.sh"
 check_absent "Y23 auto saved user is not reused" '-u tester' "$HOME/y23-auto-tty.sh"
 
 # termux-usb exiting before the callback must still start the session.
-USB23_FAIL=1 USB23 auto -- -- "$T/fakebin/terminal-linux" --user > "$T/y23-auto-nocb.log" 2>&1; rc=$?
+USB23_FAIL=1 USB23 auto -- -- "$T/fakebin/lfa" shell --user > "$T/y23-auto-nocb.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 auto missing device exit $rc"; }
 check "Y23 auto missing device falls back" 'could not be opened' "$T/y23-auto-nocb.log"
 check "Y23 auto missing device starts shell" 'FAKE-SESSION-OK' "$T/y23-auto-nocb.log"
 
 # A stale cache entry must not be handed to termux-usb.
-USB23_LIST='[]' USB23 auto -- -- "$T/fakebin/terminal-linux" --user > "$T/y23-auto-gone.log" 2>&1; rc=$?
+USB23_LIST='[]' USB23 auto -- -- "$T/fakebin/lfa" shell --user > "$T/y23-auto-gone.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y23 auto unplugged exit $rc"; }
 check "Y23 auto unplugged note" 'no device is attached' "$T/y23-auto-gone.log"
 check "Y23 auto unplugged starts shell" 'FAKE-SESSION-OK' "$T/y23-auto-gone.log"
@@ -4653,7 +4670,7 @@ bash -n "$REPO/lib/lfa-display.sh" && sh -n "$REPO/lib/lfa-display-guest.sh" && 
     || { fail=$((fail+1)); echo "FAIL: Y26 display script syntax"; }
 [ "$(grep -c 'lfa-display.sh' "$REPO/install_linux.sh")" -ge 2 ] && pass=$((pass+1)) \
     || { fail=$((fail+1)); echo "FAIL: Y26 display module is not sourced and copied"; }
-check "Y26 start-linux hook" 'lfa_display_startup_hook' "$REPO/install_linux.sh"
+check "Y26 start hook" 'lfa_display_startup_hook' "$REPO/lib/lfa-session.sh"
 bash "$REPO/install_linux.sh" --cli help > "$Y26/clihelp.log" 2>&1
 check "Y26 CLI help lists display" 'display                  phone/desktop DPI, panel scale, fonts and geometry' "$Y26/clihelp.log"
 
@@ -4680,14 +4697,15 @@ printf 'sub-note\n' > "$C27ROOT/home/dev/sub/note.txt"
 printf 'root-home\n' > "$C27ROOT/root/file.txt"
 printf 'MANIFEST-FAKE\n' > "$PREFIX/var/lib/proot-distro/containers/temp-scratch/manifest.json"
 
-cat > "$PREFIX/bin/start-linux" <<'STUBSTART27'
+cat > "$PREFIX/bin/lfa" <<'STUBLFA27'
 #!/bin/sh
 printf '%s\n' "$*" >> "$HOME/scratch-start.log"
 exit 0
-STUBSTART27
-chmod +x "$PREFIX/bin/start-linux"
+STUBLFA27
+chmod +x "$PREFIX/bin/lfa"
 
 C27() { timeout 30 bash "$REPO/install_linux.sh" --cli scratch "$@"; }
+C27START() { timeout 30 bash "$REPO/install_linux.sh" --cli start "$@"; }
 
 C27 help > "$Y27/help.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 help exit $rc"; }
@@ -4698,36 +4716,21 @@ check "Y27 help isolation" '/sdcard, /storage and /mnt' "$Y27/help.log"
 
 C27 start --mode home -i temp-scratch --keep --x11 > "$Y27/start-home.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 start home exit $rc"; }
-check "Y27 start home scratch" '--desktop -i temp-scratch --scratch --keep --x11' "$HOME/scratch-start.log"
+check "Y27 start home scratch" 'start --desktop -i temp-scratch --scratch --keep --x11' "$HOME/scratch-start.log"
 C27 start --mode system -i temp-scratch > "$Y27/start-system.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 start system exit $rc"; }
-check "Y27 start system scratch" '--desktop -i temp-scratch --scratch=system' "$HOME/scratch-start.log"
+check "Y27 start system scratch" 'start --desktop -i temp-scratch --scratch=system' "$HOME/scratch-start.log"
 C27 start --mode fast -i temp-scratch > "$Y27/start-fast.log" 2>&1; rc=$?
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 start fast exit $rc"; }
-check "Y27 start fast scratch" '--desktop -i temp-scratch --scratch=system --fast' "$HOME/scratch-start.log"
+check "Y27 start fast scratch" 'start --desktop -i temp-scratch --scratch=system --fast' "$HOME/scratch-start.log"
 C27 start --mode bogus > "$Y27/start-bad.log" 2>&1; rc=$?
 [ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 bad mode exit $rc"; }
 check "Y27 bad mode message" 'Scratch mode must be home, system, or fast.' "$Y27/start-bad.log"
 
-# Generated start-linux option parser: extract the template and run validation
-# paths that do not need an installed distribution.
-SL27="$Y27/start-linux.template"
-python3 - "$REPO/install_linux.sh" "$SL27" <<'PY27SL'
-import sys
-src = open(sys.argv[1], encoding='utf-8').read().splitlines(keepends=True)
-out = []
-inside = False
-for line in src:
-    if "cat << 'EOF' > $PREFIX/bin/start-linux" in line:
-        inside = True
-        continue
-    if inside and line.rstrip('\n') == 'EOF':
-        break
-    if inside:
-        out.append(line)
-open(sys.argv[2], 'w', encoding='utf-8').write(''.join(out))
-PY27SL
-bash -n "$SL27" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 start-linux template syntax"; }
+# Runtime start option parser (lib/lfa-session.sh) and validation paths that
+# do not need a running desktop.
+SL27="$REPO/lib/lfa-session.sh"
+bash -n "$SL27" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 session runtime syntax"; }
 check "Y27 template scratch option" '--scratch=system' "$SL27"
 check "Y27 template fast option" 'SCRATCH_FAST=1' "$SL27"
 check "Y27 template keep option" 'SCRATCH_KEEP=1' "$SL27"
@@ -4736,29 +4739,28 @@ check "Y27 template isolated login" 'SCRATCH_BIND=("${LFA_SCRATCH_BIND[@]}")' "$
 check "Y27 template monitor detach" 'lfa_scratch_detach_monitor' "$SL27"
 check "Y27 template storage skip" '[ -z "$SCRATCH_MODE" ] && declare -F lfa_storage_args' "$SL27"
 check "Y27 template preserves original args" 'LFA_ORIG_ARGS=("$@")' "$SL27"
-check "Y27 template usb reexec keeps args" 'exec "$PREFIX/bin/lfa-usb-auto" -- "$0" "${LFA_ORIG_ARGS[@]}"' "$SL27"
-check "Y27 template stop scratch hook" 'lfa_scratch_stop_instance "$DISTRO"' "$REPO/install_linux.sh"
-bash "$SL27" --help > "$Y27/template-help.log" 2>&1; rc=$?
-[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 template help exit $rc"; }
+check "Y27 template usb reexec keeps args" 'exec "$PREFIX/bin/lfa-usb-auto" -- "$PREFIX/bin/lfa" start "${LFA_ORIG_ARGS[@]}"' "$SL27"
+check "Y27 template stop scratch hook" 'lfa_scratch_stop_instance "$DISTRO"' "$SL27"
+C27START --help > "$Y27/template-help.log" 2>&1; rc=$?
+[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 start help exit $rc"; }
 check "Y27 template help scratch" '--scratch=system  safe scratch session: full rootfs clone' "$Y27/template-help.log"
-bash "$SL27" --fast > "$Y27/template-fast-bad.log" 2>&1; rc=$?
-[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 template fast-without-scratch exit $rc"; }
+C27START --fast > "$Y27/template-fast-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 start fast-without-scratch exit $rc"; }
 check "Y27 template fast needs system" '--fast requires --scratch=system.' "$Y27/template-fast-bad.log"
-bash "$SL27" --keep > "$Y27/template-keep-bad.log" 2>&1; rc=$?
-[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 template keep-without-scratch exit $rc"; }
+C27START --keep > "$Y27/template-keep-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 start keep-without-scratch exit $rc"; }
 check "Y27 template keep needs scratch" '--keep requires --scratch or --scratch=system.' "$Y27/template-keep-bad.log"
-bash "$SL27" --scratch=freak > "$Y27/template-mode-bad.log" 2>&1; rc=$?
-[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 template bad scratch mode exit $rc"; }
+C27START --scratch=freak > "$Y27/template-mode-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 start bad scratch mode exit $rc"; }
 check "Y27 template bad mode" 'Unknown scratch mode: freak' "$Y27/template-mode-bad.log"
-bash "$SL27" --scratch=fast > "$Y27/template-fastmode-bad.log" 2>&1; rc=$?
-[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 template --scratch=fast exit $rc"; }
+C27START --scratch=fast > "$Y27/template-fastmode-bad.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 start --scratch=fast exit $rc"; }
 check "Y27 template fast mode hint" 'Use --scratch=system --fast' "$Y27/template-fastmode-bad.log"
 
-# lfa start passes scratch options through to start-linux.
-C27START() { timeout 30 bash "$REPO/install_linux.sh" --cli start "$@"; }
-C27START --scratch=system --fast --keep -i temp-scratch > "$Y27/cli-start.log" 2>&1; rc=$?
-[ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 lfa start scratch exit $rc"; }
-check "Y27 lfa start passthrough" '--desktop --scratch=system --fast --keep --instance temp-scratch' "$HOME/scratch-start.log"
+# lfa start reaches the runtime start parser for scratch options.
+C27START --fast -i temp-scratch > "$Y27/cli-start.log" 2>&1; rc=$?
+[ "$rc" = "2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 lfa start parser exit $rc"; }
+check "Y27 lfa start runtime validation" '--fast requires --scratch=system.' "$Y27/cli-start.log"
 
 # Home scratch helper: prepare, copy, manifest, bind args.
 HOME27="$Y27/homescratch"
@@ -4944,8 +4946,8 @@ NID="$(sed -n '1p' "$Y27/stale2/new")"; NTREE="$(sed -n '2p' "$Y27/stale2/new")"
 [ -n "$NID" ] && [ -d "$NTREE" ] && [ -e "$PREFIX/tmp/lfa-scratch/sessions/$NID.conf" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 new session missing after stale cleanup"; }
 [ -n "$K27TREE" ] && [ -e "$K27TREE" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27 automatic stale cleanup removed kept tree"; }
 
-# Active guard and clean --force use a live process whose cmdline includes start-linux.
-bash -c 'sleep 30' start-linux >/dev/null 2>&1 &
+# Active guard and clean --force use a live process whose cmdline includes lfa start.
+bash -c 'sleep 30' 'lfa start' >/dev/null 2>&1 &
 LIVE27=$!
 bash -c '
 . "$1/lib/lfa-scratch.sh"
@@ -5006,7 +5008,7 @@ check "Y27 CLI help lists scratch" 'scratch                  temporary home or r
 
 echo "===== Y27b: scratch documentation ====="
 [ -s "$REPO/docs/SCRATCH.md" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y27b scratch guide missing"; }
-check "Y27b guide home mode" 'start-linux --scratch' "$REPO/docs/SCRATCH.md"
+check "Y27b guide home mode" 'lfa start --scratch' "$REPO/docs/SCRATCH.md"
 check "Y27b guide system mode" '--scratch=system' "$REPO/docs/SCRATCH.md"
 check "Y27b guide CLI" 'lfa scratch start --mode home' "$REPO/docs/SCRATCH.md"
 check "Y27b guide hide storage" '/sdcard' "$REPO/docs/SCRATCH.md"
@@ -5615,26 +5617,26 @@ _m29="$( ( . "$REPO/lib/lfa-gpu.sh"; lfa_gpu_slot_display sbeta ) 2>/dev/null )"
 [ "$_m29" = ":2" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y29 gpu helper slot display ($_m29)"; }
 
 # Launcher templates load slots and use them for display, VNC, Pulse, SSH.
-check "Y29 start slot load" 'lfa_slots_load_default "$DISTRO"' "$REPO/install_linux.sh"
-check "Y29 start x11 slot" 'nohup termux-x11 "$_slot_display"' "$REPO/install_linux.sh"
-check "Y29 start x11 socket slot" '[ -S "$PREFIX/tmp/.X11-unix/X$_slot_dnum" ]' "$REPO/install_linux.sh"
-check "Y29 start display free slot" 'lfa_free_display_for x11 "$_slot_dnum"' "$REPO/install_linux.sh"
-check "Y29 start vnc port" '/dev/tcp/127.0.0.1/"$_slot_vncport"' "$REPO/install_linux.sh"
-check "Y29 start vnc display" 'vncserver $_slot_display' "$REPO/install_linux.sh"
-check "Y29 start vnc free slot" 'lfa_free_display_for vnc "$_slot_dnum"' "$REPO/install_linux.sh"
-check "Y29 start pulse slot" 'lfa_slots_pulse_start "$DISTRO"' "$REPO/install_linux.sh"
-check "Y29 start ssh opt-in autostart" 'lfa_slots_ssh_autostart "$DISTRO"' "$REPO/install_linux.sh"
-check "Y29 session xdg slot" 'export XDG_RUNTIME_DIR=$_slot_xdg' "$REPO/install_linux.sh"
-check "Y29 session pulse slot" 'export PULSE_SERVER=$_slot_pulse_server' "$REPO/install_linux.sh"
-check "Y29 session display slot" 'export DISPLAY=$_slot_display' "$REPO/install_linux.sh"
-check "Y29 stop slot load" 'lfa_slots_load_default "$DISTRO"' "$REPO/install_linux.sh"
-check "Y29 stop pulse slot" 'lfa_slots_pulse_stop "$DISTRO"' "$REPO/install_linux.sh"
-check "Y29 stop ssh slot" 'lfa_slots_ssh_stop "$DISTRO"' "$REPO/install_linux.sh"
-check "Y29 stop vnc kill slot" 'pkill -f "^/usr/bin/Xvnc $_slot_display( |\$)"' "$REPO/install_linux.sh"
-check "Y29 stop cleanup slot" 'lfa_clear_stale_display "$_slot_dnum"' "$REPO/install_linux.sh"
+check "Y29 start slot load" 'lfa_slots_load_default "$DISTRO"' "$REPO/lib/lfa-session.sh"
+check "Y29 start x11 slot" 'nohup termux-x11 "$_slot_display"' "$REPO/lib/lfa-session.sh"
+check "Y29 start x11 socket slot" '[ -S "$PREFIX/tmp/.X11-unix/X$_slot_dnum" ]' "$REPO/lib/lfa-session.sh"
+check "Y29 start display free slot" 'lfa_free_display_for x11 "$_slot_dnum"' "$REPO/lib/lfa-session.sh"
+check "Y29 start vnc port" '/dev/tcp/127.0.0.1/"$_slot_vncport"' "$REPO/lib/lfa-session.sh"
+check "Y29 start vnc display" 'vncserver $_slot_display' "$REPO/lib/lfa-session.sh"
+check "Y29 start vnc free slot" 'lfa_free_display_for vnc "$_slot_dnum"' "$REPO/lib/lfa-session.sh"
+check "Y29 start pulse slot" 'lfa_slots_pulse_start "$DISTRO"' "$REPO/lib/lfa-session.sh"
+check "Y29 start ssh opt-in autostart" 'lfa_slots_ssh_autostart "$DISTRO"' "$REPO/lib/lfa-session.sh"
+check "Y29 session xdg slot" 'export XDG_RUNTIME_DIR=$_slot_xdg' "$REPO/lib/lfa-session.sh"
+check "Y29 session pulse slot" 'export PULSE_SERVER=$_slot_pulse_server' "$REPO/lib/lfa-session.sh"
+check "Y29 session display slot" 'export DISPLAY=$_slot_display' "$REPO/lib/lfa-session.sh"
+check "Y29 stop slot load" 'lfa_slots_load_default "$DISTRO"' "$REPO/lib/lfa-session.sh"
+check "Y29 stop pulse slot" 'lfa_slots_pulse_stop "$DISTRO"' "$REPO/lib/lfa-session.sh"
+check "Y29 stop ssh slot" 'lfa_slots_ssh_stop "$DISTRO"' "$REPO/lib/lfa-session.sh"
+check "Y29 stop vnc kill slot" 'pkill -f "^/usr/bin/Xvnc $_slot_display( |\$)"' "$REPO/lib/lfa-session.sh"
+check "Y29 stop cleanup slot" 'lfa_clear_stale_display "$_slot_dnum"' "$REPO/lib/lfa-session.sh"
 check "Y29 clear display helper" 'lfa_clear_stale_display()' "$REPO/install_linux.sh"
 check "Y29 slots runtime copy" 'cp -f "$LFA_DIR/lib/lfa-slots.sh" "$PREFIX/bin/lfa-slots.sh"' "$REPO/install_linux.sh"
-check "Y29 slots runtime source" 'if [ -f "$PREFIX/bin/lfa-slots.sh" ]; then' "$REPO/install_linux.sh"
+check "Y29 slots runtime source" 'if [ -f "$PREFIX/bin/lfa-slots.sh" ]; then' "$REPO/lib/lfa-session.sh"
 check "Y29 uninstall removes slot" 'lfa_slots_remove "$INSTANCE_NAME"' "$REPO/install_linux.sh"
 check "Y29 setup xdg slot" 'export XDG_RUNTIME_DIR="/tmp/xdg-__LUSER__-$INSTANCE_NAME"' "$REPO/install_linux.sh"
 check "Y29 setup pulse slot" 'export PULSE_SERVER=$_install_pulse_server' "$REPO/install_linux.sh"
@@ -7602,7 +7604,7 @@ A35 help >/dev/null 2>&1; rc=$?
 check "Y35 source module wired" 'if [ -f "$LFA_DIR/lib/lfa-audio.sh" ]; then' "$REPO/install_linux.sh"
 check "Y35 runtime copy" 'cp -f "$LFA_DIR/lib/lfa-audio.sh" "$PREFIX/bin/lfa-audio.sh"' "$REPO/install_linux.sh"
 check "Y35 CLI dispatch" 'audio) lfa_audio_cmd "$@"' "$REPO/install_linux.sh"
-check "Y35 start-linux sources audio" '. "$PREFIX/bin/lfa-audio.sh"' "$REPO/install_linux.sh"
+check "Y35 start sources audio" '. "$PREFIX/bin/lfa-audio.sh"' "$REPO/lib/lfa-session.sh"
 check "Y35 slot start hook" 'lfa_audio_autostart "$_inst"' "$REPO/lib/lfa-slots.sh"
 check "Y35 slot stop hook" 'lfa_audio_pulse_stopped "$_inst"' "$REPO/lib/lfa-slots.sh"
 bash -n "$REPO/lib/lfa-audio.sh" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y35 audio module syntax"; }
@@ -10021,9 +10023,9 @@ check "Y40 CLI example shield status" 'lfa shield status -i ubuntu --json' "$Y40
 check "Y40 install sources shield" 'lib/lfa-shield.sh' "$REPO/install_linux.sh"
 check "Y40 install copies shield" 'cp -f "$LFA_DIR/lib/lfa-shield.sh" "$PREFIX/bin/lfa-shield.sh"' "$REPO/install_linux.sh"
 check "Y40 pd_login_flags shield" 'lfa_shield_flags "$_inst" "$_rootfs"' "$REPO/install_linux.sh"
-check "Y40 pd_login shield order" 'proot-distro login "${SCRATCH_BIND[@]}" "${BRIDGE_BIND[@]}" "${USB_BIND[@]}" "${SHIELD_BIND[@]}" "${_out[@]}"' "$REPO/install_linux.sh"
-check "Y40 terminal shield order" 'proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" "${SHIELD_BIND[@]}" $DISTRO --user "$TERM_USER" --shared-tmp -- "${BRIDGE_ENV[@]}" /bin/bash -l' "$REPO/install_linux.sh"
-check "Y40 stop vnc shield flags" 'proot-distro login $NO_SYSVIPC $(lfa_shield_flags "$DISTRO" 2>/dev/null || true) $DISTRO --user "$VNC_USER"' "$REPO/install_linux.sh"
+check "Y40 pd_login shield order" 'proot-distro login "${SCRATCH_BIND[@]}" "${BRIDGE_BIND[@]}" "${USB_BIND[@]}" "${SHIELD_BIND[@]}" "${_out[@]}"' "$REPO/lib/lfa-session.sh"
+check "Y40 terminal shield order" 'proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" "${SHIELD_BIND[@]}" $DISTRO --user "$TERM_USER" --shared-tmp -- "${BRIDGE_ENV[@]}" /bin/bash -l' "$REPO/lib/lfa-session.sh"
+check "Y40 stop vnc shield flags" 'proot-distro login $NO_SYSVIPC $(lfa_shield_flags "$DISTRO" 2>/dev/null || true) $DISTRO --user "$VNC_USER"' "$REPO/lib/lfa-session.sh"
 check "Y40 storage before shield flags" 'proot-distro login "${_st_args[@]}" $(pd_login_flags) "$_id"' "$REPO/install_linux.sh"
 check "Y40 usb storage before shield" 'proot-distro login "${_storage[@]}" $(pd_login_flags) "$_inst"' "$REPO/lib/lfa-usb-classify.sh"
 check "Y40 uninstall policy cleanup" 'rm -f "$PREFIX/var/lib/lfa/shield/$INSTANCE_NAME.conf"' "$REPO/install_linux.sh"
@@ -11221,11 +11223,12 @@ fresh_env
 export LFA_SHARE_CONF="$T/home/.config/linux-for-android/share.conf"
 printf '%s\n' 1 '' 13 | bash "$REPO/install_linux.sh" > "$T/y22-install.log" 2>&1
 [ -f "$T/prefix/bin/lfa-share.sh" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y22 share module not installed"; }
-check "Y22 start-linux mounts shares" 'lfa_share_args' "$T/prefix/bin/start-linux"
-check "Y22 terminal-linux mounts shares" 'lfa_share_args' "$T/prefix/bin/terminal-linux"
+check "Y22 lfa start mounts shares" 'lfa_share_args' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
+check "Y22 lfa shell mounts shares" 'lfa_share_args' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
 
 mkdir -p "$T/prefix/var/lib/proot-distro/containers/alpha/rootfs/home/alice" \
-    "$T/prefix/var/lib/proot-distro/installed-rootfs/beta/root"
+    "$T/prefix/var/lib/proot-distro/installed-rootfs/beta/root" \
+    "$T/prefix/var/lib/proot-distro/installed-rootfs/beta/usr"
 y22_args() {
     HOME="$T/home" PREFIX="$T/prefix" \
         PD_BASE="$T/prefix/var/lib/proot-distro" \
@@ -11445,7 +11448,7 @@ check "Y45 backup help output" 'Usage: lfa backup' "$T/y45-backup-help.log"
 [ "$rc" = "0" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: Y45 switch help exit $rc"; }
 check "Y45 switch help output" 'Usage: lfa switch' "$T/y45-switch-help.log"
 
-check "Y45 start defers autostart past USB wrapper" '_LFA_START_READY=1' "$T/prefix/bin/start-linux"
+check "Y45 start defers autostart past USB wrapper" '_LFA_START_READY=1' "$T/prefix/lib/linux-for-android/lib/lfa-session.sh"
 
 "$LFA" bridge status -i ghostinst > "$T/y45-bridge.log" 2>&1
 check "Y45 bridge accepts -i" 'Bridge: ghostinst' "$T/y45-bridge.log"

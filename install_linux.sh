@@ -83,7 +83,7 @@ if [ -f "$LFA_DIR/lib/lfa-display.sh" ]; then
     . "$LFA_DIR/lib/lfa-display.sh"
 fi
 
-# Scratch sessions (`lfa scratch`, `start-linux --scratch`). Definitions only;
+# Scratch sessions (`lfa scratch`, `lfa start --scratch`). Definitions only;
 # nothing is copied or run until a scratch command or launcher asks for it.
 if [ -f "$LFA_DIR/lib/lfa-scratch.sh" ]; then
     # shellcheck source=lib/lfa-scratch.sh
@@ -201,6 +201,13 @@ fi
 if [ -f "$LFA_DIR/lib/lfa-share.sh" ]; then
     # shellcheck source=lib/lfa-share.sh
     . "$LFA_DIR/lib/lfa-share.sh"
+fi
+
+# Desktop start/stop/shell runtime (`lfa start`, `lfa stop`, `lfa shell`).
+# Definitions only; nothing runs until one of those commands is invoked.
+if [ -f "$LFA_DIR/lib/lfa-session.sh" ]; then
+    # shellcheck source=lib/lfa-session.sh
+    . "$LFA_DIR/lib/lfa-session.sh"
 fi
 
 # ------------------------------------------------------------
@@ -1853,7 +1860,7 @@ lfa_diagnostics() {
         fi
     done < <(pd_instances 2>/dev/null)
 
-    for f in start-linux stop-linux terminal-linux lfa-lib.sh lfa linux switch-linux autostart-linux; do
+    for f in lfa lfa-lib.sh linux-wayland lfa-usb-auto; do
         [ -f "$PREFIX/bin/$f" ] && cp "$PREFIX/bin/$f" "$stage/launchers/" 2>/dev/null || true
     done
 
@@ -2295,7 +2302,7 @@ lfa_wayland_start() {
 
     if lfa_instance_session_running "$_id"; then
         if [ "$_restart" = "1" ]; then
-            "$PREFIX/bin/stop-linux" -i "$_id" >/dev/null 2>&1 || true
+            "$PREFIX/bin/lfa" stop -i "$_id" >/dev/null 2>&1 || true
         else
             echo "A desktop is already running for $_id."
             echo "  stop it first: lfa stop -i $_id"
@@ -2872,7 +2879,7 @@ lfa_autostart_usage() {
 
 lfa_notice_usage() {
     echo "Usage: lfa notice on|off|status"
-    echo "  Show, hide, or query the start-linux change notice."
+    echo "  Show, hide, or query the lfa start notice."
 }
 
 lfa_diagnostics_usage() {
@@ -2894,9 +2901,9 @@ Usage: lfa <command> [options]
   install (i, in)          install a distro without menus
   list (ls, l)             list installed distributions
   status                   show backend and autostart state
-  start (desktop)          start the desktop
+  start (desktop)          open the start menu or start the desktop (--desktop)
   menu (manager)           open the full interactive manager menu
-  shell (sh)               open a terminal
+  shell (sh)               open a terminal (default user; -r for root)
   stop                     stop the desktop
   switch (sw)              change backend and optionally remove old packages
   autostart (as)           set the boot backend
@@ -2938,7 +2945,7 @@ Usage: lfa <command> [options]
   appimage (app, ai)       extract and run an AppImage
   run                      run an AppImage once without installing it
   diagnostics (diag, support-bundle)  write a redacted support bundle
-  notice                   show, hide, or query the start-linux notice
+  notice                   show, hide, or query the lfa start notice
   version (ver)            print the version
   check-update             ask GitHub for a newer release and notify Android
   wayland (wl)             Wayland session manager: Hyprland or Sway
@@ -2985,7 +2992,7 @@ Examples:
   lfa install --distro ubuntu --desktop xfce4 --backend both -i ubuntu
   lfa install --iso ~/storage/downloads/debian-live-arm64.iso -i debian-live
   lfa install --rootfs ~/storage/downloads/alpine-rootfs.tar.gz -i alpine-custom
-  lfa start -i ubuntu --vnc
+  lfa start --desktop -i ubuntu --vnc
   lfa shell -i ubuntu --user
   lfa switch x11 -i ubuntu --remove-old
   lfa autostart vnc -i ubuntu
@@ -4681,7 +4688,7 @@ Examples:
   lfa usb refresh
   lfa usb scan
   lfa usb enable -i ubuntu        # once: helpers and automatic mode
-  lfa desktop -i ubuntu-5623      # USB already inside; no attach needed
+  lfa start --desktop -i ubuntu-5623  # USB already inside; no attach needed
   lfa usb detect                  # what is plugged in, and what to use
   lfa usb detect --json
   lfa usb info                    # full report for every attached device
@@ -5693,7 +5700,7 @@ LFAUSB
     echo "    Flash:   lfa usb flash --install"
     echo "    Raw fd:  lfa usb exec 001/002 -- lfa-usb desc"
     echo ""
-    echo "[*] Automatic mode is on: lfa shell and lfa desktop now start with"
+    echo "[*] Automatic mode is on: lfa shell and lfa start --desktop now start with"
     echo "    the plugged-in device already inside. Plug it in, then open a"
     echo "    session; no lfa usb attach needed. Off: lfa usb disable -i $_id"
 }
@@ -6786,21 +6793,23 @@ lfa_usb_auto() {  # -- COMMAND... : session entrypoint used by the launchers
             serial)
                 case "${1:-}" in
                     *terminal-linux*) _is_term=1 ;;
+                    */lfa|lfa)
+                        case "${2:-}" in shell|sh|terminal) _is_term=1 ;; esac ;;
                 esac
                 if [ "$_is_term" != "1" ]; then
                     echo "[*] USB: $_bus/$_devn is serial; desktop sessions need:" >&2
                     echo "      lfa usb tty -i $_inst" >&2
                     LFA_USB_AUTO_DONE=1 exec "$@"
                 fi
-                # terminal-linux picks root unless --user is passed and can
+                # lfa shell uses the user account unless --root is passed and can
                 # override the instance. Honour both in the serial session.
                 _targs=("$@")
-                _tmode=root
+                _tmode=user
                 _j=1
                 while [ "$_j" -lt "${#_targs[@]}" ]; do
                     case "${_targs[$_j]}" in
-                        --root) _tmode=root ;;
-                        --user) _tmode=user ;;
+                        -r|--root) _tmode=root ;;
+                        -u|--user) _tmode=user ;;
                         -i|--instance)
                             _j=$((_j + 1))
                             [ -n "${_targs[$_j]:-}" ] && _inst="${_targs[$_j]}" ;;
@@ -7650,7 +7659,7 @@ lfa_cli_usb() {
 
 # The CLI runs from the private runtime copy, not from the generated
 # lfa-lib.sh. Keep these two helpers here as well so `lfa status` works on a
-# fresh install (they are also written into lfa-lib.sh for the launchers).
+# fresh install (they are also written into lfa-lib.sh for compatibility).
 lfa_pid_matches() {   # $1 = pid, rest = patterns that must appear in cmdline
     local _pid="$1" _cmd _pat _kids _kid _kc
     shift
@@ -7662,7 +7671,7 @@ lfa_pid_matches() {   # $1 = pid, rest = patterns that must appear in cmdline
             case "$_cmd" in *"$_pat"*) return 0 ;; esac
         done
     fi
-    # A background session launcher is a subshell of start-linux; the
+    # A background session launcher is a subshell of lfa start; the
     # managed proot/Xvnc process is its child. Match one level down so a
     # pidfile recorded from $! still identifies the session.
     _kids="$(pgrep -P "$_pid" 2>/dev/null || true)"
@@ -8475,7 +8484,7 @@ lfa_appimage_run() {
         fi
         if [ "$_nocheck" != "1" ] && ! lfa_appimage_display_ready "$_id"; then
             echo "[!] No desktop is running for $_id." >&2
-            echo "    Start it first: lfa start -i $_id" >&2
+            echo "    Start it first: lfa start --desktop -i $_id" >&2
             echo "    Override with: lfa appimage run $_target --no-display-check" >&2
             return 1
         fi
@@ -8501,7 +8510,7 @@ lfa_appimage_run() {
     fi
     if [ "$_nocheck" != "1" ] && ! lfa_appimage_display_ready "$_id"; then
         echo "[!] No desktop is running for $_id." >&2
-        echo "    Start it first: lfa start -i $_id" >&2
+        echo "    Start it first: lfa start --desktop -i $_id" >&2
         return 1
     fi
     # shellcheck disable=SC2046  # flag list, not one argument
@@ -8582,7 +8591,7 @@ lfa_storage_fix() {
     fi
     echo "[*] Storage links, bookmarks, and the desktop shortcut are updated."
     echo "    The desktop user now uses gid 1023 (Android media_rw)."
-    echo "    Restart the desktop to apply it: lfa start -i $_id --restart"
+    echo "    Restart the desktop to apply it: lfa start --desktop -i $_id --restart"
     echo "    chmod is not supported on /storage/emulated/0; use: lfa storage exec FILE"
 }
 
@@ -9251,6 +9260,9 @@ lfa_cli() {
             appimage|app|run) lfa_appimage_usage ;;
             backup) lfa_backup_usage ;;
             restore) lfa_restore_usage ;;
+            start|desktop) lfa_start_usage ;;
+            stop) lfa_stop_usage ;;
+            shell) lfa_shell_usage ;;
             switch) lfa_switch_usage ;;
             autostart) lfa_autostart_usage ;;
             notice) lfa_notice_usage ;;
@@ -9281,7 +9293,10 @@ lfa_cli() {
     esac
     # One advisory notice per run on Android < 8. It goes to stderr so
     # machine-readable command output (list --json, features --json) stays clean.
-    old_android_warning
+    # `lfa start` emits its own desktop-specific warning in the session runtime.
+    if [ "$_cmd" != "start" ]; then
+        old_android_warning
+    fi
     case "$_cmd" in
         help|-h|--help) lfa_cli_usage ;;
         version|-V|--version)
@@ -9350,28 +9365,7 @@ lfa_cli() {
             [ "$_json" = "1" ] || lfa_check_update
             ;;
         start)
-            local -a _a=(--desktop)
-            while [ $# -gt 0 ]; do
-                case "$1" in
-                    -i|--instance)
-                        [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
-                        _a+=(--instance "$2"); shift 2 ;;
-                    -b|--backend|--server)
-                        [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
-                        _a+=(--server "$2"); shift 2 ;;
-                    -x|--x11) _a+=(--server x11); shift ;;
-                    -v|--vnc) _a+=(--server vnc); shift ;;
-                    -r|--restart) _a+=(--restart); shift ;;
-                    --scratch) _a+=(--scratch); shift ;;
-                    --scratch=*) _a+=("$1"); shift ;;
-                    --fast) _a+=(--fast); shift ;;
-                    --keep) _a+=(--keep); shift ;;
-                    --desktop) shift ;;
-                    --no-notice) shift ;;
-                    *) echo "Unknown option: $1" >&2; return 2 ;;
-                esac
-            done
-            exec "$PREFIX/bin/start-linux" "${_a[@]}" ;;
+            lfa_session_start "$@" ;;
         menu|manager)
             if [ ! -t 0 ]; then
                 echo "lfa menu needs an interactive terminal." >&2
@@ -9387,26 +9381,16 @@ lfa_cli() {
                     -i|--instance)
                         [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
                         _inst="$2"; shift 2 ;;
-                    --root) _mode="root"; shift ;;
-                    --user) _mode="user"; shift ;;
+                    -r|--root) _mode="root"; shift ;;
+                    -u|--user) _mode="user"; shift ;;
                     *) echo "Unknown option: $1" >&2; return 2 ;;
                 esac
             done
             local -a _a=("--$_mode")
             [ -n "$_inst" ] && _a+=(--instance "$_inst")
-            exec "$PREFIX/bin/terminal-linux" "${_a[@]}" ;;
+            lfa_session_shell "${_a[@]}" ;;
         stop)
-            local -a _a=()
-            while [ $# -gt 0 ]; do
-                case "$1" in
-                    -i|--instance)
-                        [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; return 2; }
-                        _a+=(--instance "$2"); shift 2 ;;
-                    --all) _a+=(--all); shift ;;
-                    *) echo "Unknown option: $1" >&2; return 2 ;;
-                esac
-            done
-            exec "$PREFIX/bin/stop-linux" "${_a[@]}" ;;
+            lfa_session_stop "$@" ;;
         switch)
             local _target="${1:-}"; [ $# -gt 0 ] && shift || true
             case "$_target" in help|-h|--help) lfa_switch_usage; return 0 ;; esac
@@ -9424,14 +9408,14 @@ lfa_cli() {
             fi
             case "$_sub" in
                 help|-h|--help) lfa_notice_usage ;;
-                off) lfa_cli_notice_write off; echo "start-linux notice disabled. Re-enable with: lfa notice on" ;;
-                on) lfa_cli_notice_write on; echo "start-linux notice enabled." ;;
+                off) lfa_cli_notice_write off; echo "lfa start notice disabled. Re-enable with: lfa notice on" ;;
+                on) lfa_cli_notice_write on; echo "lfa start notice enabled." ;;
                 st|status)
                     _v=1
                     # shellcheck disable=SC1090
                     [ -r "$LFA_PREFS" ] && . "$LFA_PREFS" 2>/dev/null || true
                     [ "${START_NOTICE:-1}" = "0" ] && _v=0
-                    [ "$_v" = "1" ] && echo "start-linux notice: on" || echo "start-linux notice: off" ;;
+                    [ "$_v" = "1" ] && echo "lfa start notice: on" || echo "lfa start notice: off" ;;
                 *) echo "Usage: lfa notice on|off|status" >&2; return 2 ;;
             esac ;;
         install) lfa_cli_install "$@" ;;
@@ -10767,7 +10751,7 @@ write_boot_script() {  # $1 = instance, $2 = x11|vnc|none, $3 = ssh 0/1
             echo "# Desktop autostart is disabled for this install."
         else
             echo "sleep 5"
-            echo "nohup \"$PREFIX/bin/start-linux\" --instance \"$_inst\" --server \"$_srv\" >/dev/null 2>&1 &"
+            echo "nohup \"$PREFIX/bin/lfa\" start --instance \"$_inst\" --backend \"$_srv\" --desktop >/dev/null 2>&1 &"
         fi
     } > ~/.termux/boot/start-linux-services.sh
     chmod +x ~/.termux/boot/start-linux-services.sh
@@ -10829,8 +10813,8 @@ change_backend() {  # change_backend TARGET [flags]
     fi
 
     # Stop the running session before touching packages.
-    if [ -x "$PREFIX/bin/stop-linux" ]; then
-        "$PREFIX/bin/stop-linux" -i "$INSTANCE_NAME" >/dev/null 2>&1 || true
+    if [ -x "$PREFIX/bin/lfa" ]; then
+        "$PREFIX/bin/lfa" stop -i "$INSTANCE_NAME" >/dev/null 2>&1 || true
     fi
 
     # Install the backend we are entering *before* removing anything. If a
@@ -10922,8 +10906,8 @@ change_backend() {  # change_backend TARGET [flags]
             case "$_old" in x11|vnc) _start_backend="$_old" ;; *) _start_backend="x11" ;; esac
         fi
         echo "[*] Restarting the desktop on $_start_backend..."
-        nohup "$PREFIX/bin/start-linux" -i "$INSTANCE_NAME" \
-            --server "$_start_backend" --desktop >/dev/null 2>&1 &
+        nohup "$PREFIX/bin/lfa" start -i "$INSTANCE_NAME" \
+            --backend "$_start_backend" --desktop >/dev/null 2>&1 &
     fi
 }
 
@@ -11271,7 +11255,7 @@ EOF
 
     # 5. Regenerate Termux launchers/shortcuts from current templates.
     write_launchers
-    echo "[*] Launchers regenerated (start-linux / terminal-linux / stop-linux)."
+    echo "[*] Command and runtime refreshed (lfa start / shell / stop)."
 
     # 5b. A release can add packages an older install never had (dconf-cli
     # for GNOME, glycin loaders, ...). Report them with the exact command
@@ -11446,7 +11430,7 @@ import_distro() {
             if ui_confirm "Import $IMPORT_FILE? This overwrites that instance" n; then
                 proot-distro restore ~/storage/downloads/$IMPORT_FILE
                 echo "========================================="
-                ui_ok "Import complete! You can now use start-linux to boot it."
+                ui_ok "Import complete! You can now use lfa start to boot it."
                 echo "========================================="
             fi
         else
@@ -11455,7 +11439,7 @@ import_distro() {
             if ui_confirm "Overwrite the current $INSTANCE_NAME installation?" n; then
                 proot-distro restore "$INSTANCE_NAME" --input ~/storage/downloads/$IMPORT_FILE
                 echo "========================================="
-                ui_ok "Import complete! You can now use start-linux to boot your friend's setup."
+                ui_ok "Import complete! You can now use lfa start to boot your friend's setup."
                 echo "========================================="
             fi
         fi
@@ -11748,8 +11732,8 @@ lfa_virgl_watch() {  # $1=instance $2=backend $3...=logs
         _conf="$(lfa_conf "$_inst")"
         sed -i 's/^NEED_VIRGL=.*/NEED_VIRGL="0"/' "$_conf" 2>/dev/null || true
         if grep -q '^NEED_VIRGL="0"' "$_conf" 2>/dev/null; then
-            "$PREFIX/bin/stop-linux" -i "$_inst" >/dev/null 2>&1 || true
-            nohup "$PREFIX/bin/start-linux" -i "$_inst" --backend "$_backend" --desktop >/dev/null 2>&1 &
+            "$PREFIX/bin/lfa" stop -i "$_inst" >/dev/null 2>&1 || true
+            nohup "$PREFIX/bin/lfa" start -i "$_inst" --backend "$_backend" --desktop >/dev/null 2>&1 &
             echo "[i] Restarted with llvmpipe. Re-enable VirGL from the installer if a driver update fixes it." >&2
         else
             echo "[!] Could not write NEED_VIRGL=0 to $_conf; not restarting." >&2
@@ -11771,7 +11755,7 @@ lfa_pid_matches() {   # $1 = pid, rest = patterns that must appear in cmdline
             case "$_cmd" in *"$_pat"*) return 0 ;; esac
         done
     fi
-    # A background session launcher is a subshell of start-linux; the
+    # A background session launcher is a subshell of lfa start; the
     # managed proot/Xvnc process is its child. Match one level down so a
     # pidfile recorded from $! still identifies the session.
     _kids="$(pgrep -P "$_pid" 2>/dev/null || true)"
@@ -11988,1124 +11972,44 @@ EOF
         cp -f "$LFA_DIR/lib/lfa-share.sh" "$PREFIX/bin/lfa-share.sh" 2>/dev/null || true
         chmod 644 "$PREFIX/bin/lfa-share.sh" 2>/dev/null || true
     fi
-    echo "[*] Generating Universal Quick-Launch Scripts..."
-    cat << 'EOF' > $PREFIX/bin/start-linux
-#!/bin/bash
-if [ -f "$PREFIX/bin/lfa-lib.sh" ]; then
-    . "$PREFIX/bin/lfa-lib.sh"
-else
-    lfa_instances() { ls -1 "$PREFIX/var/lib/proot-distro/installed-rootfs" 2>/dev/null; }
-    lfa_rootfs() { echo "$PREFIX/var/lib/proot-distro/installed-rootfs/$1"; }
-    lfa_conf() { echo "$(lfa_rootfs "$1")/etc/termux-linux-manager.conf"; }
-    lfa_clear_stale_display() { local _d="${1:-1}"; local _p=999999; [ -f "$PREFIX/tmp/.X${_d}-lock" ] && _p=$(tr -dc '0-9' < "$PREFIX/tmp/.X${_d}-lock" 2>/dev/null); [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && return 0; rm -f "$PREFIX/tmp/.X11-unix/X${_d}" "$PREFIX/tmp/.X${_d}-lock" 2>/dev/null; }; lfa_clear_stale_x1() { lfa_clear_stale_display "${1:-1}"; }
-    lfa_pid_matches() { local _p="$1" _c _k _kc; shift; [ -n "$_p" ] || return 1; kill -0 "$_p" 2>/dev/null || return 1; _c="$(tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null)"; for _pat in "$@"; do case "$_c" in *"$_pat"*) return 0 ;; esac; done; for _k in $(pgrep -P "$_p" 2>/dev/null || true); do _kc="$(tr '\0' ' ' < "/proc/$_k/cmdline" 2>/dev/null)" || continue; for _pat in "$@"; do case "$_kc" in *"$_pat"*) return 0 ;; esac; done; done; return 1; }
-fi
-
-# Scratch session helper (temporary home/rootfs).
-if [ -f "$PREFIX/bin/lfa-scratch.sh" ]; then
-    . "$PREFIX/bin/lfa-scratch.sh"
-fi
-
-# Per-instance runtime slots (display, VNC, Pulse, XDG, SSH).
-if [ -f "$PREFIX/bin/lfa-slots.sh" ]; then
-    . "$PREFIX/bin/lfa-slots.sh"
-fi
-
-# Low-latency audio preference, re-applied after the slot PulseAudio starts.
-if [ -f "$PREFIX/bin/lfa-audio.sh" ]; then
-    . "$PREFIX/bin/lfa-audio.sh"
-fi
-
-# The USB auto wrapper re-execs this launcher once; defer one-time helpers
-# until that second pass so the adb connect wait is not paid twice.
-_LFA_START_READY=1
-if [ "${LFA_USB_AUTO_DONE:-}" != "1" ] && [ -x "$PREFIX/bin/lfa-usb-auto" ]; then
-    _LFA_START_READY=0
-fi
-
-# Start the MediaCodec daemon before the desktop when the bridge is installed.
-if [ "$_LFA_START_READY" = "1" ] && [ -f "$PREFIX/bin/lfa-codec.sh" ]; then
-    . "$PREFIX/bin/lfa-codec.sh"
-    lfa_codec_autostart 2>/dev/null || true
-fi
-
-# Keep the adb server and wireless connection alive with the desktop when
-# the user enabled it. Silent: a missing adb must not block the desktop.
-if [ "$_LFA_START_READY" = "1" ] && [ -f "$PREFIX/bin/lfa-adb.sh" ]; then
-    . "$PREFIX/bin/lfa-adb.sh"
-    lfa_adb_autostart 2>/dev/null || true
-fi
-
-usage() {
-    cat <<'USAGE'
-Usage: start-linux [options]
-
-  -i, --instance NAME   start a specific distro
-  -b, --backend NAME    x11 or vnc
-      --x11             shortcut for --backend x11
-      --vnc             shortcut for --backend vnc
-      --desktop         start the desktop without the terminal menu
-      --restart         stop a running desktop, then start a fresh one
-      --scratch         fast scratch session: temporary home copy only
-      --scratch=system  safe scratch session: full rootfs clone
-      --fast            with --scratch=system: experimental hardlink/copy-up
-      --keep            keep the scratch tree after exit for inspection
-      --no-notice       hide the start-linux change notice for this run
-  -h, --help            show this help
-USAGE
-}
-
-# Non-interactive entry used by Termux:Boot and the new CLI.
-DESKTOP_ONLY=0
-NO_NOTICE=0
-RESTART_SESSION=0
-SCRATCH_MODE=""
-SCRATCH_FAST=0
-SCRATCH_KEEP=0
-EXPLICIT_INSTANCE=0
-PRESELECT_INSTANCE=""
-PRESELECT_SERVER=""
-LFA_ORIG_ARGS=("$@")
-while [ $# -gt 0 ]; do
-    case "$1" in
-        -i|--instance)
-            [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; exit 2; }
-            PRESELECT_INSTANCE="$2"; EXPLICIT_INSTANCE=1; shift 2 ;;
-        -b|--backend|--server)
-            [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; exit 2; }
-            PRESELECT_SERVER="$2"; shift 2 ;;
-        --x11) PRESELECT_SERVER="x11"; shift ;;
-        --vnc) PRESELECT_SERVER="vnc"; shift ;;
-        --desktop) DESKTOP_ONLY=1; shift ;;
-        --restart) RESTART_SESSION=1; shift ;;
-        --scratch) SCRATCH_MODE="home"; shift ;;
-        --scratch=*) SCRATCH_MODE="${1#*=}"; shift ;;
-        --fast) SCRATCH_FAST=1; shift ;;
-        --keep) SCRATCH_KEEP=1; shift ;;
-        --no-notice) NO_NOTICE=1; shift ;;
-        -h|--help) usage; exit 0 ;;
-        *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
-    esac
-done
-if [ -n "$PRESELECT_SERVER" ]; then
-    case "$PRESELECT_SERVER" in
-        x11|vnc) ;;
-        *) echo "Backend must be x11 or vnc." >&2; exit 2 ;;
-    esac
-fi
-case "$SCRATCH_MODE" in
-    ''|home|system) ;;
-    fast) echo "Use --scratch=system --fast for fast scratch mode." >&2; exit 2 ;;
-    *) echo "Unknown scratch mode: $SCRATCH_MODE (use --scratch or --scratch=system)." >&2; exit 2 ;;
-esac
-if [ "$SCRATCH_FAST" = "1" ] && [ "$SCRATCH_MODE" != "system" ]; then
-    echo "--fast requires --scratch=system." >&2
-    exit 2
-fi
-if [ "$SCRATCH_KEEP" = "1" ] && [ -z "$SCRATCH_MODE" ]; then
-    echo "--keep requires --scratch or --scratch=system." >&2
-    exit 2
-fi
-
-# One-time-change notice, shown on interactive classic runs. It goes to
-# stderr so scripts that parse start-linux output are unaffected.
-NOTICE_FILE="$HOME/.config/linux-for-android/preferences.conf"
-START_NOTICE=1
-if [ -r "$NOTICE_FILE" ]; then
-    # shellcheck source=/dev/null
-    . "$NOTICE_FILE" 2>/dev/null || true
-fi
-if [ "$DESKTOP_ONLY" != "1" ] && [ "$NO_NOTICE" != "1" ] && \
-   [ "${LFA_NO_NOTICE:-0}" != "1" ] && [ "${START_NOTICE:-1}" != "0" ] && \
-   [ -t 0 ] && [ -t 1 ]; then
-    printf '%s\n' "" >&2
-    printf '  [i] start-linux opens the start menu.\n' >&2
-    printf '\n' >&2
-    printf '      For daily use:\n' >&2
-    printf '        linux              start the desktop\n' >&2
-    printf '        lfa shell          open a terminal\n' >&2
-    printf '        lfa menu           open the full manager menu\n' >&2
-    printf '        lfa help           list all commands\n' >&2
-    printf '\n' >&2
-    printf '      Disable this notice: lfa notice off\n' >&2
-    printf '\n' >&2
-fi
-
-# Prefer the last instance for the one-command desktop shortcut.
-LAST_INSTANCE_FILE="$HOME/.config/linux-for-android/last-instance"
-if [ -z "$PRESELECT_INSTANCE" ] && [ -r "$LAST_INSTANCE_FILE" ]; then
-    PRESELECT_INSTANCE="$(cat "$LAST_INSTANCE_FILE" 2>/dev/null || true)"
-fi
-
-mapfile -t DISTROS < <(lfa_instances)
-if [ -n "$PRESELECT_INSTANCE" ]; then
-    _ok=0
-    for _d in "${DISTROS[@]}"; do [ "$_d" = "$PRESELECT_INSTANCE" ] && _ok=1; done
-    if [ "$_ok" != "1" ]; then
-        if [ "$EXPLICIT_INSTANCE" = "1" ]; then
-            echo "No installed distribution named '$PRESELECT_INSTANCE'." >&2
-            exit 1
-        fi
-        PRESELECT_INSTANCE=""
-    fi
-fi
-if [ ${#DISTROS[@]} -eq 0 ]; then
-    echo "No distributions installed. Please run install_linux.sh first."
-    exit 1
-elif [ -n "$PRESELECT_INSTANCE" ]; then
-    DISTRO="$PRESELECT_INSTANCE"
-elif [ ${#DISTROS[@]} -eq 1 ]; then
-    DISTRO=${DISTROS[0]}
-else
-    echo "Multiple distributions found. Please choose one to start:"
-    for i in "${!DISTROS[@]}"; do
-        echo "$((i+1))) ${DISTROS[$i]}"
+    local _stale _boot _tmp
+    for _stale in start-linux stop-linux terminal-linux linux switch-linux autostart-linux; do
+        rm -f "$PREFIX/bin/$_stale" 2>/dev/null || true
     done
-    read -p "Select a distro [1-${#DISTROS[@]}]: " choice
-    if [[ ! "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "${#DISTROS[@]}" ]; then
-        echo "Invalid selection."
-        exit 1
-    fi
-    idx=$((choice-1))
-    DISTRO=${DISTROS[$idx]}
-fi
-
-mkdir -p "$(dirname "$LAST_INSTANCE_FILE")" 2>/dev/null || true
-printf '%s\n' "$DISTRO" > "$LAST_INSTANCE_FILE" 2>/dev/null || true
-
-CONF_FILE="$(lfa_conf "$DISTRO")"
-INSTANCE_NAME="$DISTRO"
-if [ -f "$CONF_FILE" ]; then
-    source "$CONF_FILE"
-else
-    DE="none"
-    SERVER="none"
-fi
-# The conf stores the BASE distro name in $DISTRO; restore the instance
-# (directory) name or every login targets a non-installed alias.
-DISTRO="$INSTANCE_NAME"
-X11_USER="${USER_NAME:-${LINUX_USER:-user}}"
-
-# Per-instance runtime slot. The first instance keeps :1, 5901, 4713 and
-# 2201; other instances get their own display, ports and runtime dirs.
-if declare -F lfa_slots_load_default >/dev/null 2>&1; then
-    lfa_slots_load_default "$DISTRO" 2>/dev/null || true
-else
-    LFA_SLOT_DISPLAY=":1"
-    LFA_SLOT_DISPLAY_NUM=1
-    LFA_SLOT_VNC_PORT=5901
-    LFA_SLOT_PULSE_PORT=4713
-    LFA_SLOT_SSH_PORT=2201
-    LFA_SLOT_PULSE_SERVER="127.0.0.1"
-    LFA_SLOT_XDG_RUNTIME_DIR="/tmp/xdg-$X11_USER-$DISTRO"
-    LFA_SLOT_PULSE_RUNTIME_PATH="$PREFIX/tmp/lfa-pulse-$DISTRO"
-fi
-_slot_display="$LFA_SLOT_DISPLAY"
-_slot_dnum="$LFA_SLOT_DISPLAY_NUM"
-_slot_vncport="$LFA_SLOT_VNC_PORT"
-_slot_pulse_server="$LFA_SLOT_PULSE_SERVER"
-_slot_xdg="$LFA_SLOT_XDG_RUNTIME_DIR"
-
-# Old proot (frozen Android 5 repos) has no --sysvipc, but proot-distro
-# login passes it by default -> opt out when the combination requires it.
-NO_SYSVIPC=""
-if ! proot --help 2>&1 | grep -q "sysvipc"; then
-    if [ -f "$PREFIX/bin/proot-distro" ] && grep -q "no-sysvipc" "$PREFIX/bin/proot-distro" 2>/dev/null; then
-        NO_SYSVIPC="--no-sysvipc"
-    fi
-fi
-
-# USB auto mode: `lfa usb enable` is enough. When it is on, lfa-usb-auto
-# prepares the device view and re-runs this launcher with the bindings
-# exported; without a device it just runs the launcher.
-if [ "${LFA_USB_AUTO_DONE:-}" != "1" ] && [ -x "$PREFIX/bin/lfa-usb-auto" ]; then
-    exec "$PREFIX/bin/lfa-usb-auto" -- "$0" "${LFA_ORIG_ARGS[@]}"
-fi
-USB_BIND=()
-SCRATCH_BIND=()
-[ -n "${LFA_USB_BIND:-}" ] && USB_BIND+=(--bind "$LFA_USB_BIND")
-if [ -n "${LFA_USB_DEVBIND:-}" ]; then
-    _ub_ifs="$IFS"; IFS=';'
-    for _ub in $LFA_USB_DEVBIND; do [ -n "$_ub" ] && USB_BIND+=(--bind "$_ub"); done
-    IFS="$_ub_ifs"; unset _ub_ifs _ub
-fi
-if [ -z "$SCRATCH_MODE" ] && declare -F lfa_storage_args >/dev/null 2>&1; then
-    _storage_args=()
-    mapfile -t _storage_args < <(lfa_storage_args "$DISTRO")
-    [ "${#_storage_args[@]}" -gt 0 ] && USB_BIND+=("${_storage_args[@]}")
-    unset _storage_args
-fi
-# Cross-distro files, when the user ran `lfa share on`. Nothing is mounted
-# until then; the module is silent when sharing is off.
-if [ -f "$PREFIX/bin/lfa-share.sh" ]; then
-    . "$PREFIX/bin/lfa-share.sh"
-    _share_args=()
-    mapfile -t _share_args < <(lfa_share_args "$DISTRO")
-    [ "${#_share_args[@]}" -gt 0 ] && USB_BIND+=("${_share_args[@]}")
-    unset _share_args
-fi
-USB_WRAP=""
-if [ -n "${LFA_USB_PRELOAD:-}" ] && [ -n "${LFA_USB_MAP:-}" ]; then
-    USB_WRAP="export LD_PRELOAD=$LFA_USB_PRELOAD; export LFA_USB_MAP=$LFA_USB_MAP; "
-fi
-
-# /proc bridge: static binds plus an env wrapper after the `--` separator.
-# proot-distro v5 drops LD_PRELOAD from -e, so the wrapper is set on the
-# guest command itself.
-BRIDGE_BIND=()
-BRIDGE_ENV=()
-if [ -f "$PREFIX/bin/lfa-bridge.sh" ]; then
-    . "$PREFIX/bin/lfa-bridge.sh"
-    while IFS= read -r _bf; do [ -n "$_bf" ] && BRIDGE_BIND+=("$_bf"); done \
-        < <(lfa_bridge_flags "$INSTANCE_NAME" "$(lfa_rootfs "$INSTANCE_NAME")")
-    _brf="$(lfa_rootfs "$INSTANCE_NAME")"
-    if [ -f "$_brf$LFA_BRIDGE_PRELOAD_GUEST" ]; then
-        BRIDGE_ENV=(env "LD_PRELOAD=$LFA_BRIDGE_PRELOAD_GUEST" \
-            "LFA_BRIDGE_ENABLE=1" \
-            "LFA_BRIDGE_DIR=/tmp/lfa-bridge/$INSTANCE_NAME" \
-            "LFA_BRIDGE_ROOTFS=$_brf" \
-            "LFA_BRIDGE_INSTANCE=$INSTANCE_NAME")
-    fi
-    unset _brf
-fi
-
-SHIELD_BIND=()
-if [ -f "$PREFIX/bin/lfa-shield.sh" ]; then
-    . "$PREFIX/bin/lfa-shield.sh"
-    while IFS= read -r _sf; do [ -n "$_sf" ] && SHIELD_BIND+=("$_sf"); done \
-        < <(lfa_shield_flags "$INSTANCE_NAME" "$(lfa_rootfs "$INSTANCE_NAME")")
-fi
-
-pd_login() {
-    local -a _args=("$@") _out=() _seen=0 _added=0 _a
-    for _a in "${_args[@]}"; do
-        if [ "$_seen" = "1" ]; then
-            if [ "$_added" = "0" ] && [ ${#BRIDGE_ENV[@]} -gt 0 ]; then
-                _out+=("${BRIDGE_ENV[@]}")
-                _added=1
-            fi
-            _out+=("$_a")
-        else
-            _out+=("$_a")
-            [ "$_a" = "--" ] && _seen=1
-        fi
-    done
-    proot-distro login "${SCRATCH_BIND[@]}" "${BRIDGE_BIND[@]}" "${USB_BIND[@]}" "${SHIELD_BIND[@]}" "${_out[@]}"
-}
-
-# Start-menu actions that are not a login: stop the running desktop, or hand
-# over to the full manager menu (install, update, backup, repair).
-stop_menu_session() {
-    if [ -x "$PREFIX/bin/stop-linux" ]; then
-        "$PREFIX/bin/stop-linux" -i "$DISTRO"
-    else
-        echo "stop-linux is missing; re-run install_linux.sh." >&2
-    fi
-    exit 0
-}
-open_manager_menu() {
-    if [ -x "$PREFIX/bin/lfa" ]; then
-        exec "$PREFIX/bin/lfa" menu
-    elif [ -f "$PREFIX/lib/linux-for-android/install_linux.sh" ]; then
-        exec bash "$PREFIX/lib/linux-for-android/install_linux.sh" --menu
-    else
-        echo "Manager runtime is missing; re-run install_linux.sh." >&2
-        exit 1
-    fi
-}
-
-# GUI installs can boot the full desktop or drop straight to a shell.
-# CLI-only installs go directly to a root terminal.
-LAST_SERVER_FILE="$HOME/.config/linux-for-android/last-server-$INSTANCE_NAME"
-LAST_SERVER=""
-if [ -r "$LAST_SERVER_FILE" ]; then
-    LAST_SERVER="$(cat "$LAST_SERVER_FILE" 2>/dev/null || true)"
-fi
-case "$LAST_SERVER" in x11|vnc) ;; *) LAST_SERVER="" ;; esac
-SERVER_MODE="$SERVER"
-
-MODE="desktop"
-if [ "$DESKTOP_ONLY" = "1" ]; then
-    if [ -n "$PRESELECT_SERVER" ]; then
-        case "$SERVER:$PRESELECT_SERVER" in
-            both:x11|x11:x11|both:vnc|vnc:vnc) SERVER="$PRESELECT_SERVER" ;;
-            *)
-                echo "Requested backend '$PRESELECT_SERVER' is not installed for $INSTANCE_NAME." >&2
-                exit 1
-                ;;
-        esac
-    elif [ "$SERVER" = "both" ]; then
-        if [ -n "$LAST_SERVER" ]; then
-            SERVER="$LAST_SERVER"
-        elif [ -t 0 ]; then
-            echo ""
-            echo "Desktop available: $DE via Termux:X11 or VNC."
-            echo "1) Full desktop with Termux:X11"
-            echo "2) Full desktop with VNC"
-            read -p "Select [1-2]: " MODE_CHOICE
-            case "$MODE_CHOICE" in
-                1) SERVER="x11" ;;
-                2) SERVER="vnc" ;;
-                *) echo "Invalid selection." >&2; exit 1 ;;
-            esac
-        else
-            echo "Both backends are installed but no default is remembered." >&2
-            echo "Run: linux --x11   or   linux --vnc" >&2
-            exit 1
-        fi
-    elif [ "$SERVER" != "x11" ] && [ "$SERVER" != "vnc" ]; then
-        echo "No desktop is installed for $INSTANCE_NAME." >&2
-        exit 1
-    fi
-else
-MODE="desktop"
-if [ -n "$PRESELECT_SERVER" ]; then
-    case "$SERVER:$PRESELECT_SERVER" in
-        both:x11|x11:x11|both:vnc|vnc:vnc) SERVER="$PRESELECT_SERVER" ;;
-        *)
-            echo "Requested backend '$PRESELECT_SERVER' is not installed for $INSTANCE_NAME."
-            exit 1
-            ;;
-    esac
-elif [ "$SERVER" = "both" ]; then
-    echo ""
-    echo "Desktop available: $DE via Termux:X11 or VNC."
-    echo "1) Full desktop with Termux:X11"
-    echo "2) Full desktop with VNC"
-    echo "3) Root terminal only (no display/audio servers)"
-    echo "4) User terminal only (no display/audio servers)"
-    echo "5) Stop the running desktop"
-    echo "6) Manager menu (install, update, backup)"
-    echo "7) Quit"
-    if [ -n "$LAST_SERVER" ]; then
-        if [ "$LAST_SERVER" = "x11" ]; then
-            _last_choice="1"
-            _last_label="Termux:X11"
-        else
-            _last_choice="2"
-            _last_label="VNC"
-        fi
-        read -p "Select [1-7] (default: $_last_label): " MODE_CHOICE
-        [ -z "$MODE_CHOICE" ] && MODE_CHOICE="$_last_choice"
-    else
-        read -p "Select [1-7]: " MODE_CHOICE
-    fi
-    case "$MODE_CHOICE" in
-        1) SERVER="x11" ;;
-        2) SERVER="vnc" ;;
-        3) MODE="root" ;;
-        4) MODE="user" ;;
-        5) stop_menu_session ;;
-        6) open_manager_menu ;;
-        7|q|Q|quit|exit) exit 0 ;;
-        *)
-            echo "Invalid selection."
-            exit 1
-            ;;
-    esac
-elif [ "$SERVER" == "x11" ] || [ "$SERVER" == "vnc" ]; then
-    echo ""
-    echo "Desktop available: $DE via $SERVER."
-    echo "1) Start full desktop (default)"
-    echo "2) Root terminal only (no display/audio servers)"
-    echo "3) User terminal only (no display/audio servers)"
-    echo "4) Stop the running desktop"
-    echo "5) Manager menu (install, update, backup)"
-    echo "6) Quit"
-    read -p "Select [1-6]: " MODE_CHOICE
-    case "$MODE_CHOICE" in
-        ""|1) ;;
-        2) MODE="root" ;;
-        3) MODE="user" ;;
-        4) stop_menu_session ;;
-        5) open_manager_menu ;;
-        6|q|Q|quit|exit) exit 0 ;;
-        *)
-            echo "Invalid selection."
-            exit 1
-            ;;
-    esac
-else
-    echo ""
-    echo "No desktop installed (CLI only)."
-    echo "1) Root terminal (default, admin)"
-    echo "2) User terminal ('$X11_USER' account)"
-    echo "3) Manager menu (install, update, backup)"
-    echo "4) Quit"
-    read -p "Select [1-4]: " MODE_CHOICE
-    case "$MODE_CHOICE" in
-        ""|1) MODE="root" ;;
-        2) MODE="user" ;;
-        3) open_manager_menu ;;
-        4|q|Q|quit|exit) exit 0 ;;
-        *)
-            echo "Invalid selection."
-            exit 1
-            ;;
-    esac
-fi
-
-fi
-
-if [ "$SERVER_MODE" = "both" ] && [ "$MODE" == "desktop" ]; then
-    mkdir -p "$(dirname "$LAST_SERVER_FILE")" 2>/dev/null || true
-    printf '%s\n' "$SERVER" > "$LAST_SERVER_FILE" 2>/dev/null || true
-fi
-
-# One advisory notice per run when starting a desktop on Android < 8.
-if [ "$MODE" = "desktop" ] && [ "${LFA_OLD_ANDROID_WARNED:-0}" != "1" ]; then
-    _lfa_sdk="$(getprop ro.build.version.sdk 2>/dev/null | tr -cd '0-9')"
-    if [ -n "$_lfa_sdk" ] && [ "$_lfa_sdk" -gt 0 ] && [ "$_lfa_sdk" -lt 26 ]; then
-        LFA_OLD_ANDROID_WARNED=1
-        export LFA_OLD_ANDROID_WARNED
-        if [ "$SERVER" = "x11" ] || [ "$SERVER" = "both" ]; then
-            echo "[!] Older Android detected (SDK $_lfa_sdk): Termux:X11 needs Android 8+ and may fail." >&2
-            echo "    Trying it as configured. Recommended here: VNC." >&2
-            echo "    Switch with: lfa switch vnc -i $DISTRO" >&2
-        else
-            echo "[!] Older Android detected (SDK $_lfa_sdk): recommended here is VNC with software rendering." >&2
-            echo "    You can try Termux:X11/Both or VirGL, but they may fail on this device." >&2
-        fi
-    fi
-fi
-
-LOGIN_INSTANCE="$DISTRO"
-LOGIN_ROOTFS="$(lfa_rootfs "$DISTRO")"
-if [ -n "$SCRATCH_MODE" ]; then
-    if ! declare -F lfa_scratch_prepare >/dev/null 2>&1; then
-        echo "Scratch helper is missing; re-run the installer or lfa fix." >&2
-        exit 1
-    fi
-    if declare -F lfa_scratch_active_for_instance >/dev/null 2>&1 && \
-       lfa_scratch_active_for_instance "$DISTRO"; then
-        if [ "$RESTART_SESSION" = "1" ]; then
-            lfa_scratch_stop_instance "$DISTRO" || true
-        else
-            echo "A scratch session for $DISTRO is already running."
-            echo "  stop it: stop-linux -i $DISTRO"
-            echo "  clean:   lfa scratch clean --force"
-            exit 0
-        fi
-    fi
-    _scratch_user="$X11_USER"
-    [ "$MODE" = "root" ] && _scratch_user="root"
-    _scratch_mode="$SCRATCH_MODE"
-    [ "$SCRATCH_FAST" = "1" ] && _scratch_mode="fast"
-    if ! lfa_scratch_prepare "$DISTRO" "$_scratch_user" "$_scratch_mode" "$SCRATCH_KEEP"; then
-        exit 1
-    fi
-    LOGIN_INSTANCE="$LFA_SCRATCH_LOGIN_INSTANCE"
-    LOGIN_ROOTFS="$LFA_SCRATCH_ROOTFS"
-    SCRATCH_BIND=("${LFA_SCRATCH_BIND[@]}")
-    LFA_SCRATCH_OWNER="shell"
-    trap 'lfa_scratch_shell_exit' EXIT INT TERM HUP
-fi
-
-if [ "$MODE" == "root" ]; then
-    pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --shared-tmp -- /bin/bash -l
-    exit 0
-elif [ "$MODE" == "user" ]; then
-    pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- /bin/bash -l
-    exit 0
-fi
-
-# Never start a second session on display :1. Two xfce4-session processes
-# fight for the window manager, and the desktop that loses leaves only the
-# root cross cursor. Replace a broken session with --restart.
-if lfa_instance_session_running "$DISTRO"; then
-    if [ "$RESTART_SESSION" = "1" ]; then
-        echo "Restarting the desktop for $DISTRO..."
-        "$PREFIX/bin/stop-linux" -i "$DISTRO" >/dev/null 2>&1 || true
-    else
-        echo "A desktop for $DISTRO is already running on display $_slot_display."
-        echo "  stop it:    stop-linux -i $DISTRO"
-        echo "  restart it: linux -i $DISTRO --restart"
-        exit 0
-    fi
-fi
-
-echo "Starting PulseAudio..."
-if command -v pulseaudio >/dev/null 2>&1; then
-    if ! declare -F lfa_slots_pulse_start >/dev/null 2>&1 || ! lfa_slots_pulse_start "$DISTRO"; then
-        echo "[!] PulseAudio not available on this device, continuing without audio."
-    fi
-else
-    echo "[!] pulseaudio not installed, skipping audio (legacy device OK)."
-fi
-if [ -z "$SCRATCH_MODE" ] && declare -F lfa_slots_ssh_autostart >/dev/null 2>&1; then
-    lfa_slots_ssh_autostart "$DISTRO" >/dev/null 2>&1 || true
-fi
-
-echo "Starting VirGL Server..."
-VIRGL_ENV=""
-if command -v virgl_test_server_android >/dev/null 2>&1 && [ "${NEED_VIRGL:-1}" = "1" ]; then
-    nohup virgl_test_server_android >/dev/null 2>&1 &
-    VIRGL_ENV="export GALLIUM_DRIVER=virpipe; export MESA_GL_VERSION_OVERRIDE=4.0;"
-elif [ "${NEED_VIRGL:-1}" != "1" ]; then
-    echo "[*] Hardware acceleration disabled by setup choice."
-else
-    echo "[!] virgl_test_server_android not found, continuing with software rendering."
-fi
-
-if [ "$SERVER" == "x11" ]; then
-    # Termux:X11 needs Android 8 (SDK 26), but an explicit config is
-    # still attempted after the warning above. If the packages cannot be
-    # installed, report the failure and point back to VNC.
-    # An install that chose VNC never pulled the X11 packages. Switching the
-    # distro to X11 later (re-install / menu 12) used to dead-end here.
-    if ! command -v termux-x11 >/dev/null 2>&1; then
-        _x11log="$PREFIX/tmp/lfa-x11-install.log"
-        echo "Termux:X11 is not installed yet - installing it now..."
-        echo "  (log: $_x11log)"
-        { pkg install -y x11-repo && pkg install -y termux-x11-nightly; } \
-            >> "$_x11log" 2>&1 || true
-    fi
-    if ! command -v termux-x11 >/dev/null 2>&1; then
-        echo "ERROR: Termux:X11 could not be installed."
-        echo "Read the log:  tail -n 20 \"$PREFIX/tmp/lfa-x11-install.log\""
-        echo "Common cause: the Termux mirror is mid-sync. Retry with:"
-        echo "  pkg update && pkg install x11-repo && pkg install termux-x11-nightly"
-        echo "or switch this distro to VNC: lfa switch vnc -i $DISTRO"
-        exit 1
-    fi
-    echo "Starting Termux:X11..."
-    # Every distro shares $PREFIX/tmp. A dead D-Bus or X socket left by a
-    # previous session makes the new desktop reuse a dead bus ("Unable to
-    # contact settings server"). Clear this user's per-session state first.
-    rm -rf "$PREFIX/tmp/xdg-$X11_USER-$DISTRO" "$PREFIX$_slot_xdg" "$PREFIX/tmp/xdg-$X11_USER" 2>/dev/null || true
-    rm -f "$PREFIX"/tmp/dbus-* 2>/dev/null || true
-    rm -rf "$(lfa_rootfs "$DISTRO")/home/$X11_USER/.dbus/session-bus" 2>/dev/null || true
-    # /tmp is shared with the guest. Pre-create the ICE socket directory as
-    # root-owned 1777; the unprivileged desktop user cannot create it.
-    mkdir -p "$PREFIX/tmp/.X11-unix" "$PREFIX/tmp/.ICE-unix" 2>/dev/null || true
-    chmod 1777 "$PREFIX/tmp/.X11-unix" "$PREFIX/tmp/.ICE-unix" 2>/dev/null || true
-    # A dead VNC server can leave /tmp/.X11-unix/X1 + /tmp/.X1-lock behind (all
-    # distros share /tmp). Termux:X11 then refuses to start and clients talk to
-    # a dead socket. Drop them only when no real X server holds display :1.
-    # A live VNC server on :1 is stopped: only one backend can own the display.
-    lfa_free_display_for x11 "$_slot_dnum"
-    nohup termux-x11 "$_slot_display" >/dev/null 2>&1 &
-    # Wait for the socket instead of guessing: slow devices need longer,
-    # fast ones should not be delayed.
-    for _i in $(seq 1 15); do
-        [ -S "$PREFIX/tmp/.X11-unix/X$_slot_dnum" ] && break
-        sleep 1
-    done
-    # XDG_RUNTIME_DIR is required by xfce4-session/dbus; without it the
-    # session dies instantly and Termux:X11 shows only the root 'X' cursor.
-    # Session output goes to ~/start-linux-session.log so failures are
-    # visible instead of hidden.
-    echo "Starting $DISTRO desktop as '$X11_USER' (session log: ~/start-linux-session.log)..."
-    if [ "$DE" == "xfce4" ]; then
-        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=$_slot_xdg; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=$_slot_pulse_server; export DISPLAY=$_slot_display; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- startxfce4 > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session startxfce4 > \$HOME/start-linux-session.log 2>&1; else startxfce4 > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
-    elif [ "$DE" == "lxde" ]; then
-        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=$_slot_xdg; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=$_slot_pulse_server; export DISPLAY=$_slot_display; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- startlxde > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session startlxde > \$HOME/start-linux-session.log 2>&1; else startlxde > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
-    elif [ "$DE" == "mate" ]; then
-        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=$_slot_xdg; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export LANG=\${LANG:-C.UTF-8}; export PULSE_SERVER=$_slot_pulse_server; export DISPLAY=$_slot_display; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- mate-session > \$HOME/start-linux-session.log 2>&1; elif command -v dbus-launch >/dev/null 2>&1; then dbus-launch --exit-with-session mate-session > \$HOME/start-linux-session.log 2>&1; else mate-session > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
-    elif [ "$DE" == "gnome" ]; then
-        # Experimental: gnome-session is skipped (no systemd/logind in proot);
-        # start-gnome-session runs lfa-set-wallpaper then `gnome-shell --x11`.
-        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix; export XDG_RUNTIME_DIR=$_slot_xdg; mkdir -p "\$XDG_RUNTIME_DIR"; chmod 700 "\$XDG_RUNTIME_DIR"; export PULSE_SERVER=$_slot_pulse_server; export DISPLAY=$_slot_display; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; $VIRGL_ENV if command -v dbus-run-session >/dev/null 2>&1; then dbus-run-session -- /usr/local/bin/start-gnome-session > \$HOME/start-linux-session.log 2>&1; else /usr/local/bin/start-gnome-session > \$HOME/start-linux-session.log 2>&1; fi" ) >/dev/null 2>&1 &
-    fi
-    SESSION_PID=$!
-    if [ -n "$SCRATCH_MODE" ] && [ -n "${SESSION_PID:-}" ]; then
-        lfa_scratch_detach_monitor "$SESSION_PID"
-    fi
-    echo "If the screen stays on the X cursor, the desktop failed to start:"
-    echo "  cat ~/start-linux-session.log   (inside the distro) for the reason."
-    (
-        lfa_virgl_watch "$DISTRO" x11 \
-            "$LOGIN_ROOTFS/home/$X11_USER/start-linux-session.log"
-    ) &
-elif [ "$SERVER" == "vnc" ]; then
-    echo "Starting VNC Server..."
-    if [ -z "$RESOLUTION" ]; then RESOLUTION="1280x720"; fi
-    VNC_PIDFILE="$PREFIX/tmp/lfa-vnc-$DISTRO.pid"
-    VNC_LOG="$PREFIX/tmp/lfa-vnc-$DISTRO.log"
-    if [ -f "$VNC_PIDFILE" ] && lfa_pid_matches "$(cat "$VNC_PIDFILE" 2>/dev/null)" "proot-distro" "proot"; then
-        echo "VNC server is already running on port $_slot_vncport."
-    else
-        # This instance's VNC port belongs to its display. If something else
-        # already serves it, starting here would "succeed" by connecting to
-        # that server and then claim a desktop this instance does not own.
-        if (exec 3<>/dev/tcp/127.0.0.1/"$_slot_vncport") 2>/dev/null; then
-            echo "ERROR: port $_slot_vncport is already used by another VNC server." >&2
-            echo "Stop the instance that owns it (lfa slots list, then lfa stop -i NAME)." >&2
-            exit 1
-        fi
-        # Free this slot's display from a live Termux:X11 session; VNC cannot share it.
-        lfa_free_display_for vnc "$_slot_dnum"
-        # proot-distro uses --kill-on-exit: a daemonised Xvnc dies as soon as
-        # the login command returns. Keep the login session alive in the
-        # background so the VNC server (and its desktop) persists.
-        VNC_SES="startxfce4"
-        [ "$DE" = "lxde" ] && VNC_SES="startlxde"
-        [ "$DE" = "mate" ] && VNC_SES="mate-session"
-        [ "$DE" = "gnome" ] && VNC_SES="/usr/local/bin/start-gnome-session"
-        ( pd_login $NO_SYSVIPC "$LOGIN_INSTANCE" --user "$X11_USER" --shared-tmp -- bash -c "${USB_WRAP}export PULSE_SERVER=$_slot_pulse_server; mkdir -p \$HOME/.vnc \$HOME/.config/tigervnc; echo geometry=$RESOLUTION > \$HOME/.vnc/config; echo geometry=$RESOLUTION > \$HOME/.config/tigervnc/config; if command -v vncserver >/dev/null 2>&1; then $VIRGL_ENV vncserver $_slot_display; rc=\$?; [ \$rc -eq 0 ] || exit \$rc; else $VIRGL_ENV Xvnc $_slot_display -geometry $RESOLUTION -depth 24 -rfbauth \$HOME/.config/tigervnc/passwd -SecurityTypes VncAuth > \$HOME/.vnc-xvnc.log 2>&1 & sleep 2; export XCURSOR_THEME=Adwaita; export XCURSOR_SIZE=24; DISPLAY=$_slot_display dbus-run-session -- $VNC_SES > \$HOME/start-linux-session.log 2>&1; fi; exec sleep 2147483647" > "$VNC_LOG" 2>&1 ) >/dev/null 2>&1 &
-        SESSION_PID=$!
-        echo $! > "$VNC_PIDFILE"
-        printf 'Waiting for VNC on port %s' "$_slot_vncport"
-        for _i in $(seq 1 20); do
-            if (exec 3<>/dev/tcp/127.0.0.1/"$_slot_vncport") 2>/dev/null; then
-                echo " - ready."
-                break
-            fi
-            printf '.'
-            sleep 1
-        done
-        if (exec 3<>/dev/tcp/127.0.0.1/"$_slot_vncport") 2>/dev/null; then
-            echo "VNC server started on port $_slot_vncport (log: $VNC_LOG)."
-            if [ -n "$SCRATCH_MODE" ] && [ -n "${SESSION_PID:-}" ]; then
-                lfa_scratch_detach_monitor "$SESSION_PID"
-            fi
-            (
-                lfa_virgl_watch "$DISTRO" vnc "$VNC_LOG" \
-                    "$LOGIN_ROOTFS/home/$VNC_USER"/.vnc/*.log
-            ) &
-        else
-            echo " (not listening)"
-            echo "ERROR: VNC server did not start. Read $VNC_LOG" >&2
-            exit 1
-        fi
-    fi
-fi
-
-# Apply the saved lfa display profile once the X/VNC display is up.
-if [ -z "$SCRATCH_MODE" ] && [ -f "$PREFIX/bin/lfa-display.sh" ] && [ -r "$HOME/.config/linux-for-android/display/$DISTRO.conf" ]; then
-    (
-        . "$PREFIX/bin/lfa-display.sh"
-        lfa_display_startup_hook "$DISTRO"
-    ) >/dev/null 2>&1 &
-fi
-EOF
-    chmod +x $PREFIX/bin/start-linux
-    sed -i "s/__LUSER__/$LINUX_USER/g" "$PREFIX/bin/start-linux"
-    
-    cat << 'EOF' > $PREFIX/bin/stop-linux
-#!/bin/bash
-if [ -f "$PREFIX/bin/lfa-lib.sh" ]; then
-    . "$PREFIX/bin/lfa-lib.sh"
-else
-    lfa_instances() { ls -1 "$PREFIX/var/lib/proot-distro/installed-rootfs" 2>/dev/null; }
-    lfa_rootfs() { echo "$PREFIX/var/lib/proot-distro/installed-rootfs/$1"; }
-    lfa_conf() { echo "$(lfa_rootfs "$1")/etc/termux-linux-manager.conf"; }
-    lfa_clear_stale_display() { local _d="${1:-1}"; local _p=999999; [ -f "$PREFIX/tmp/.X${_d}-lock" ] && _p=$(tr -dc '0-9' < "$PREFIX/tmp/.X${_d}-lock" 2>/dev/null); [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && return 0; rm -f "$PREFIX/tmp/.X11-unix/X${_d}" "$PREFIX/tmp/.X${_d}-lock" 2>/dev/null; }; lfa_clear_stale_x1() { lfa_clear_stale_display "${1:-1}"; }
-fi
-if [ -f "$PREFIX/bin/lfa-scratch.sh" ]; then
-    . "$PREFIX/bin/lfa-scratch.sh"
-fi
-if [ -f "$PREFIX/bin/lfa-slots.sh" ]; then
-    . "$PREFIX/bin/lfa-slots.sh"
-fi
-if [ -f "$PREFIX/bin/lfa-audio.sh" ]; then
-    . "$PREFIX/bin/lfa-audio.sh"
-fi
-if [ -f "$PREFIX/bin/lfa-bridge.sh" ]; then
-    . "$PREFIX/bin/lfa-bridge.sh"
-fi
-if [ -f "$PREFIX/bin/lfa-shield.sh" ]; then
-    . "$PREFIX/bin/lfa-shield.sh"
-fi
-EXPLICIT_INSTANCE=0
-PRESELECT_INSTANCE=""
-STOP_ALL=0
-while [ $# -gt 0 ]; do
-    case "$1" in
-        -i|--instance)
-            [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; exit 2; }
-            PRESELECT_INSTANCE="$2"; EXPLICIT_INSTANCE=1; shift 2 ;;
-        --all) STOP_ALL=1; shift ;;
-        -h|--help) echo "Usage: stop-linux [-i NAME|--all]"; exit 0 ;;
-        *) echo "Unknown option: $1" >&2; exit 2 ;;
-    esac
-done
-if [ "$STOP_ALL" = "1" ]; then
-    while IFS= read -r _si; do
-        [ -n "$_si" ] && "$0" -i "$_si" >/dev/null 2>&1 || true
-    done < <(lfa_instances)
-    echo "All desktop sessions stopped."
-    exit 0
-fi
-if [ -z "$PRESELECT_INSTANCE" ] && [ -r "$HOME/.config/linux-for-android/last-instance" ]; then
-    PRESELECT_INSTANCE="$(cat "$HOME/.config/linux-for-android/last-instance" 2>/dev/null || true)"
-fi
-mapfile -t DISTROS < <(lfa_instances)
-if [ -n "$PRESELECT_INSTANCE" ]; then
-    _ok=0
-    for _d in "${DISTROS[@]}"; do [ "$_d" = "$PRESELECT_INSTANCE" ] && _ok=1; done
-    if [ "$_ok" != "1" ]; then
-        if [ "$EXPLICIT_INSTANCE" = "1" ]; then
-            echo "No installed distribution named '$PRESELECT_INSTANCE'." >&2
-            exit 1
-        fi
-        PRESELECT_INSTANCE=""
-    fi
-fi
-if [ ${#DISTROS[@]} -eq 0 ]; then
-    echo "No distributions installed."
-    exit 1
-elif [ -n "$PRESELECT_INSTANCE" ]; then
-    DISTRO="$PRESELECT_INSTANCE"
-elif [ ${#DISTROS[@]} -eq 1 ]; then
-    DISTRO=${DISTROS[0]}
-else
-    echo "Multiple distributions found. Which one do you want to stop?"
-    for i in "${!DISTROS[@]}"; do
-        echo "$((i+1))) ${DISTROS[$i]}"
-    done
-    read -p "Select a distro [1-${#DISTROS[@]}]: " choice
-    if [[ ! "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "${#DISTROS[@]}" ]; then
-        echo "Invalid selection."
-        exit 1
-    fi
-    idx=$((choice-1))
-    DISTRO=${DISTROS[$idx]}
-fi
-
-CONF_FILE="$(lfa_conf "$DISTRO")"
-INSTANCE_NAME="$DISTRO"
-if [ -f "$CONF_FILE" ]; then
-    source "$CONF_FILE"
-else
-    SERVER="none"
-fi
-DISTRO="$INSTANCE_NAME"
-VNC_USER="${USER_NAME:-${LINUX_USER:-user}}"
-
-# Per-instance runtime slot (same allocation as start-linux).
-if declare -F lfa_slots_load_default >/dev/null 2>&1; then
-    lfa_slots_load_default "$DISTRO" 2>/dev/null || true
-else
-    LFA_SLOT_DISPLAY=":1"
-    LFA_SLOT_DISPLAY_NUM=1
-    LFA_SLOT_VNC_PORT=5901
-    LFA_SLOT_PULSE_PORT=4713
-    LFA_SLOT_SSH_PORT=2201
-    LFA_SLOT_PULSE_SERVER="127.0.0.1"
-    LFA_SLOT_XDG_RUNTIME_DIR="/tmp/xdg-$VNC_USER-$DISTRO"
-    LFA_SLOT_PULSE_RUNTIME_PATH="$PREFIX/tmp/lfa-pulse-$DISTRO"
-fi
-_slot_display="$LFA_SLOT_DISPLAY"
-_slot_dnum="$LFA_SLOT_DISPLAY_NUM"
-_slot_vncport="$LFA_SLOT_VNC_PORT"
-
-NO_SYSVIPC=""
-if ! proot --help 2>&1 | grep -q "sysvipc"; then
-    if [ -f "$PREFIX/bin/proot-distro" ] && grep -q "no-sysvipc" "$PREFIX/bin/proot-distro" 2>/dev/null; then
-        NO_SYSVIPC="--no-sysvipc"
-    fi
-fi
-
-echo "Stopping PulseAudio..."
-if command -v pulseaudio >/dev/null 2>&1; then
-    if declare -F lfa_slots_pulse_stop >/dev/null 2>&1; then
-        lfa_slots_pulse_stop "$DISTRO" >/dev/null 2>&1 || true
-    else
-        pulseaudio -k 2>/dev/null || true
-    fi
-fi
-if declare -F lfa_slots_ssh_stop >/dev/null 2>&1; then
-    lfa_slots_ssh_stop "$DISTRO" >/dev/null 2>&1 || true
-fi
-
-echo "Stopping VirGL Server..."
-if command -v virgl_test_server_android >/dev/null 2>&1; then
-    pkill -f "^virgl_test_server" 2>/dev/null || true
-fi
-
-if [ "$SERVER" = "x11" ] || [ "$SERVER" = "both" ]; then
-    echo "Stopping Termux:X11..."
-    # Match the display owned by this session, not every Termux:X11 the
-    # user may have started (this script manages display :1 only).
-    for _p in $(pgrep -f "^termux-x11 .* $_slot_display( |\$)" 2>/dev/null); do
-        kill "$_p" 2>/dev/null || true
-    done
-    # The guest desktop is its own proot process. Killing the X server alone
-    # leaves xfce4-session behind; the next start then has two session
-    # managers on :1, no window manager, and only the root cross cursor.
-    # Match /proc/<pid>/cwd so an orphaned session (its proot wrapper died
-    # with the terminal) is still found and stopped.
-    lfa_kill_guest_session() {
-        local _pid _cmd _cwd _round _dir
-        for _round in 1 2 3; do
-            for _dir in /proc/[0-9]*; do
-                _pid=${_dir#/proc/}
-                [ -r "$_dir/cmdline" ] || continue
-                _cmd="$(tr '\0' ' ' < "$_dir/cmdline" 2>/dev/null)" || continue
-                case "$_cmd" in
-                    *xfce4-session*|*xfwm4*|*xfdesktop*|*xfce4-panel*|*xfce4-power-manager*|*xfsettingsd*|*tumblerd*|*light-locker*|*startxfce4*|*startlxde*|*mate-session*|*start-gnome-session*|*gpg-agent*|*gpg-connect-agent*|*gnome-keyring*) ;;
-                    *) continue ;;
-                esac
-                _cwd="$(readlink "$_dir/cwd" 2>/dev/null)"
-                case "$_cwd" in
-                    "$PREFIX/var/lib/proot-distro/containers/$DISTRO"/*|"$PREFIX/var/lib/proot-distro/installed-rootfs/$DISTRO"/*) ;;
-                    *) continue ;;
-                esac
-                if [ "$_round" = "1" ]; then
-                    kill "$_pid" 2>/dev/null || true
-                else
-                    kill -9 "$_pid" 2>/dev/null || true
-                fi
-            done
-            [ "$_round" = "1" ] && sleep 2
-        done
+    # Older releases wrote boot hooks that called start-linux. Rewrite them
+    # to the lfa command so autostart keeps working after the upgrade.
+    _boot="$HOME/.termux/boot/start-linux-services.sh"
+    if [ -f "$_boot" ] && grep -qF "start-linux" "$_boot" 2>/dev/null; then
+        _tmp="$_boot.tmp.$$"
+        awk -v rnew="\"$PREFIX/bin/lfa\" start --desktop" \
+            -v r1="\"$PREFIX/bin/start-linux\"" -v r2="$PREFIX/bin/start-linux" \
+            -v r3="\"\$PREFIX/bin/start-linux\"" -v r4="\$PREFIX/bin/start-linux" '
+function litrep(s, old, new,    i, out) {
+    out = ""
+    while ((i = index(s, old)) > 0) {
+        out = out substr(s, 1, i - 1) new
+        s = substr(s, i + length(old))
     }
-    lfa_kill_guest_session
-fi
-if [ "$SERVER" = "vnc" ] || [ "$SERVER" = "both" ]; then
-    echo "Stopping VNC Server..."
-    # Ask the guest to stop its own server first. Killing the proot wrapper
-    # before this leaves vncserver's perl parent alive with a defunct Xvnc
-    # child, and it can no longer find its PID file.
-    # shellcheck disable=SC2046  # lfa_shield_flags is a word list
-    proot-distro login $NO_SYSVIPC $(lfa_shield_flags "$DISTRO" 2>/dev/null || true) $DISTRO --user "$VNC_USER" --shared-tmp -- bash -c "vncserver -kill $_slot_display" 2>/dev/null || true
-    VNC_PIDFILE="$PREFIX/tmp/lfa-vnc-$DISTRO.pid"
-    if [ -f "$VNC_PIDFILE" ]; then
-        VNC_PID="$(cat "$VNC_PIDFILE" 2>/dev/null || true)"
-        if [ -n "$VNC_PID" ]; then
-            if lfa_pid_matches "$VNC_PID" "proot-distro" "proot" "Xvnc"; then
-                # The pidfile can point at the background start-linux
-                # subshell; its proot child is what holds the guest.
-                # Collect the tree first, otherwise TERM to the shell
-                # orphans proot and the session lingers.
-                _vnc_tree="$VNC_PID"
-                for _kid in $(pgrep -P "$VNC_PID" 2>/dev/null || true); do
-                    _vnc_tree="$_vnc_tree $_kid"
-                    for _grand in $(pgrep -P "$_kid" 2>/dev/null || true); do
-                        _vnc_tree="$_vnc_tree $_grand"
-                    done
-                done
-                # shellcheck disable=SC2086  # whitespace-separated pid list
-                kill $_vnc_tree 2>/dev/null || true
-                for _i in 1 2 3 4 5; do
-                    _vnc_alive=0
-                    for _vp in $_vnc_tree; do
-                        kill -0 "$_vp" 2>/dev/null && _vnc_alive=1
-                    done
-                    [ "$_vnc_alive" = "0" ] && break
-                    sleep 1
-                done
-                for _vp in $_vnc_tree; do
-                    if kill -0 "$_vp" 2>/dev/null; then
-                        pkill -9 -P "$_vp" 2>/dev/null || true
-                        kill -9 "$_vp" 2>/dev/null || true
-                    fi
-                done
-            else
-                echo "  (stale pidfile: PID $VNC_PID is not the managed VNC session, ignored)"
-            fi
-        fi
-        rm -f "$VNC_PIDFILE"
+    return out s
+}
+{
+    $0 = litrep($0, r3, rnew)
+    $0 = litrep($0, r4, rnew)
+    $0 = litrep($0, r1, rnew)
+    $0 = litrep($0, r2, rnew)
+    print
+}' "$_boot" > "$_tmp" && mv "$_tmp" "$_boot"
+        chmod +x "$_boot" 2>/dev/null || true
     fi
-    # TigerVNC before 1.10 has no -kill (it prints usage and exits), and its
-    # Xvnc can reparent to init and survive the proot wrapper. Stop the
-    # managed display directly as a fallback.
-    # Anchor on argv[0]: an unanchored -f pattern also matches the shell
-    # command that invoked stop-linux and kills the caller.
-    pkill -f "^/usr/bin/Xvnc $_slot_display( |\$)" 2>/dev/null || true
-    pkill -f "^/usr/bin/Xtigervnc $_slot_display( |\$)" 2>/dev/null || true
-    pkill -f "^/usr/bin/vncserver $_slot_display( |\$)" 2>/dev/null || true
-    pkill -f "^/usr/bin/perl /usr/bin/vncserver $_slot_display( |\$)" 2>/dev/null || true
-fi
 
-# Hand display :1 back. A killed X server does not always remove its socket or
-# lock file, and the next start (either back end) then fails with
-# "display :1 is taken".
-if [ -f "$PREFIX/bin/lfa-web.sh" ]; then
-    . "$PREFIX/bin/lfa-web.sh"
-    lfa_web_stop_one "$DISTRO" 1 2>/dev/null || true
-fi
-if [ -f "$PREFIX/bin/lfa-codec.sh" ]; then
-    . "$PREFIX/bin/lfa-codec.sh"
-    lfa_codec_stop >/dev/null 2>&1 || true
-fi
-if declare -F lfa_bridge_cleanup >/dev/null 2>&1; then
-    lfa_bridge_cleanup "$DISTRO" 2>/dev/null || true
-fi
-if declare -F lfa_scratch_stop_instance >/dev/null 2>&1; then
-    lfa_scratch_stop_instance "$DISTRO" 2>/dev/null || true
-fi
-sleep 2
-if declare -F lfa_clear_stale_display >/dev/null 2>&1; then
-    lfa_clear_stale_display "$_slot_dnum"
-else
-    lfa_clear_stale_x1
-fi
-EOF
-    chmod +x $PREFIX/bin/stop-linux
-    sed -i "s/__LUSER__/$LINUX_USER/g" "$PREFIX/bin/stop-linux"
-
-    cat << 'EOF' > $PREFIX/bin/terminal-linux
+    cat << 'EOF' > ~/.shortcuts/Start-Linux
 #!/bin/bash
-# Open a terminal inside a distro WITHOUT starting any display/audio
-# servers. For GUI installs this is the "just give me a shell" shortcut.
-if [ -f "$PREFIX/bin/lfa-lib.sh" ]; then
-    . "$PREFIX/bin/lfa-lib.sh"
-else
-    lfa_instances() { ls -1 "$PREFIX/var/lib/proot-distro/installed-rootfs" 2>/dev/null; }
-    lfa_rootfs() { echo "$PREFIX/var/lib/proot-distro/installed-rootfs/$1"; }
-    lfa_conf() { echo "$(lfa_rootfs "$1")/etc/termux-linux-manager.conf"; }
-    lfa_clear_stale_display() { local _d="${1:-1}"; local _p=999999; [ -f "$PREFIX/tmp/.X${_d}-lock" ] && _p=$(tr -dc '0-9' < "$PREFIX/tmp/.X${_d}-lock" 2>/dev/null); [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null && return 0; rm -f "$PREFIX/tmp/.X11-unix/X${_d}" "$PREFIX/tmp/.X${_d}-lock" 2>/dev/null; }; lfa_clear_stale_x1() { lfa_clear_stale_display "${1:-1}"; }
-fi
-
-# USB auto mode: `lfa usb enable` is enough. When it is on, lfa-usb-auto
-# prepares the device view and re-runs this launcher with the bindings
-# exported; without a device it just runs the launcher.
-if [ "${LFA_USB_AUTO_DONE:-}" != "1" ] && [ -x "$PREFIX/bin/lfa-usb-auto" ]; then
-    exec "$PREFIX/bin/lfa-usb-auto" -- "$0" "$@"
-fi
-USB_BIND=()
-[ -n "${LFA_USB_BIND:-}" ] && USB_BIND+=(--bind "$LFA_USB_BIND")
-if [ -n "${LFA_USB_DEVBIND:-}" ]; then
-    _ub_ifs="$IFS"; IFS=';'
-    for _ub in $LFA_USB_DEVBIND; do [ -n "$_ub" ] && USB_BIND+=(--bind "$_ub"); done
-    IFS="$_ub_ifs"; unset _ub_ifs _ub
-fi
-USB_WRAP=""
-if [ -n "${LFA_USB_PRELOAD:-}" ] && [ -n "${LFA_USB_MAP:-}" ]; then
-    USB_WRAP="export LD_PRELOAD=$LFA_USB_PRELOAD; export LFA_USB_MAP=$LFA_USB_MAP; "
-fi
-
-TERM_MODE=""
-EXPLICIT_INSTANCE=0
-PRESELECT_INSTANCE=""
-while [ $# -gt 0 ]; do
-    case "$1" in
-        -i|--instance)
-            [ $# -ge 2 ] || { echo "[!] Missing value for $1." >&2; exit 2; }
-            PRESELECT_INSTANCE="$2"; EXPLICIT_INSTANCE=1; shift 2 ;;
-        --root) TERM_MODE="root"; shift ;;
-        --user) TERM_MODE="user"; shift ;;
-        -h|--help)
-            echo "Usage: terminal-linux [-i NAME] [--root|--user]"
-            exit 0 ;;
-        *) echo "Unknown option: $1" >&2; exit 2 ;;
-    esac
-done
-
-if [ -z "$PRESELECT_INSTANCE" ] && [ -r "$HOME/.config/linux-for-android/last-instance" ]; then
-    PRESELECT_INSTANCE="$(cat "$HOME/.config/linux-for-android/last-instance" 2>/dev/null || true)"
-fi
-
-mapfile -t DISTROS < <(lfa_instances)
-if [ -n "$PRESELECT_INSTANCE" ]; then
-    _ok=0
-    for _d in "${DISTROS[@]}"; do [ "$_d" = "$PRESELECT_INSTANCE" ] && _ok=1; done
-    if [ "$_ok" != "1" ]; then
-        if [ "$EXPLICIT_INSTANCE" = "1" ]; then
-            echo "No installed distribution named '$PRESELECT_INSTANCE'." >&2
-            exit 1
-        fi
-        PRESELECT_INSTANCE=""
-    fi
-fi
-if [ ${#DISTROS[@]} -eq 0 ]; then
-    echo "No distributions installed. Please run install_linux.sh first."
-    exit 1
-elif [ -n "$PRESELECT_INSTANCE" ]; then
-    DISTRO="$PRESELECT_INSTANCE"
-elif [ ${#DISTROS[@]} -eq 1 ]; then
-    DISTRO=${DISTROS[0]}
-else
-    echo "Multiple distributions found. Open a terminal in which one?"
-    for i in "${!DISTROS[@]}"; do
-        echo "$((i+1))) ${DISTROS[$i]}"
-    done
-    read -p "Select a distro [1-${#DISTROS[@]}]: " choice
-    if [[ ! "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "${#DISTROS[@]}" ]; then
-        echo "Invalid selection."
-        exit 1
-    fi
-    idx=$((choice-1))
-    DISTRO=${DISTROS[$idx]}
-fi
-
-mkdir -p "$HOME/.config/linux-for-android" 2>/dev/null || true
-printf '%s\n' "$DISTRO" > "$HOME/.config/linux-for-android/last-instance" 2>/dev/null || true
-
-CONF_FILE="$(lfa_conf "$DISTRO")"
-INSTANCE_NAME="$DISTRO"
-if [ -f "$CONF_FILE" ]; then
-    source "$CONF_FILE"
-fi
-DISTRO="$INSTANCE_NAME"
-TERM_USER="${USER_NAME:-${LINUX_USER:-user}}"
-
-BRIDGE_BIND=()
-BRIDGE_ENV=()
-if [ -f "$PREFIX/bin/lfa-bridge.sh" ]; then
-    . "$PREFIX/bin/lfa-bridge.sh"
-    while IFS= read -r _bf; do [ -n "$_bf" ] && BRIDGE_BIND+=("$_bf"); done \
-        < <(lfa_bridge_flags "$INSTANCE_NAME" "$(lfa_rootfs "$INSTANCE_NAME")")
-    _brf="$(lfa_rootfs "$INSTANCE_NAME")"
-    if [ -f "$_brf$LFA_BRIDGE_PRELOAD_GUEST" ]; then
-        BRIDGE_ENV=(env "LD_PRELOAD=$LFA_BRIDGE_PRELOAD_GUEST" \
-            "LFA_BRIDGE_ENABLE=1" \
-            "LFA_BRIDGE_DIR=/tmp/lfa-bridge/$INSTANCE_NAME" \
-            "LFA_BRIDGE_ROOTFS=$_brf" \
-            "LFA_BRIDGE_INSTANCE=$INSTANCE_NAME")
-    fi
-    unset _brf
-fi
-
-SHIELD_BIND=()
-if [ -f "$PREFIX/bin/lfa-shield.sh" ]; then
-    . "$PREFIX/bin/lfa-shield.sh"
-    while IFS= read -r _sf; do [ -n "$_sf" ] && SHIELD_BIND+=("$_sf"); done \
-        < <(lfa_shield_flags "$INSTANCE_NAME" "$(lfa_rootfs "$INSTANCE_NAME")")
-fi
-
-NO_SYSVIPC=""
-if ! proot --help 2>&1 | grep -q "sysvipc"; then
-    if [ -f "$PREFIX/bin/proot-distro" ] && grep -q "no-sysvipc" "$PREFIX/bin/proot-distro" 2>/dev/null; then
-        NO_SYSVIPC="--no-sysvipc"
-    fi
-fi
-
-if [ -n "$TERM_MODE" ]; then
-    TERM_CHOICE=1
-    [ "$TERM_MODE" = "user" ] && TERM_CHOICE=2
-else
-    echo ""
-    echo "1) Root terminal (admin)"
-    echo "2) User terminal ('$TERM_USER' account)"
-    read -p "Select [1-2, default 1]: " TERM_CHOICE
-fi
-if declare -F lfa_storage_args >/dev/null 2>&1; then
-    _storage_args=()
-    mapfile -t _storage_args < <(lfa_storage_args "$DISTRO")
-    [ "${#_storage_args[@]}" -gt 0 ] && USB_BIND+=("${_storage_args[@]}")
-    unset _storage_args
-fi
-# Cross-distro files, when the user ran `lfa share on`. Nothing is mounted
-# until then; the module is silent when sharing is off.
-if [ -f "$PREFIX/bin/lfa-share.sh" ]; then
-    . "$PREFIX/bin/lfa-share.sh"
-    _share_args=()
-    mapfile -t _share_args < <(lfa_share_args "$DISTRO")
-    [ "${#_share_args[@]}" -gt 0 ] && USB_BIND+=("${_share_args[@]}")
-    unset _share_args
-fi
-if [ "$TERM_CHOICE" == "2" ]; then
-    if [ -n "$USB_WRAP" ]; then
-        proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" "${SHIELD_BIND[@]}" $DISTRO --user "$TERM_USER" --shared-tmp -- "${BRIDGE_ENV[@]}" bash -c "${USB_WRAP}exec /bin/bash -l"
-    else
-        proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" "${SHIELD_BIND[@]}" $DISTRO --user "$TERM_USER" --shared-tmp -- "${BRIDGE_ENV[@]}" /bin/bash -l
-    fi
-else
-    if [ -n "$USB_WRAP" ]; then
-        proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" "${SHIELD_BIND[@]}" $DISTRO --shared-tmp -- "${BRIDGE_ENV[@]}" bash -c "${USB_WRAP}exec /bin/bash -l"
-    else
-        proot-distro login "${BRIDGE_BIND[@]}" $NO_SYSVIPC "${USB_BIND[@]}" "${SHIELD_BIND[@]}" $DISTRO --shared-tmp -- "${BRIDGE_ENV[@]}" /bin/bash -l
-    fi
-fi
+exec lfa start --desktop
 EOF
-    chmod +x $PREFIX/bin/terminal-linux
-    sed -i "s/__LUSER__/$LINUX_USER/g" "$PREFIX/bin/terminal-linux"
+    chmod +x ~/.shortcuts/Start-Linux 2>/dev/null || true
     cat << 'EOF' > ~/.shortcuts/Terminal-Linux
 #!/bin/bash
-terminal-linux
+exec lfa shell
 EOF
     chmod +x ~/.shortcuts/Terminal-Linux 2>/dev/null || true
 
@@ -13122,10 +12026,6 @@ EOF
         done
     fi
 
-    cat << 'EOF' > "$PREFIX/bin/linux"
-#!/bin/bash
-exec "$PREFIX/bin/start-linux" --desktop "$@"
-EOF
     cat << 'EOF' > "$PREFIX/bin/lfa"
 #!/bin/bash
 LFA_HOME="$PREFIX/lib/linux-for-android"
@@ -13135,15 +12035,7 @@ if [ ! -f "$LFA_HOME/install_linux.sh" ]; then
 fi
 exec bash "$LFA_HOME/install_linux.sh" --cli "$@"
 EOF
-    cat << 'EOF' > "$PREFIX/bin/switch-linux"
-#!/bin/bash
-exec "$PREFIX/bin/lfa" switch "$@"
-EOF
-    cat << 'EOF' > "$PREFIX/bin/autostart-linux"
-#!/bin/bash
-exec "$PREFIX/bin/lfa" autostart "$@"
-EOF
-    chmod +x "$PREFIX/bin/linux" "$PREFIX/bin/lfa" "$PREFIX/bin/switch-linux" "$PREFIX/bin/autostart-linux"
+    chmod +x "$PREFIX/bin/lfa"
 
     # A newly installed instance should get the ~/Shared shortcut too when
     # sharing is already on.
@@ -13254,7 +12146,7 @@ uninstall_linux() {
     rm -f "$PREFIX/var/lib/lfa/shield/$INSTANCE_NAME.conf" 2>/dev/null || true
     rmdir "$PREFIX/var/lib/lfa/shield" 2>/dev/null || true
     if [ -z "$(pd_instances)" ]; then
-        rm -f "$HOME/.shortcuts/Start-Linux" 2>/dev/null || true
+        rm -f "$HOME/.shortcuts/Start-Linux" "$HOME/.shortcuts/Terminal-Linux" 2>/dev/null || true
         rm -f "$HOME/.termux/boot/start-linux-services.sh" 2>/dev/null || true
         echo "Removed the home-screen shortcut and boot script (no distros left)."
     fi
@@ -14572,12 +13464,6 @@ EOF
     
     echo "[*] Setting up Home-Screen Widget Integration..."
     mkdir -p ~/.shortcuts
-    cat << 'EOF' > ~/.shortcuts/Start-Linux
-#!/bin/bash
-start-linux
-EOF
-    chmod +x ~/.shortcuts/Start-Linux
-    
     write_launchers
 
     # Distro wallpaper (GUI installs only). Applied on first desktop login
@@ -14628,12 +13514,10 @@ EOF
     echo ""
     echo "========================================="
     ui_ok "Installation complete! (${_dur})"
-    echo "start-linux / terminal-linux ask each boot: root terminal"
-    echo "(default, full admin) or user terminal. Install packages directly"
-    echo "with apk add / apt install / dnf install ..."
+    echo "Use lfa start for the desktop menu and lfa shell for a terminal."
+    echo "Install packages directly with apk add / apt install / dnf install ..."
     echo "GUI sessions run as '$LINUX_USER' (VNC password: the one you chose in setup)."
-    echo "Daily use: linux (desktop) / lfa help (commands) / lfa shell (terminal)"
-    echo "Classic commands: start-linux / terminal-linux / stop-linux"
+    echo "Daily use: lfa start / lfa shell / lfa stop / lfa help"
     echo "If you installed the Termux:Widget app, a shortcut is on your home screen!"
     echo "========================================="
     ui_pause

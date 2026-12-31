@@ -62,7 +62,7 @@ the page is ever compromised or intercepted.
 
 ### 6. Silent package installation inside the launcher (fixed in v1.7.0)
 
-The v1.6.1 auto-install path in `start-linux` runs
+The v1.6.1 auto-install path in `lfa start` runs
 `pkg install -y x11-repo && pkg install -y termux-x11-nightly` with all output
 redirected to `/dev/null`. On a slow or broken mirror this looks like a hang,
 and it installs software without asking.
@@ -85,9 +85,9 @@ busy" until they were killed by hand.
 
 ### 9. PID-file liveness checks are naive (fixed in v1.7.0)
 
-`stop-linux` and the VNC path trust `kill -0 "$(cat "$pidfile")"` (`:1881`,
+`lfa stop` and the VNC path trust `kill -0 "$(cat "$pidfile")"` (`:1881`,
 `:1927`). After a reboot the PID may belong to an unrelated process, and
-`stop-linux` would kill it.
+`lfa stop` would kill it.
 
 ### 10. `pkill -f "^termux-x11"` is too broad (fixed in v1.7.0)
 
@@ -391,8 +391,8 @@ Termux repository path and Termux:X11 availability. Android 7.0/7.1 (SDK
 24/25) therefore got modern packages and was offered X11, Both, and GNOME,
 although all three need Android 8 (SDK 26). The install would only fail when
 the desktop was started. Fixed by adding `X11_SUPPORTED` and using it in the
-installer, CLI, switch/autostart paths, menu 14, quick setup, and the
-generated launcher. API 24/25 boundary scenarios are now in the CI matrix.
+installer, CLI, switch/autostart paths, menu 14, quick setup, and
+`lfa start`. API 24/25 boundary scenarios are now in the CI matrix.
 
 ### 59. No honest compatibility layer for missing services (addressed)
 

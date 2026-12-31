@@ -76,8 +76,8 @@ cd Linux-For-Android && ./install_linux.sh
 ```
 
 Choose Guided setup, pick a distro and desktop, answer a few questions, and you
-get the `linux` desktop shortcut, the `lfa` command line, and the classic
-`start-linux` / `stop-linux` commands plus a home-screen shortcut. Pin a
+get the `lfa` command line with `lfa start`, `lfa shell`, and `lfa stop`, plus
+home-screen shortcuts. Pin a
 different version by changing `--branch`. `main` is development. The command
 above installs the stable `v1.7.1` release; the `2.0.0-alpha` build is on the
 `alpha` branch (see [Alpha build](#alpha-build)).
@@ -162,7 +162,7 @@ hardware, not simulated. Full details, root causes, and evidence are in
 | Alpine 3.18 (Android 5) | Yes | Yes | legacy VNC desktop, panel works; X11/Both are experimental opt-in tries | v1.7.1 |
 | Ubuntu GNOME 46 (experimental) | Yes | Yes | shell and apps run; session services missing | v1.7.0 |
 
-> The test suite runs `4352` checks with 0 failures. The same suite runs on the
+> The test suite runs `4369` checks with 0 failures. The same suite runs on the
 > devices (`tests/device-matrix.sh`). The table is as of v1.7.1. Ubuntu was
 > re-verified on v1.7.1, and Alpine 3.18 was re-verified on Android 5 on
 > 2026-11-04; the other rows were last verified on v1.7.0. A row is
@@ -182,7 +182,7 @@ same session:
 |---|---|
 | Alpine 3.18, XFCE, and VNC on the Oppo A37fw (2016) | 3m 32s, 204 MB |
 | Ubuntu 24.04 and GNOME 46 on the Vivo V2437 | 27m 45s, about 2.5 GB |
-| Desktop cold start (XFCE, X11 on the Vivo) | about 10 seconds after `start-linux` |
+| Desktop cold start (XFCE, X11 on the Vivo) | about 10 seconds after `lfa start` |
 | Hardware decode on the Vivo (MT6878) | 1080p H.264/HEVC/VP9 and 4K H.264 matched software output byte-for-byte; the copy path is CPU-bound |
 | GNOME over software rendering | 1 to 7 FPS video playback, usable shell |
 
@@ -276,7 +276,7 @@ Two proot-specific patches make it start:
 - Termux:X11 crashes the session often. VNC is pre-selected and is more stable
   for GNOME.
 - A package upgrade that updates systemd or gdm can break the session. If that
-  happens, run menu 0 (Doctor), then `start-linux` again.
+  happens, run menu 0 (Doctor), then `lfa start` again.
 - GNOME 49 and later removed the X11 session. The launcher detects this and
   refuses with a clear message instead of showing a black screen. Use a release
   with GNOME 48 or older.
@@ -304,9 +304,10 @@ as experimental only.
 
 ### Desktop experience
 
-- `start-linux` and the standalone `terminal-linux` shortcut ask every boot
-  whether you want a root terminal with full admin access or the `user`
-  terminal. Terminal modes do not start display or audio servers.
+- `lfa start` opens a menu that can start the desktop, a root terminal with
+  full admin access, or the `user` terminal. `lfa shell` opens a user terminal
+  directly and `lfa shell --root` opens the admin terminal. Terminal modes do
+  not start display or audio servers.
 - The guest has an Ubuntu-style colored prompt with the hostname you chose, a
   login banner, a `hostname` command that reports that name, colorised `ls` and
   `grep`, and Termux and Android variables removed from `env`. There are no
@@ -345,7 +346,7 @@ as experimental only.
 - The manager understands proot-distro v3, v4, and v5. It reads the rootfs from
   `installed-rootfs/` or `containers/<name>/rootfs`, understands v5 OCI image
   installs such as `alpine:latest`, and supports its `restore FILE` interface.
-  Doctor, migration, backup and restore, and the launchers work on all layouts.
+  Doctor, migration, backup, restore, and the session runtime work on all layouts.
 - Older Android devices (SDK < 26) get one compatibility warning per run with
   recommendations (Alpine or Debian bullseye on Android 5/6, VNC, software
   rendering), safe defaults, opt-in experimental tries, and workarounds for old
@@ -353,8 +354,8 @@ as experimental only.
 - VirGL configures `virglrenderer-android` and passes 3D OpenGL rendering to
   the phone's GPU.
 - Choose VNC for software rendering or Termux:X11 for a hardware-accelerated
-  desktop. Guided setup can also install both. With both, `linux` and
-  `start-linux` ask which backend to use and remember the last desktop choice.
+  desktop. Guided setup can also install both. With both, `lfa start` asks
+  which backend to use and remembers the last desktop choice.
   `lfa switch x11|vnc|both` changes the backend later. Terminal-only sessions
   do not change that choice.
 - `lfa switch <backend> --remove-old` removes the packages of the backend
@@ -365,9 +366,9 @@ as experimental only.
   VNC packages are kept as a fallback even when `--remove-old` is requested,
   and the message shows `lfa switch vnc -i <instance>` if restoration is needed.
 - If a desktop was running, `lfa switch` restarts it on the new backend;
-  `--no-start` leaves it stopped. A second `linux`/`start-linux` for the same
+  `--no-start` leaves it stopped. A second `lfa start` for the same
   instance is refused instead of starting a competing session, and
-  `linux --restart` replaces a wedged one. This is what prevents the
+  `lfa start --restart` replaces a wedged one. This is what prevents the
   "two session managers, no window manager, cross cursor" state.
   `lfa start --restart` forwards to the same flag.
 - A scoped `gpgconf` guard keeps `xfce4-session` from waiting forever on
@@ -379,8 +380,8 @@ as experimental only.
   kept bringing the locked-keyring prompt back on every login.
 - VNC uses a modern TigerVNC config, an `exec`-style desktop session, and a
   persistent proot keepalive so `--kill-on-exit` cannot kill the server. The
-  keepalive is a single `exec sleep`, so `stop-linux` can terminate it.
-  `stop-linux` cleans up the server and its PID file.
+  keepalive is a single `exec sleep`, so `lfa stop` can terminate it.
+  `lfa stop` cleans up the server and its PID file.
 - Repository and package operations retry. The installer refuses to print
   "Installation complete" when the chosen desktop or VNC components are
   missing.
@@ -418,9 +419,10 @@ as experimental only.
   without reinstalling. It runs Doctor, adds new config keys (`USER_NAME`,
   `COLOR_MODE`, `TIMEZONE`, `HOSTNAME`, `NEED_VIRGL`), bakes the hostname into
   the shell prompt, refreshes the VNC `xstartup`, re-applies the saved light or
-  dark wallpaper for GUI instances, regenerates `start-linux`,
-  `terminal-linux`, `stop-linux`, `linux`, and `lfa` from the current
-  templates, updates the legacy bullseye plugin, rebuilds `libuid0` if missing,
+  dark wallpaper for GUI instances, removes stale classic wrapper commands,
+  rewrites old boot hooks to `lfa start`, refreshes the `lfa` command and
+  shortcuts from the current runtime, updates the legacy bullseye plugin,
+  rebuilds `libuid0` if missing,
   and repairs EOL apt sources. The same migration runs without the menu:
   `lfa fix -i NAME`.
 - Change Display Backend (menu 14) switches X11, VNC, or Both in place and can
@@ -457,13 +459,13 @@ as experimental only.
   follow live X geometry with a watcher, while `phone`, `desktop`, and `dpi N`
   always work manually when DeX leaves the X screen at phone size. See
   [docs/DISPLAY.md](docs/DISPLAY.md).
-- `lfa scratch` runs temporary sessions: `start-linux --scratch` copies only
+- `lfa scratch` runs temporary sessions: `lfa start --scratch` copies only
   the guest home into a temporary tree (fast; system changes persist),
-  `start-linux --scratch=system` clones the full rootfs into a temporary
+  `lfa start --scratch=system` clones the full rootfs into a temporary
   proot-distro container (safe; everything is discarded), and `--keep` retains
   the tree for inspection. Scratch sessions hide `/sdcard`, `/storage`, and
   `/mnt`, preflight free space, clean stale trees on the next start, and remove
-  trees on exit/logout/Ctrl-C or `stop-linux`. `lfa scratch start/list/clean`
+  trees on exit/logout/Ctrl-C or `lfa stop`. `lfa scratch start/list/clean`
   manage them; `--scratch=system --fast` is an experimental hardlink clone
   with an `LD_PRELOAD` copy-up shim in the clone (fast and low-space, but
   static binaries and direct syscalls can bypass it). Fast mode probes
@@ -728,8 +730,8 @@ repair action keep the original apt/dpkg repair behavior.
 | `lfa install` (`i`, `in`) | install without menus; accepts `-d/--distro`, `--iso`, `--rootfs`, `--android-storage`, `--external-storage`, `-D/--desktop`, `-b/--backend`, `-a/--autostart`, `-u/--user`, `-H/--hostname`, `-t/--timezone`, `-s/--software`, and `-i` |
 | `lfa list` (`ls`, `l`) | list installed distributions (`-j/--json` for scripts) |
 | `lfa status` | show desktop, backend, autostart, and running state (`-j/--json`); also checks for a newer manager release |
-| `lfa start` (`desktop`) | start the desktop; `-x/--x11` or `-v/--vnc` forces a backend, `-r/--restart` replaces a running session |
-| `lfa shell` (`sh`) | open a terminal; `--root` or `-u/--user` picks the account |
+| `lfa start` (`desktop`) | open the start menu; `--desktop` starts the desktop directly; `-x/--x11` or `-v/--vnc` forces a backend, `-r/--restart` replaces a running session |
+| `lfa shell` (`sh`) | open a terminal; defaults to the user account, `-r/--root` opens the admin terminal, `-u/--user` selects user explicitly |
 | `lfa stop` | stop a desktop; `--all` stops every instance |
 | `lfa menu` (`manager`) | open the full interactive manager menu (install, update, backup, repair) |
 | `lfa switch` (`sw`) | switch `x11`, `vnc`, or `both`; `-r` removes the old backend's packages, `-k` keeps them, `-f` forces |
@@ -772,7 +774,7 @@ repair action keep the original apt/dpkg repair behavior.
 | `lfa gpu compute` | experimental Vulkan compute over Venus; `status`, `test` (`--install`) |
 | `lfa wayland` / `lfa wl` | nested Wayland session: install, start, stop, status, doctor, and compositor choice |
 | `lfa diagnostics` (`diag`, `support-bundle`) | write a redacted support bundle |
-| `lfa notice` | `on`, `off`, or `status` for the `start-linux` change notice |
+| `lfa notice` | `on`, `off`, or `status` for the `lfa start` change notice |
 | `lfa version` (`ver`) / `lfa help` | version and command list |
 | `lfa check-update` | ask GitHub for a newer manager release; prints it and posts an Android notification through Termux:API |
 
@@ -956,8 +958,8 @@ The preload normalizes `/proc/thread-self/{exe,cwd,root}` and
 `/proc/self/root`, and returns a guest-sized `/proc/self/mounts`,
 `/proc/self/mountinfo`, and `/proc/self/cgroup` instead of the host tables.
 Login shells get the same variables from
-`/etc/profile.d/zzz-lfa-bridge.sh`; the generated `start-linux` and
-`terminal-linux` launchers set them on the guest command because proot-distro
+`/etc/profile.d/zzz-lfa-bridge.sh`; `lfa start` and `lfa shell` set them on the
+guest command because proot-distro
 v5 drops `LD_PRELOAD` from `-e`.
 
 This is a compatibility view, not a security boundary. FUSE and a DRM render
@@ -1028,18 +1030,18 @@ configuration, not the Android display server. Full details and limits are in
 
 ### Scratch sessions
 
-Scratch sessions let you try changes and discard them. `start-linux --scratch`
+Scratch sessions let you try changes and discard them. `lfa start --scratch`
 is the fast mode: it copies the guest user's home into a temporary directory
 and binds it over the real home, so home changes vanish on exit while package
-or system changes persist. `start-linux --scratch=system` clones the complete
+or system changes persist. `lfa start --scratch=system` clones the complete
 rootfs into a temporary proot-distro container, so both home and system changes
 vanish; it is slower and needs space for a full copy.
 
 ```bash
-start-linux --scratch               # temporary home copy (fast)
-start-linux --scratch=system        # full rootfs clone (safe)
-start-linux --scratch=system --fast # experimental hardlink + copy-up clone
-start-linux --scratch --keep        # keep the tree after exit
+lfa start --scratch               # temporary home copy (fast)
+lfa start --scratch=system        # full rootfs clone (safe)
+lfa start --scratch=system --fast # experimental hardlink + copy-up clone
+lfa start --scratch --keep        # keep the tree after exit
 lfa scratch start --mode home -i ubuntu
 lfa scratch start --mode system -i ubuntu
 lfa scratch start --mode system --keep -i ubuntu
@@ -1049,7 +1051,7 @@ lfa scratch clean
 
 Scratch sessions are isolated from `/sdcard`, `/storage`, and `/mnt`. LFA
 checks free space before copying, removes temp trees on exit/logout/Ctrl-C and
-with `stop-linux`, keeps `--keep` trees until `lfa scratch clean`, and sweeps
+with `lfa stop`, keeps `--keep` trees until `lfa scratch clean`, and sweeps
 stale trees on the next scratch start. `--scratch=system --fast` hardlink-clones
 the rootfs and loads a copy-up shim through the clone's `/etc/ld.so.preload`;
 shared files are copied to a new inode before writes. It is fast and uses
@@ -1068,8 +1070,8 @@ collide with another instance. Slot 1 keeps the old defaults (`:1`, VNC
 `5901`, Pulse `4713`, SSH `2201`); slot `N` uses display `:N`, VNC `5900+N`,
 Pulse `4712+N` and SSH `2200+N`. State is stored under
 `$PREFIX/var/lib/lfa/instances/<name>.env` and allocated with an atomic lock.
-`lfa start`/`start-linux` uses the slot's display, VNC port, Pulse runtime
-directory and guest `XDG_RUNTIME_DIR`, and `stop-linux` cleans only that
+`lfa start` uses the slot's display, VNC port, Pulse runtime
+directory and guest `XDG_RUNTIME_DIR`, and `lfa stop` cleans only that
 instance's stale display and processes.
 
 ```bash
@@ -1099,7 +1101,7 @@ Termux use `ssh -p 2201 <user>@127.0.0.1`; from a PC keep the loopback bind and
 forward through Termux's SSH server, or opt into `--lan` on a trusted network.
 When the instance slot port is occupied by another process, LFA refuses and
 names the port instead of adopting it. An enabled guest sshd starts with
-`start-linux` and stops with `stop-linux`. Full details and limits are in
+`lfa start` and stops with `lfa stop`. Full details and limits are in
 [docs/SLOTS.md](docs/SLOTS.md).
 
 ### Headless servers
@@ -2004,7 +2006,7 @@ because LFA only knows how to drive a desktop for the families it recognises.
 
 LFA reads `/etc/os-release` after extraction and maps the image to Debian,
 Ubuntu, Kali, Fedora, openSUSE, Void, Arch, or Alpine. A recognised family
-gets the normal desktop/software setup and the same launchers as a distro
+gets the normal desktop/software setup and the same session runtime as a distro
 installed from proot-distro. If the package manager is unknown, the instance
 is installed terminal-only and LFA prints the command to open a root shell;
 install a desktop inside the guest with its own package manager if you want
@@ -2043,7 +2045,7 @@ Check these after the install:
 
 - `./install_linux.sh --version` reports the manager version.
 - The install finishes without a package error.
-- `start-linux` reaches the desktop, or a CLI instance opens a shell.
+- `lfa start` reaches the desktop, or a CLI instance opens a shell.
 - `~/start-linux-session.log` has no repeated D-Bus, locale, or GTK failure.
 - `cat /etc/termux-linux-manager.conf` inside the guest shows the tag you
   requested.
@@ -2145,9 +2147,10 @@ aarch64.
 
 ### 4. Day-to-day notes
 
-- `start-linux` and `terminal-linux` always ask whether you want the root or
-  user terminal. Root is the default. Pick user when you want the
-  restricted-feeling shell.
+- `lfa start` asks whether you want the desktop, root terminal, or user
+  terminal. Root is the default terminal in that menu. Pick user when you want
+  the restricted-feeling shell, or run `lfa shell` (user) / `lfa shell --root`
+  directly.
 - Install packages with `apk add` on Alpine, `apt install` as root, or
   `sudo apt install` from a user shell. The shim emulates uid 0. Never use
   `su`. Plain `apt install` without `sudo` fails in user shells because `dpkg`
@@ -2190,7 +2193,8 @@ Two maintenance options keep old installs healthy without reinstalling:
   packages, and stale `statoverride` rows. Safe any time, and also runs
   automatically before every distro update.
 - 12) Apply Latest Fixes: migration for a distro created by an older version of
-  this script. It refreshes launchers and `xstartup`, re-applies the saved
+  this script. It refreshes the session runtime, guest `xstartup`, and stale
+  wrapper cleanup, re-applies the saved
   light or dark wallpaper for GUI installs, adds new config keys, fixes the
   hostname prompt, updates the legacy plugin, and rebuilds the uid0 helper if
   needed.
@@ -2198,42 +2202,39 @@ Two maintenance options keep old installs healthy without reinstalling:
 ### Starting your Linux desktop
 
 Once installed, you never need to run the setup script again. For daily use,
-the `linux` shortcut starts the desktop directly without the classic
-terminal/desktop menu:
+`lfa start` opens the start menu:
 
 ```bash
-linux
-```
-
-`linux` accepts the same backend and instance flags, for example
-`linux --vnc` or `linux -i ubuntu`. It is a real script in `$PREFIX/bin`, so it
-also works from widgets, SSH sessions, and boot scripts.
-
-The classic launcher is still available and opens a start menu:
-
-```bash
-start-linux
+lfa start
 ```
 
 If you installed multiple distributions, it shows a menu asking which one to
-boot (or uses the last one). If the install has a GUI, `start-linux` asks what
+boot (or uses the last one). If the install has a GUI, `lfa start` asks what
 you want: full desktop, root terminal only, user terminal only, stop the
 running desktop, the manager menu, or quit. Terminal modes do not start
 display or audio servers. CLI-only installs ask root terminal, user terminal,
 manager menu, or quit. Terminal choices default to root when you press Enter.
-Use `start-linux --desktop` when you want the direct desktop behaviour without
-the menu, or `lfa menu` to open the full manager menu directly.
 
-The first interactive `start-linux` run after upgrading shows a short notice
-about `linux` and `lfa`. Hide it permanently with `lfa notice off`, hide it for
-one run with `start-linux --no-notice`, or set `LFA_NO_NOTICE=1`. The notice is
-never printed by `linux`, non-interactive runs, or Termux:Boot.
+`lfa start` also accepts the backend and instance flags directly, for example
+`lfa start --vnc` or `lfa start -i ubuntu`. When you want the desktop without
+the menu (widgets, SSH sessions, boot scripts), add `--desktop`:
+
+```bash
+lfa start --desktop
+```
+
+Use `lfa menu` to open the full manager menu directly.
+
+The first interactive `lfa start` run after upgrading shows a short notice
+about the new `lfa` commands. Hide it permanently with `lfa notice off`, hide
+it for one run with `lfa start --no-notice`, or set `LFA_NO_NOTICE=1`. The
+notice is never printed by `--desktop`, non-interactive runs, or Termux:Boot.
 
 When both Termux:X11 and VNC are installed, the menu has a desktop entry for
 each backend. The first start has no default, so you must pick one. After a
-desktop start, `start-linux` remembers that backend and preselects it next
+desktop start, `lfa start` remembers that backend and preselects it next
 time. Only one backend runs at a time because both use display `:1` and port
-`5901`. `stop-linux` stops whichever backend is running, and stops both if both
+`5901`. `lfa stop` stops whichever backend is running, and stops both if both
 were started.
 
 ### Changing the display backend
@@ -2264,7 +2265,7 @@ Termux:X11 needs Android 8 or newer. On the target instance, `--remove-old`
 keeps VNC installed as a fallback on those devices instead of leaving the
 phone with no desktop. If X11 installation fails, nothing is removed and the
 message shows `lfa switch vnc -i <instance>`, which restores the server,
-password, and xstartup. `start-linux` likewise warns and attempts X11 instead
+password, and xstartup. `lfa start` likewise warns and attempts X11 instead
 of refusing up front, and reports the real failure if Termux:X11 is missing.
 
 The same operation is available as menu 14, **Change Display Backend**.
@@ -2273,23 +2274,21 @@ The same operation is available as menu 14, **Change Display Backend**.
 
 ```bash
 lfa shell
-# or the classic shortcut
-terminal-linux
 ```
 
 This opens a shell in a distro without touching PulseAudio, VirGL, or the
 display server. `lfa shell` defaults to the user account; `lfa shell --root`
-uses the admin account. `terminal-linux` asks which one. Both accept
-`-i <instance>`. It is useful for quick admin work and as a Termux:Widget
-shortcut, which is created automatically.
+uses the admin account. Both accept `-i <instance>`. The `Terminal-Linux`
+Termux:Widget shortcut runs `lfa shell`, and `Start-Linux` runs
+`lfa start --desktop`.
 
 ### Default credentials and privileges
 
 - GUI sessions run as `user`, with VNC password `root`.
-- `start-linux` and `terminal-linux` ask every time: root terminal, which is
-  the default and has full admin access, or user terminal. Install packages
-  directly with `apk add` on Alpine, `apt install` on Debian or Ubuntu, and so
-  on.
+- `lfa start` offers the desktop, a root terminal (the default, with full
+  admin access), or a user terminal. `lfa shell --root` goes straight to the
+  admin terminal. Install packages directly with `apk add` on Alpine,
+  `apt install` on Debian or Ubuntu, and so on.
 - `sudo` is a ritual-plus-emulation shim at `/usr/local/bin/sudo`, with
   password `root`. It asks for the password, then runs your command with a
   tiny `libuid0` preloaded. The helper is built during setup, works like
@@ -2308,12 +2307,12 @@ shortcut, which is created automatically.
 To stop the desktop, display servers, and audio systems, run:
 
 ```bash
-stop-linux
+lfa stop
 # or
 lfa stop -i <instance>
 ```
 
-`stop-linux --all` stops every installed instance. The launchers also accept
+`lfa stop --all` stops every installed instance. `lfa stop` also accepts
 `-i <instance>`, which is required when more than one is installed.
 
 ## Software and app fixes
@@ -2325,10 +2324,11 @@ to add one.
 
 ### Add software after installation
 
-Open the root terminal, option 2 in `start-linux`. It needs no password:
+Open a root terminal with `lfa shell --root` (or choose Root terminal in the
+`lfa start` menu). It needs no password:
 
 ```bash
-start-linux     # pick X11 or VNC if both are installed, then the root terminal
+lfa shell --root
 ```
 
 From a user terminal you can also use `sudo`, which asks for the password you
@@ -2515,7 +2515,7 @@ update-desktop-database /usr/share/applications 2>/dev/null || true
 | Firefox shows "The security sandbox is disabled" | the same limitation; Mozilla only warns | harmless; the browser works |
 | Chromium shows "unsupported command-line flag: --no-sandbox" | Chromium warns about the flag the launcher must pass | harmless; dismiss the bar |
 | The window opens mostly off-screen, with only a strip visible | a saved window position from a different screen size | delete that app's state, for example `rm -rf ~/.config/Code`, then reopen |
-| The app vanishes when the terminal closes | GUI apps live inside the `start-linux` session | start them from the desktop menu, not from a one-off shell |
+| The app vanishes when the terminal closes | GUI apps live inside the `lfa start` session | start them from the desktop menu, not from a one-off shell |
 | `apt` says "requested operation requires superuser privilege" | you are in the user terminal | use the root terminal, or prefix the command with `sudo` |
 
 If something still fails, collect the state and attach it to an issue:
@@ -2589,7 +2589,7 @@ Jump to a symptom:
 | `dpkg: requested operation requires superuser privilege` | [#4](#4-dpkg-error-requested-operation-requires-superuser-privilege) |
 | `unknown system group 'messagebus' in statoverride` | [#5](#5-dpkg-unrecoverable-fatal-error--unknown-system-group-messagebus-in-statoverride-file) |
 | "Cannot establish any listening sockets" | [#6](#6-cannot-establish-any-listening-sockets---make-sure-an-x-server-isnt-already-running) |
-| Termux:X11 stays open after `stop-linux` | [#7](#7-termuxx11-app-stays-open-after-running-stop-linux) |
+| Termux:X11 stays open after `lfa stop` | [#7](#7-termuxx11-app-stays-open-after-running-lfa-stop) |
 | VS Code or Chromium does not open | [Sandboxed apps](#17-sandboxed-apps-open-and-close-immediately) |
 | `groups: cannot find name for group ID ...` | [#8](#8-groups-cannot-find-name-for-group-id-99909997-in-a-user-terminal) |
 | Uninstall leaves a ghost distro | [#9](#9-uninstall-says-the-distro-is-gone-but-it-still-appears-or-is-incomplete) |
@@ -2658,7 +2658,7 @@ works.
 
 Fix: `dpkg` refuses to run unless uid is 0, and the user shell runs as your
 normal uid. Either use `sudo apt install`, since the shim emulates uid 0, or
-reopen the distro as a root terminal with `start-linux` or `terminal-linux` and
+reopen the distro as a root terminal with `lfa start` or `lfa shell` and
 install there. On Alpine this never happens because `apk` performs no uid
 check.
 
@@ -2692,21 +2692,21 @@ updates.
 
 ### 6. "Cannot establish any listening sockets - Make sure an X server isn't already running"
 
-Symptom: you type `start-linux` and it immediately fails with this error.
+Symptom: you type `lfa start` and it immediately fails with this error.
 
 Fix: the Termux:X11 display server is stuck running in the background from a
-previous session. Run `stop-linux` to clean up the ghost processes, then run
-`start-linux` again.
+previous session. Run `lfa stop` to clean up the ghost processes, then run
+`lfa start` again.
 
-### 7. Termux:X11 app stays open after running `stop-linux`
+### 7. Termux:X11 app stays open after running `lfa stop`
 
-This is normal. `stop-linux` shuts down the background Linux servers, but it
+This is normal. `lfa stop` shuts down the background Linux servers, but it
 cannot force-close the Android app window because of Android's security
 sandbox. Swipe the Termux:X11 app away in Recent Apps.
 
 ### 8. `groups: cannot find name for group ID 99909997` in a user terminal
 
-Symptom: after `start-linux` and choosing the user terminal, the shell prints
+Symptom: after `lfa start` and choosing the user terminal, the shell prints
 this before the prompt.
 
 Why: Android passes the app's supplementary groups into proot. Some of them,
@@ -2742,7 +2742,7 @@ mid-range phones. Keep Termux open and let it finish.
 
 ### 11. Desktop is black, or says "Unable to contact settings server"
 
-Symptom: Termux:X11 opens, `start-linux` reports the desktop started, but you
+Symptom: Termux:X11 opens, `lfa start` reports the desktop started, but you
 only see a black screen or an XFCE error about the settings server. The session
 log shows `dbus-update-activation-environment: unable to connect to D-Bus`.
 
@@ -2751,7 +2751,7 @@ instantly under proot, and some images ship an empty `/etc/machine-id`, which
 stops D-Bus from starting at all.
 
 Fix: update to v1.5.6 or newer. On an existing install, run menu 12, then
-`stop-linux` and `start-linux` again. The launchers now prefer
+`lfa stop` and `lfa start` again. `lfa start` now prefers
 `dbus-run-session`, and the installer generates a machine-id.
 
 ### 12. GTK crashes with "Gtk:ERROR ... Bail out!" and the desktop vanishes
@@ -2796,8 +2796,8 @@ If you need `ubuntu-desktop`, note that it is only a metapackage. Removing
 Cause: a proot guest is a container with no PID 1, so there is nothing to
 reboot. Android owns the kernel.
 
-Fix: leave the guest with `exit`, then from Termux use `stop-linux` to stop
-everything or `start-linux` to restart the desktop. From v1.5.8, `reboot`,
+Fix: leave the guest with `exit`, then from Termux use `lfa stop` to stop
+everything or `lfa start` to restart the desktop. From v1.5.8, `reboot`,
 `poweroff`, `halt`, and `shutdown` inside the guest print this guidance instead
 of a systemd error.
 
@@ -2814,7 +2814,7 @@ of a systemd error.
 
 ### 16. GNOME (experimental) does not start, or the desktop is broken
 
-Symptom: `start-linux` reports the desktop started, but the screen stays on the
+Symptom: `lfa start` reports the desktop started, but the screen stays on the
 X cursor, or GNOME starts with no dock or settings and crashes at random.
 
 Cause: GNOME is experimental here. It runs `gnome-shell --x11` without
@@ -2833,7 +2833,7 @@ Fix, in order:
    a release with GNOME 48 or older.
 5. Switch to VNC if you were using Termux:X11. GNOME crashes far more often
    over X11.
-6. Run menu 0 (Doctor), then `start-linux` again. Package upgrades can break
+6. Run menu 0 (Doctor), then `lfa start` again. Package upgrades can break
    the session.
 7. If Settings crashes, the only known workaround is to wipe
    `~/.cache ~/.config ~/.local`. This also deletes your settings.
@@ -2888,14 +2888,14 @@ test procedure, and how to add a distro or desktop.
 
 `tests/test-all.sh` exercises the installer end to end with stubbed system
 commands: entry modes, the install matrix for modern and legacy distros,
-questionnaire validation, generated scripts, the sudo password ritual over a
+questionnaire validation, the session runtime, the sudo password ritual over a
 real pty, and every manager-menu operation. It needs no network, no root, and
 no real installs. It requires `bash`, `coreutils`, `timeout`, and `python3`,
 plus `script` from util-linux for the pty test, which is skipped if absent:
 
 ```bash
 chmod +x tests/test-all.sh
-./tests/test-all.sh   # expect: PASS=4352 FAIL=0
+./tests/test-all.sh   # expect: PASS=4369 FAIL=0
 ```
 
 The suite is deliberately stubbed. It cannot prove a desktop actually appears.

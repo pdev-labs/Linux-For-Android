@@ -37,8 +37,8 @@ lfa slots clean --force        # also orphaned SSH state and stale locks
 
 The same fields appear in `lfa status -i NAME` and `lfa status --json`: slot,
 display, VNC port, Pulse port, Pulse server, SSH port and XDG runtime dir.
-`lfa start`/`start-linux` uses the instance display and ports for Termux:X11,
-VNC, the desktop session and the guest setup xstartup. `stop-linux` stops only
+`lfa start` uses the instance display and ports for Termux:X11,
+VNC, the desktop session and the guest setup xstartup. `lfa stop` stops only
 that instance's PulseAudio server and guest sshd and clears only that slot's
 stale X socket and lock. The live VNC port check is per slot; a listener on the
 slot port is reported instead of being adopted as this instance's display.
@@ -100,13 +100,13 @@ listener or kills it. Stopping one instance touches only its own wrapper PID
 and PID file.
 
 If the instance was started with `lfa ssh enable` (or has an enabled config),
-`start-linux` runs the guest sshd on desktop start. It is never started by
-autostart for a disabled instance, and `stop-linux` stops it for that instance.
+`lfa start` runs the guest sshd on desktop start. It is never started by
+autostart for a disabled instance, and `lfa stop` stops it for that instance.
 
 ## Honest limits
 
 * A guest sshd is proot, not a host-service integration: it runs only while
-  its proot wrapper is alive, and stops with the instance's `stop-linux` or
+  its proot wrapper is alive, and stops with the instance's `lfa stop` or
   `lfa ssh stop`. It does not survive a Termux process kill or reboot.
 * Installing `openssh-server` runs the guest package manager and needs free
   space and network. If the guest has no supported package manager, `lfa ssh

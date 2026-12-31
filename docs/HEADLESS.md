@@ -6,7 +6,7 @@ PulseAudio daemon, which makes it suitable for command-line services (a web
 server, a build daemon, a database) or for a persistent shell reached over the
 opt-in guest SSH server.
 
-`lfa headless` is separate from `start-linux`/`lfa start`: a desktop session
+`lfa headless` is separate from `lfa start` desktop sessions: a desktop session
 and a headless server for the same instance are not mutually exclusive, but
 the server mode is intended for CLI-only work.
 

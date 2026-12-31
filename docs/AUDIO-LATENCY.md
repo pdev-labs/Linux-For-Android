@@ -74,7 +74,7 @@ pactl set-default-sink lfa_lowlat
 - Starting an instance desktop re-applies its saved preference after the
   slot PulseAudio server starts; stopping that desktop removes its runtime
   state so the next start is clean. The `lfa audio` CLI, generated
-  `start-linux`/`stop-linux` and slot hooks all use the same state files.
+  `lfa start`/`lfa stop` and slot hooks all use the same state files.
 
 ## Benchmark and honest limits
 
